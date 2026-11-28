@@ -23,18 +23,22 @@ def test_default_persona_is_real_harjot_persona_under_limit() -> None:
 
 def test_understanding_v6_handles_category_urgency_waiting_and_invoices() -> None:
     text = load_prompt(PromptRef(name="understanding", version="v6")).text
-    assert UNDERSTANDING.prompt.key == "understanding/v6"
+    v7_text = load_prompt(PromptRef(name="understanding", version="v7")).text
+    assert UNDERSTANDING.prompt.key == "understanding/v7"
     assert sees_sender("v6")
-    for c in (*SHOWN_CATEGORIES, Category.spam):
-        assert f"`{c.value}`" in text
-    assert "Jongeneel" in text
-    assert "herinnering" in text
-    assert "Bizziphone" in text
-    assert "dagvaarding" in text
-    assert "deurwaarder" in text
-    assert "afsluiting" in text
-    assert "waiting_side" in text
-    assert "open_obligation" in text
+    assert sees_sender("v7")
+    for p_text in (text, v7_text):
+        for c in (*SHOWN_CATEGORIES, Category.spam):
+            assert f"`{c.value}`" in p_text
+        assert "Jongeneel" in p_text
+        assert "herinnering" in p_text
+        assert "Bizziphone" in p_text
+        assert "dagvaarding" in p_text
+        assert "deurwaarder" in p_text
+        assert "afsluiting" in p_text
+        assert "waiting_side" in p_text
+        assert "open_obligation" in p_text
+    assert "Use 3 Tiers" in v7_text
 
 
 def test_understanding_contract_defaults_pre_v6_rows_and_keeps_strict_schema() -> None:

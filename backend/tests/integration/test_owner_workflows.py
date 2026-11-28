@@ -230,19 +230,47 @@ def test_text_command_gets_a_reply(env: Env) -> None:
 
 def test_replay_after_a_recorded_send_still_opens_the_wait(env: Env) -> None:
     """Crash after the send was marked but before the step result was saved: the rerun sees `already`."""
-    from app.contracts import CaseState
-    from app.db.models import WaitRow
+    from datetime import date
+
+    from app.contracts import CaseState, OutboundMode
+    from app.db.models import Case, ChannelIdentity, WaitRow
     from app.pipeline import case_repo as repo
     from app.sender.execute import execute_action
 
     with Session(env.engine) as s, s.begin():
+        company = s.get(Company, env.company_id)
+        assert company is not None
+        company.outbound_mode = OutboundMode.send
+        case = s.get(Case, env.case_id)
+        assert case is not None
+        assert case.primary_person_id is not None
+        s.add(
+            ChannelIdentity(
+                company_id=env.company_id,
+                person_id=case.primary_person_id,
+                channel=Channel.gmail,
+                identity="sanne@example.test",
+                valid_from=date(2026, 1, 1),
+            )
+        )
         repo.transition(s, env.company_id, env.case_id, CaseState.waiting_on_third_party, actor="system")
     approval_id = _pending(env)
     with Session(env.engine) as s, s.begin():
         approvals.decide(s, env.company_id, approval_id, ButtonChoice.d1, at=NOW)
-        action_id = s.scalar(select(ActionRow.id).where(ActionRow.case_id == env.case_id))
-    assert action_id is not None
-    assert execute_action(SenderDeps(env.engine, env.wa, lambda _a: env.drafts), action_id, 1).status == "sent"
+        action = s.scalar(select(ActionRow).where(ActionRow.case_id == env.case_id))
+        assert action is not None
+        msg_id = s.scalar(select(MessageRow.id).where(MessageRow.company_id == env.company_id))
+        assert msg_id is not None
+        action.context_ref = [msg_id]
+        action_id = action.id
+    assert (
+        execute_action(
+            SenderDeps(env.engine, env.wa, lambda _a: env.drafts, gmail_sender=lambda _a: env.drafts),
+            action_id,
+            1,
+        ).status
+        == "sent"
+    )
     assert DBOS.start_workflow(actions.execute_action_wf, str(action_id), 1, False).get_result() == "already"
     with Session(env.engine) as s:
         assert s.scalar(select(func.count()).select_from(WaitRow).where(WaitRow.case_id == env.case_id)) == 1
