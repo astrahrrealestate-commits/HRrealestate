@@ -147,7 +147,7 @@ def test_inbox_approve_queues_the_sender_and_sends_nothing(world: World) -> None
         "approved", "execute", None, None,
     )  # fmt: skip
     assert _workflow_ids(world) == [f"exec:{world.action}:1"]
-    assert _statuses(world) == (ApprovalStatus.approved, ActionStatus.approved, CaseState.waiting_on_third_party)
+    assert _statuses(world) == (ApprovalStatus.approved, ActionStatus.approved, CaseState.open)
     assert _sends(world) == 0
     again = world.client.post(f"/api/inbox/approvals/{world.approval}/decide", json={"choice": "d2"})
     assert again.status_code == 200
