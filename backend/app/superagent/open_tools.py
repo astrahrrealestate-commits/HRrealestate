@@ -34,10 +34,10 @@ from app.pipeline.document_search import DocFilter, doc_filters
 from app.pipeline.injection_scan import scan
 from app.pipeline.person_memory import stored_memory
 
-MAIL_CHARS = 8_000
-ATTACHMENT_CHARS = 6_000
+MAIL_CHARS = 6_000
+ATTACHMENT_CHARS = 4_000
 THREAD_MAIL_CHARS = 1_500
-THREAD_CHARS = 14_000
+THREAD_CHARS = 10_000
 MAX_THREAD = 60
 PAGE_CHARS = 6_000
 MAX_CASES = 10

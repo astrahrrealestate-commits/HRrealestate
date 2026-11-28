@@ -15,14 +15,14 @@ def test_inbox_critical_path_agents_do_not_spend_hidden_thinking_tokens() -> Non
     assert model_settings(_settings(), UNDERSTANDING)["thinking"] == "minimal"
 
 
-def test_drafts_are_quality_tier_and_think_high() -> None:
+def test_drafts_are_quality_tier_and_think_medium() -> None:
     """M13: the drafts Harjot sends are worth the reasoning (app.llm.tiers); see tests/unit/llm/test_tiers.py."""
     for proposer in (PROPOSER, PROPOSER_DOCS, PROPOSER_GUIDED, PROPOSER_PERSONA):
-        assert model_settings(_settings(), proposer)["thinking"] == "high"
+        assert model_settings(_settings(), proposer)["thinking"] == "medium"
 
 
-def test_agents_without_a_choice_keep_the_provider_default_and_the_caps() -> None:
+def test_the_planner_thinks_medium_with_the_global_caps() -> None:
     chosen = model_settings(_settings(), CONCIERGE)
-    assert "thinking" not in chosen
+    assert chosen["thinking"] == "medium"
     assert chosen["max_tokens"] == _settings().llm_max_output_tokens
     assert chosen["timeout"] == _settings().llm_timeout_sec

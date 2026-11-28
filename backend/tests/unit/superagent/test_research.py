@@ -1,6 +1,7 @@
 """The read-only research loop: tools wrapped for the model, capped, escaped, scoped to the server's company."""
 
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -10,6 +11,7 @@ from pydantic_ai import Agent
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
+from pydantic_ai.usage import RunUsage
 
 from app.core.errors import BudgetExceededError
 from app.core.settings import Settings
@@ -244,13 +246,34 @@ def test_a_lookup_that_runs_its_own_model_call_works_inside_a_research_tool(
     assert "reranked: boiler still broken" in seen["returns"][0]
 
 
-def test_the_research_loop_thinks_low_so_its_lookups_fit_the_deadline() -> None:
-    """Gemini 3 thinks high by default on every tool turn; with that, half the eval questions ran past the 35 s
-    deadline. The loop routes lookups and writes from what they return, so it thinks low."""
+def test_the_research_loop_thinks_medium_never_high() -> None:
+    """ADR 0019: what Harjot reads thinks `medium`. `high` ran half the eval questions past the old deadline."""
     from app.superagent import research_run
 
     seen: dict[str, Any] = {}
     agent = MagicMock(run_sync=lambda query, **kwargs: seen.update(kwargs))
     deps = research.SuperAgentDeps(MagicMock(), _settings(), uuid4(), None)
     research_run._start(35.0, agent, "q", deps).result()
-    assert seen["model_settings"]["thinking"] == "low"
+    assert seen["model_settings"]["thinking"] == "medium"
+
+
+def test_each_research_request_gets_90_seconds_within_the_deadline() -> None:
+    from app.superagent import research_run
+
+    seen: dict[str, Any] = {}
+    agent = MagicMock(run_sync=lambda query, **kwargs: seen.update(kwargs))
+    deps = research.SuperAgentDeps(MagicMock(), _settings(), uuid4(), None)
+    research_run._start(270.0, agent, "q", deps).result()
+    assert seen["model_settings"]["timeout"] == 90
+
+
+def test_the_late_usage_of_a_run_is_written_to_its_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.superagent import research_run
+
+    row = MagicMock()
+    session = MagicMock()
+    session.__enter__.return_value.scalar.return_value = row
+    monkeypatch.setattr(research_run, "Session", lambda _engine: session)
+    usage = RunUsage(input_tokens=10, output_tokens=5, cache_read_tokens=4)
+    research_run.record_late_usage(MagicMock(), uuid4(), usage, Decimal("0.05"))
+    assert (row.tokens_in, row.tokens_out, row.tokens_cached, row.cost_usd) == (10, 5, 4, Decimal("0.05"))

@@ -4,11 +4,12 @@ worker thread with a request cap, and a run past its deadline cancelled or stopp
 import contextvars
 from collections.abc import Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from decimal import Decimal
 from uuid import UUID
 
 from pydantic_ai import Agent
 from pydantic_ai.run import AgentRunResult
-from pydantic_ai.settings import ModelSettings, ThinkingLevel
+from pydantic_ai.settings import ModelSettings
 from pydantic_ai.usage import RunUsage, UsageLimits
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
@@ -16,13 +17,12 @@ from sqlalchemy.orm import Session
 from app.context.compiler import SUMMARY_PREFIX
 from app.contracts.sourced_answer import SourcedAnswer
 from app.db.models import ModelCall
+from app.llm.calls import run_cost
 from app.llm.render import data_block
 from app.superagent.research_base import MAX_TOOL_CALLS, SuperAgentDeps
 
 MAX_TOKENS = 4000  # Gemini counts thinking tokens against the cap
-# Gemini 3 thinks high by default on every tool turn, which ran half the questions past the deadline. The loop routes
-# lookups and writes from what they return; it needs no deep reasoning of its own.
-THINKING: ThinkingLevel = "low"
+REQUEST_SEC = 90.0  # one tool turn at `medium`: more than the short timeout, never the whole deadline
 HISTORY_LINES = 24  # 12 exchanges
 HISTORY_LINE_CHARS = 1220
 _POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="research")
@@ -40,8 +40,8 @@ def _start(
     deadline: float, agent: Agent[SuperAgentDeps, SourcedAnswer], query: str, deps: SuperAgentDeps
 ) -> "Future[AgentRunResult[SourcedAnswer]]":
     """The run on a worker thread, so a hung provider cannot hold the owner's request past the deadline."""
-    settings = ModelSettings(timeout=min(deps.settings.llm_timeout_sec, deadline), max_tokens=MAX_TOKENS)
-    settings["thinking"] = THINKING
+    settings = ModelSettings(timeout=min(REQUEST_SEC, deadline), max_tokens=MAX_TOKENS)
+    settings["thinking"] = deps.settings.llm_quality_thinking  # `high` ran past the deadline (ADR 0019)
     limits = UsageLimits(request_limit=MAX_TOOL_CALLS + 3, tool_calls_limit=MAX_TOOL_CALLS + 5)
     context = contextvars.copy_context()  # keeps the trace of the turn
     return _POOL.submit(
@@ -49,12 +49,13 @@ def _start(
     )
 
 
-def record_late_usage(engine: Engine, call_id: UUID, usage: RunUsage) -> None:
+def record_late_usage(engine: Engine, call_id: UUID, usage: RunUsage, cost: Decimal | None = None) -> None:
     """The tokens of a run that finished after its owner was told it ran out of time (the budget must count them)."""
     with Session(engine) as session, session.begin():
         row = session.scalar(select(ModelCall).where(ModelCall.id == call_id))
         if row is not None:
             row.tokens_in, row.tokens_out = usage.input_tokens, usage.output_tokens
+            row.tokens_cached, row.cost_usd = usage.cache_read_tokens, cost
 
 
 def _given_up(engine: Engine, call_id: UUID, run: "Future[AgentRunResult[SourcedAnswer]]") -> None:
@@ -65,6 +66,7 @@ def _given_up(engine: Engine, call_id: UUID, run: "Future[AgentRunResult[Sourced
 
     def done(finished: "Future[AgentRunResult[SourcedAnswer]]") -> None:
         if not finished.cancelled() and finished.exception() is None:
-            record_late_usage(engine, call_id, finished.result().usage)
+            result = finished.result()
+            record_late_usage(engine, call_id, result.usage, run_cost(result))
 
     run.add_done_callback(done)

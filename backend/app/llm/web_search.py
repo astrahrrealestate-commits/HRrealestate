@@ -24,7 +24,7 @@ from app.core.ids import new_id
 from app.core.settings import Settings
 from app.db.models import ModelCall
 from app.llm.budget import check_budget
-from app.llm.calls import _cost, _record, is_transient
+from app.llm.calls import _record, is_transient, run_cost
 from app.llm.prompts import load_prompt
 from app.llm.render import data_block
 from app.llm.runtime import build_model, describe_model_error, model_name_for
@@ -84,7 +84,9 @@ def grounded_search(
     agent = Agent(
         build_model(settings, NAME), instructions=loaded.text, capabilities=[NativeTool(WebSearchTool())]
     )  # fmt: skip
-    limits = ModelSettings(timeout=settings.llm_timeout_sec, max_tokens=settings.llm_max_output_tokens)
+    limits = ModelSettings(
+        timeout=settings.llm_timeout_sec, max_tokens=settings.llm_max_output_tokens, thinking=settings.llm_fast_thinking
+    )
     started = time.perf_counter()
     try:
         result = agent.run_sync(prompt, model_settings=limits)
@@ -100,7 +102,7 @@ def grounded_search(
     if row is not None and engine is not None:
         row.latency_ms = int((time.perf_counter() - started) * 1000)
         row.output = {"sources": [s.title for s in sources]}
-        row.cost_usd = _cost(result)
+        row.cost_usd = run_cost(result)
         row.tokens_in, row.tokens_out = result.usage.input_tokens, result.usage.output_tokens
         _record(engine, row)
     return sources

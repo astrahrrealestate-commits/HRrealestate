@@ -19,11 +19,12 @@ MIDDLE_MARKER = "\n[…middle truncated…]\n"
 
 @dataclass(frozen=True)
 class DossierBudget:
-    total: int = 60_000
-    current_attachment: int = 20_000  # each attachment of the mail being answered
-    other_attachment: int = 6_000
-    line: int = 4_000  # one earlier message
-    newest_thread: int = 12_000  # kept for the newest messages before any attachment is taken
+    total: int = 26_000  # input is paid on every draft and again on its retry (ADR 0019)
+    current_attachment: int = 12_000  # each attachment of the mail being answered
+    other_attachment: int = 3_000
+    line: int = 3_000  # one earlier message
+    newest_thread: int = 8_000  # kept for the newest messages before any attachment is taken
+    floor: int = 8_000  # thread and attachments keep this much (at most a third of `total`) however big the rest is
 
 
 def _memory(m: PersonMemory) -> str:
@@ -67,9 +68,9 @@ class _Fitter:
             self.left -= len(_block(tag, kept))
         return kept
 
-    def clip(self, tag: str, items: Sequence[AttachmentText], limit: int) -> list[str]:
+    def clip(self, tag: str, items: Sequence[AttachmentText], limits: Sequence[int]) -> list[str]:
         kept: list[str] = []
-        for item in items:
+        for item, limit in zip(items, limits, strict=True):
             room = min(limit, self.left - 200)
             if room < min(MIN_CLIP, len(item.text)):
                 break
@@ -78,6 +79,17 @@ class _Fitter:
                 break
             kept += took
         return kept
+
+
+def _shares(lengths: Sequence[int], room: int, cap: int) -> list[int]:
+    """A character limit per file: short ones take only what they need, the long ones split what is left."""
+    out = [0] * len(lengths)
+    left = room - 200 * len(lengths)  # each file's name and marks
+    for n, i in enumerate(sorted(range(len(lengths)), key=lambda i: lengths[i])):
+        share = max(left // (len(lengths) - n), HEAD_TAIL_MIN)
+        out[i] = min(cap, share)
+        left -= min(lengths[i], out[i])
+    return out
 
 
 def _block(tag: str, texts: Sequence[str]) -> str:
@@ -114,22 +126,24 @@ ORDER = (
 
 
 def render_dossier(d: Dossier, budget: DossierBudget | None = None) -> list[str]:
-    """Data blocks, at most `budget.total` characters unless the mail being answered alone is larger: it is never cut.
-    Over budget, references and documents go first, then sender history, the oldest thread lines, older attachments;
-    the newest messages keep `newest_thread`, so attachments never hide what was just said."""
+    """Data blocks, about `budget.total` characters. The mail being answered is never cut and the short fixed parts
+    (rules, waits, research) are always kept; thread and attachments get what is left, never less than the floor, so a
+    long mail (its sender controls that) cannot push the rest out. Over budget, references and documents go first,
+    then sender history, the oldest thread lines, older attachments; the newest messages keep `newest_thread`."""
     budget = budget or DossierBudget()
     subject = f"Subject: {one_line(d.current.subject)}\n" if d.current.subject else ""
     blocks = {"current_message": _block("current_message", [subject + d.current.render()])}
-    if len(blocks["current_message"]) >= budget.total:
-        return [blocks["current_message"]]
     fixed = _fixed(d)
-    fit = _Fitter(budget.total - sum(len(b) + 1 for b in (*blocks.values(), *fixed.values())))
+    spare = budget.total - sum(len(b) + 1 for b in (*blocks.values(), *fixed.values()))
+    fit = _Fitter(max(spare, min(budget.floor, budget.total // 3)))
     newest_first = [_line(line, budget.line) for line in reversed(d.thread)]
-    thread = fit.take("thread", newest_first, budget.newest_thread)
+    current = [a for a in d.attachments if a.current]
+    first = min(budget.newest_thread, fit.left // 2) if current else budget.newest_thread  # the files keep half
+    thread = fit.take("thread", newest_first, first)
     tag = "attachment_text"
-    files = fit.clip(tag, [a for a in d.attachments if a.current], budget.current_attachment)
+    files = fit.clip(tag, current, _shares([len(a.text) for a in current], fit.left, budget.current_attachment))
     older = [a for a in d.attachments if not a.current]
-    files += fit.clip(tag, older, budget.other_attachment)
+    files += fit.clip(tag, older, [budget.other_attachment] * len(older))
     thread += fit.take("thread", newest_first[len(thread) :])
     kept = {
         tag: files,

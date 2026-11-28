@@ -537,3 +537,10 @@ bidirectional translation controls onto the new unified Composer, and fixed what
 - [ ] Connections status still only checks the token file has an email; no live Calendar check
 - [ ] A create that times out after Google saved the event can be approved twice (needs a deterministic event id)
 - [ ] A failed invite read still shows as no invites
+
+## LLM token spend and draft length (2026-11-29; [ADR 0019](adr/0019-llm-reasoning-levels.md))
+- [x] Explicit reasoning levels (drafts and Astra `medium`, background `low`, nothing `high`), person memory and draft research on the fast tier
+- [x] Dossier capped at 26k characters, Astra capped at 8 lookups with shorter reads, every request of a run costed in `model_calls`
+- [x] `proposer/v15` published and pinned: fuller, crisper replies. Real-model eval holds `v14` (ADR 0019). `make check` 4115 unit, 1578 integration, 86 frontend; estateos-reviewer verdict ship, estateos-security 0 blockers
+- [ ] Saving measured on stage from `model_calls` (per `prompt_name`, before and after the deploy)
+- [ ] Concierge and research eval at the new levels

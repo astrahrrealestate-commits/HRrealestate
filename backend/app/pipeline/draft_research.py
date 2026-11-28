@@ -237,7 +237,7 @@ def _ask(
 ) -> list[Finding]:  # fmt: skip
     if not sources or left <= 1:
         return []
-    timed = settings.model_copy(update={"llm_quality_timeout_sec": min(settings.llm_quality_timeout_sec, left)})
+    timed = settings.model_copy(update={"llm_timeout_sec": left})  # what is left of DEADLINE_SEC
     ctx = CallContext(company_id, "draft_research", message_ids=(message_id,))
     try:
         out = run_agent(engine, timed, DRAFT_RESEARCH, draft_research_prompt(questions, sources), ctx).output

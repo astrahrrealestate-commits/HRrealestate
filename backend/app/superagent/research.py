@@ -28,6 +28,7 @@ from app.core.logging import get_logger
 from app.core.settings import Settings
 from app.db.models import ModelCall
 from app.llm.budget import CONCIERGE_PURPOSE, check_budget
+from app.llm.calls import run_cost
 from app.llm.embeddings import TextEmbedder
 from app.llm.render import data_block
 from app.llm.runtime import build_model, describe_model_error
@@ -261,6 +262,7 @@ def _finish(engine: Engine, row: ModelCall, started: float, deps: SuperAgentDeps
     row.output = {**(row.output or {}), "steps": list(deps.steps)}
     if usage is not None:
         row.tokens_in, row.tokens_out = usage.input_tokens, usage.output_tokens
+        row.tokens_cached = usage.cache_read_tokens
     record_call(engine, row)
 
 
@@ -315,6 +317,7 @@ def run_research(
         return None
     screened = screen(result.output, deps.sources, deps.steps)
     row.output = {"chars": len(screened.answer), "sources": len(screened.sources)}
+    row.cost_usd = run_cost(result)  # every tool turn, so a budget sees the whole loop
     _finish(engine, row, started, deps, result.usage)
     if not screened.answer:
         return None

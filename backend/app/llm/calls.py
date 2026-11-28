@@ -16,7 +16,7 @@ import httpx
 from pydantic import BaseModel
 from pydantic_ai import Agent
 from pydantic_ai.exceptions import FallbackExceptionGroup, ModelHTTPError
-from pydantic_ai.messages import UserContent
+from pydantic_ai.messages import ModelResponse, UserContent
 from pydantic_ai.settings import ModelSettings, ThinkingLevel
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
@@ -29,7 +29,7 @@ from app.db.models import ModelCall
 from app.llm.budget import check_budget
 from app.llm.prompts import LoadedPrompt, load_prompt
 from app.llm.runtime import build_model, describe_model_error, model_name_for, output_for
-from app.llm.tiers import tier_of
+from app.llm.tiers import READ_BY_OWNER, SLOW_AGENTS, tier_of
 
 AGENT_RETRIES = 2  # re-asks on contract validation failure, inside one run
 
@@ -59,8 +59,8 @@ class AgentSpec[T]:
     gemini_prompted: bool = (
         False  # schema too nested for Gemini's tool mode: prompt for JSON instead (runtime.output_for)
     )
-    # Reasoning effort. Gemini 2.5 thinks by default and bills those hidden tokens as output (a 500-token draft took
-    # 4,750 tokens and 26 s), so agents on the inbox's critical path turn it down. None keeps the provider default.
+    # Reasoning effort. Gemini thinks by default and bills those hidden tokens as output (a 500-token draft took
+    # 4,750 tokens and 26 s). None means the level from Settings, never the provider default (ADR 0019).
     thinking: ThinkingLevel | None = None
 
 
@@ -73,9 +73,11 @@ def is_transient(exc: BaseException) -> bool:
     return isinstance(exc, httpx.TransportError | TimeoutError | ConnectionError)
 
 
-def _cost(result: Any) -> Decimal | None:
+def run_cost(result: Any) -> Decimal | None:
+    """The price of every model request in the run (retries and tool turns too)."""
     try:
-        return Decimal(str(result.response.cost().total_price))
+        responses = [m for m in result.new_messages() if isinstance(m, ModelResponse)]
+        return sum((Decimal(str(m.cost().total_price)) for m in responses), Decimal(0)) if responses else None
     except Exception:  # fake/unknown models have no price; cost is audit data, never a failure
         return None
 
@@ -114,18 +116,19 @@ def _row(
 
 
 def model_settings(settings: Settings, spec: AgentSpec[Any]) -> ModelSettings:
-    """Fast agents keep their own reasoning level and the global caps; quality agents (app.llm.tiers) think `high`
-    with the longer timeout and token cap, since Gemini counts thinking tokens as output."""
+    """Quality agents (app.llm.tiers) think `llm_quality_thinking` with the longer timeout and token cap, since Gemini
+    counts thinking tokens as output. The rest keep the global token cap, the short timeout (long inputs, SLOW_AGENTS,
+    the long one) and their own level, else Astra's answers think like the drafts and the rest `llm_fast_thinking`."""
     if tier_of(spec.name) == "quality":
         return ModelSettings(
             timeout=settings.llm_quality_timeout_sec,
             max_tokens=settings.llm_quality_max_output_tokens,
-            thinking="high",
+            thinking=settings.llm_quality_thinking,
         )
-    chosen = ModelSettings(timeout=settings.llm_timeout_sec, max_tokens=settings.llm_max_output_tokens)
-    if spec.thinking is not None:
-        chosen["thinking"] = spec.thinking
-    return chosen
+    default = settings.llm_quality_thinking if spec.name in READ_BY_OWNER else settings.llm_fast_thinking
+    thinking = default if spec.thinking is None else spec.thinking
+    timeout = settings.llm_quality_timeout_sec if spec.name in SLOW_AGENTS else settings.llm_timeout_sec
+    return ModelSettings(timeout=timeout, max_tokens=settings.llm_max_output_tokens, thinking=thinking)
 
 
 def run_agent[T: BaseModel](
@@ -157,7 +160,7 @@ def run_agent[T: BaseModel](
     row.latency_ms = int((time.perf_counter() - started) * 1000)
     dumped = output.model_dump(mode="json")
     row.output = {"redacted": True, "chars": len(str(dumped))} if spec.redact_output else dumped
-    row.cost_usd = _cost(result)
+    row.cost_usd = run_cost(result)
     row.tokens_in, row.tokens_out = usage.input_tokens, usage.output_tokens
     row.tokens_cached = getattr(usage, "cache_read_tokens", None)
     if (configured := model_name_for(settings, spec.name)) != "fake":  # provider's resolved name, for audit and drift

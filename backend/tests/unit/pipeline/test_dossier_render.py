@@ -77,7 +77,7 @@ def test_a_current_mail_larger_than_the_budget_is_still_whole() -> None:
     body = "B" * 30_000
     blocks = render_dossier(_dossier(current=_line(body), thread=(_line("EERDER"),)), DossierBudget(total=20_000))
     assert body in blocks[-1]
-    assert len(blocks) == 1
+    assert [b.split(">", 1)[0] for b in blocks] == ["<thread", "<current_message"]  # context keeps its floor
 
 
 def test_over_budget_references_and_documents_go_before_history_then_the_oldest_thread_lines() -> None:
@@ -117,8 +117,9 @@ def test_many_attachments_never_push_out_the_newest_thread_lines() -> None:
     blocks = render_dossier(d)
     text = "\n".join(blocks)
     assert all(f"REGEL-{i}." in text for i in range(30, 40))
-    assert "y" * 15_000 in text
-    assert sum(len(b) for b in blocks) <= 60_000
+    assert all(f"{i}.pdf" in text for i in range(6))  # every file of the answered mail, each a share
+    assert "y" * 1_500 in text
+    assert sum(len(b) for b in blocks) <= 26_000
 
 
 def test_flagged_text_is_marked_and_cannot_close_its_block() -> None:
@@ -157,3 +158,67 @@ def test_attachments_that_could_not_be_read_are_named_in_their_own_block() -> No
     assert tags == ["unread_attachments", "current_message"]
     assert "scan" in blocks[0]
     assert blocks[0].count("</unread_attachments>") == 1  # escaped like every other untrusted value
+
+
+def test_the_default_budget_holds_a_busy_case_within_26k_characters() -> None:
+    d = _dossier(
+        thread=tuple(_line(f"REGEL-{i}. " + "x" * 3_000, i) for i in range(60)),
+        attachments=tuple(AttachmentText(uuid4(), f"{i}.pdf", "y" * 50_000, False, i < 3) for i in range(12)),
+        documents=tuple(_passage("DOC " + "x" * 3_000) for _ in range(4)),
+    )
+    blocks = render_dossier(d)
+    assert sum(len(b) for b in blocks) <= 26_000
+    text = "\n".join(blocks)
+    assert "REGEL-59." in text  # the newest message
+    assert "0.pdf" in text  # the current mail's attachment
+
+
+def test_a_huge_current_mail_still_carries_the_rules_the_thread_and_its_attachment() -> None:
+    """The sender controls the mail's length: it must never push out Harjot's standing rules."""
+    d = _dossier(
+        current=_line("B" * 30_000, message_id=CURRENT), thread=(_line("EERDER"),), owner_rules=("Nooit via Jansen",),
+        attachments=(AttachmentText(uuid4(), "offerte.pdf", "EUR 1.180", False, True),),
+    )  # fmt: skip
+    text = "\n".join(render_dossier(d))
+    assert "B" * 30_000 in text
+    assert all(part in text for part in ("Nooit via Jansen", "EERDER", "EUR 1.180"))
+
+
+def test_full_fixed_parts_never_starve_the_thread_and_the_current_attachment() -> None:
+    d = _dossier(
+        thread=(_line("EERDER"),), owner_rules=("r" * 6_000,), waiting=("w" * 6_000,), quote="q" * 6_000,
+        research=tuple(Finding(question="Prijs?", answer="a" * 1_500, url="https://example.nl/p") for _ in range(4)),
+        unread_attachments=tuple(f"{i}-" + "n" * 100 for i in range(60)),
+        attachments=(AttachmentText(uuid4(), "offerte.pdf", "EUR 1.180", False, True),),
+    )  # fmt: skip
+    text = "\n".join(render_dossier(d))
+    assert "EERDER" in text
+    assert "EUR 1.180" in text
+
+
+def test_every_attachment_of_the_mail_being_answered_gets_a_share() -> None:
+    d = _dossier(
+        current=_line("B" * 10_000, message_id=CURRENT),
+        attachments=tuple(AttachmentText(uuid4(), f"bijlage-{i}.pdf", "y" * 20_000, False, True) for i in range(4)),
+    )
+    text = "\n".join(render_dossier(d))
+    assert all(f"bijlage-{i}.pdf" in text for i in range(4))
+
+
+def test_a_long_thread_never_takes_the_room_of_the_answered_mails_attachment() -> None:
+    d = _dossier(
+        current=_line("B" * 30_000, message_id=CURRENT),
+        thread=tuple(_line(f"regel {i} " + "x" * 700, i) for i in range(60)),
+        attachments=(AttachmentText(uuid4(), "offerte.pdf", "EUR " + "y" * 5_000, False, True),),
+    )
+    text = "\n".join(render_dossier(d))
+    assert "regel 59 " in text
+    assert "y" * 2_000 in text
+
+
+def test_tiny_files_do_not_cut_the_long_one_to_an_equal_share() -> None:
+    small = tuple(AttachmentText(uuid4(), f"klein-{i}.txt", "kort", False, True) for i in range(5))
+    contract = AttachmentText(uuid4(), "contract.pdf", "y" * 20_000, False, True)
+    text = "\n".join(render_dossier(_dossier(attachments=(contract, *small))))
+    assert "y" * 8_000 in text
+    assert all(f"klein-{i}.txt" in text for i in range(5))

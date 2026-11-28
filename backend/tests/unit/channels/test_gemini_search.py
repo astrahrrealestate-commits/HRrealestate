@@ -173,3 +173,9 @@ def test_the_gemini_search_needs_a_gemini_model() -> None:
 def test_prod_accepts_gemini_as_the_search_provider() -> None:
     problems = production_problems(_settings(env="prod", price_source="web"))
     assert not any("price_search_provider" in p for p in problems)
+
+
+def test_the_search_call_thinks_low(requests: list[dict[str, Any]]) -> None:
+    _search("loodgieter prijs", _Fetcher())
+    [body] = requests
+    assert body["generationConfig"]["thinkingConfig"]["thinking_level"] == "LOW"

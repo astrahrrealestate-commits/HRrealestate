@@ -184,7 +184,7 @@ def refresh_for_message(engine: Engine, settings: Settings, message_id: UUID) ->
             )
         )
         if not _drafts(body):
-            return  # only a mail that gets a draft needs the memory; a thank-you costs no quality-tier call
+            return  # only a mail that gets a draft needs the memory; a thank-you costs no model call
         company_id, person_id = msg.company_id, msg.person_id
     try:
         refresh_person_memory(engine, settings, company_id, person_id)

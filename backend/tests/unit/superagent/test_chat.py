@@ -1,5 +1,6 @@
 """The Super Agent's direct-answer call: one Pydantic AI text call on the configured model (Gemini by default)."""
 
+from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -7,6 +8,7 @@ from uuid import uuid4
 import pytest
 from pydantic_ai.messages import ModelMessage, ModelRequest, ModelResponse, TextPart, UserPromptPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.profiles import ModelProfile
 
 from app.core.errors import BudgetExceededError
 from app.core.settings import Settings
@@ -93,3 +95,23 @@ def test_history_lines_become_alternating_model_messages() -> None:
 
 def test_token_budget_leaves_room_for_a_conversational_reply() -> None:
     assert chat.CHAT_MAX_TOKENS >= 600
+
+
+def test_the_chat_answer_states_its_reasoning_level(monkeypatch: pytest.MonkeyPatch, recorded: list[Any]) -> None:
+    seen: dict[str, Any] = {}
+
+    def reply(_messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        seen["thinking"] = info.model_request_parameters.thinking
+        return ModelResponse(parts=[TextPart("ok")])
+
+    model = FunctionModel(reply, profile=ModelProfile(supports_thinking=True))  # others drop the setting
+    monkeypatch.setattr(chat, "build_model", lambda _settings, _name: model)
+    assert chat.chat_answer(MagicMock(), _settings(), uuid4(), "s", [], "Hi") == "ok"
+    assert seen["thinking"] == "medium"
+
+
+def test_the_chat_answer_records_its_cost(monkeypatch: pytest.MonkeyPatch, recorded: list[Any]) -> None:
+    monkeypatch.setattr(chat, "build_model", lambda _settings, _name: _echo({}))
+    monkeypatch.setattr(chat, "run_cost", lambda _result: Decimal("0.02"))
+    chat.chat_answer(MagicMock(), _settings(), uuid4(), "s", [], "Hi")
+    assert (recorded[0].cost_usd, recorded[0].tokens_cached) == (Decimal("0.02"), 0)

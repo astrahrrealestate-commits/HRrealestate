@@ -22,18 +22,18 @@ def _s(**kw: Any) -> Settings:
     return Settings(database_url="postgresql+psycopg://u:p@h/db", _env_file=None, **kw)  # type: ignore[call-arg]
 
 
-def test_the_quality_tier_names_the_four_agents() -> None:
-    assert frozenset({"proposer", "draft_research", "super_agent_research", "person_memory"}) == QUALITY_AGENTS
+def test_the_quality_tier_names_the_two_agents() -> None:
+    assert frozenset({"proposer", "super_agent_research"}) == QUALITY_AGENTS
     assert tier_of("proposer") == "quality"
     assert tier_of("understanding") == "fast"
 
 
-def test_quality_agents_use_the_quality_model_with_high_thinking() -> None:
+def test_quality_agents_use_the_quality_model_with_the_quality_thinking() -> None:
     s = _s(llm_model=FLASH, llm_quality_model=PRO)
     for agent in QUALITY_AGENTS:
         assert model_name_for(s, agent) == PRO
     for spec in (PROPOSER, PROPOSER_PERSONA):
-        assert model_settings(s, spec)["thinking"] == "high"
+        assert model_settings(s, spec)["thinking"] == "medium"
 
 
 def test_fast_agents_keep_llm_model_and_their_thinking() -> None:

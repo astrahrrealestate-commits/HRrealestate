@@ -2,6 +2,7 @@
 
 import threading
 import time
+from decimal import Decimal
 from typing import Any
 from unittest.mock import MagicMock
 from uuid import UUID, uuid4
@@ -165,7 +166,9 @@ def test_the_cost_of_a_run_past_its_deadline_is_still_recorded(
     rows: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     late: list[Any] = []
-    monkeypatch.setattr(research_run, "record_late_usage", lambda _e, call_id, usage: late.append((call_id, usage)))
+    monkeypatch.setattr(
+        research_run, "record_late_usage", lambda _e, call_id, usage, _cost=None: late.append((call_id, usage))
+    )
     model = _model([], {"answer": "late", "sources": [], "found": True}, [], delay=0.4)
     _run(monkeypatch, model, deadline=0.1)
     time.sleep(1.0)
@@ -255,3 +258,18 @@ def test_no_web_search_provider_is_a_result_not_a_crash(rows: list[Any], monkeyp
     got = _run(monkeypatch, _model(calls, {"answer": "I could not search.", "sources": [], "found": False}, seen))
     assert research.LOOKUP_FAILED in seen[0]
     assert got.answer.startswith(NOT_FOUND)  # nothing found after lookups: the server says so, not the model
+
+
+def test_a_research_run_records_its_cost_and_cached_tokens(rows: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(research, "run_cost", lambda _result: Decimal("0.03"))
+    _run(monkeypatch, _model([], {"answer": "x", "sources": [], "found": True}, []))
+    assert (rows[0].cost_usd, rows[0].tokens_cached) == (Decimal("0.03"), 0)
+
+
+def test_a_late_run_records_its_cost_too(rows: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    late: list[Any] = []
+    monkeypatch.setattr(research_run, "run_cost", lambda _result: Decimal("0.04"))
+    monkeypatch.setattr(research_run, "record_late_usage", lambda _e, _id, _usage, cost=None: late.append(cost))
+    _run(monkeypatch, _model([], {"answer": "late", "sources": [], "found": True}, [], delay=0.4), deadline=0.1)
+    time.sleep(1.0)
+    assert late == [Decimal("0.04")]

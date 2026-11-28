@@ -92,3 +92,8 @@ def test_a_forbidden_phrase_is_reported_with_its_context() -> None:
     assert problem is not None
     assert problem.startswith("forbidden 'aansprakelijk'")
     assert "erkennen geen aansprakelijkheid" in problem
+
+
+def test_a_reply_shorter_than_the_case_asks_is_a_miss() -> None:
+    out = V6Output(variants=["Akkoord."])
+    assert proposer_v6_eval.hard_problem(V6Label(group="x", min_words=20), out) == "too short: 1 words"

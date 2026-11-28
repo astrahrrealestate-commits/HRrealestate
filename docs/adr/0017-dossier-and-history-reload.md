@@ -13,7 +13,7 @@ business. Prompts, now much larger, stayed in `model_calls` after a person was e
 1. **One dossier per mail** (`app/pipeline/dossier.py`), read by every proposal and owner redraft: the thread and the
    case's mail (each message's new part), Harjot's replies found only as quotes, the sender's other mail, attachment
    text, the case's own documents, the company reference library (`documents.is_reference`), person memory, owner
-   rules and open waits. `render_dossier` fits it into 60,000 characters and never cuts the mail being answered.
+   rules and open waits. `render_dossier` fits it into 26,000 characters (60,000 until [ADR 0019](0019-llm-reasoning-levels.md)) and never cuts the mail being answered.
 2. **Scope by person, not by thread.** A tenant's dossier holds their own mail and papers and what was sent to them; a
    contractor's adds the report of the case's main person; anyone the directory does not know sees only their own
    words. Unit documents are left out (they include earlier tenants' papers).
@@ -28,7 +28,8 @@ business. Prompts, now much larger, stayed in `model_calls` after a person was e
    from the old eight by migration 0054, including the stored understanding bodies.
 6. **Two model tiers, Gemini API only.** Proposer, draft research, Astra's research loop and person memory use
    `LLM_QUALITY_MODEL` at reasoning `high`; everything else keeps the fast model and its own reasoning level. Prod
-   refuses any other provider, fallback or embedding.
+   refuses any other provider, fallback or embedding. (Tiers and levels amended by [ADR 0019](0019-llm-reasoning-levels.md):
+   only the proposer and the research loop are quality tier, and nothing runs at `high`.)
 7. **Read before drafting; tenancy and older mail in view.** A pipeline step before the draft reads the mail's
    attachments and reviews a contractor's quote (`prepare_for_draft`). The dossier adds the person's tenancy as the
    directory and the BRIXX rent ledger hold it (unit, lease, latest rent, overdue invoices, work order) and their
@@ -37,8 +38,8 @@ business. Prompts, now much larger, stayed in `model_calls` after a person was e
    blanks those and any untagged call whose text holds the person's addresses, full name or a line of their mail.
 
 ## Consequences
-- Proposals cost more (a quality-tier call with up to 60k characters, sometimes two). Person memory adds one quality
-  call per person with newer mail; it never blocks a draft.
+- Proposals cost more (a quality-tier call with up to 60k characters, sometimes two; 26k since ADR 0019). Person memory adds one call
+  per person with newer mail (fast tier since ADR 0019); it never blocks a draft.
 - v6 runs before its real-model eval: the spec forbids generic acknowledgements anywhere, and v5 asked for them. The
   eval (`evals/proposer_v6_eval.py`) gates Deploy 2; a failure is fixed in a new prompt version.
 - Unit documents and other tenants' mail are never in a draft, even where they would help; Harjot adds a document to

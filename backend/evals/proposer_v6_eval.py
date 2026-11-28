@@ -9,6 +9,7 @@ also scores Harjot's drafting standard. No database.
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from statistics import median
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -37,6 +38,7 @@ from app.contracts.research import Finding
 from app.core.settings import Settings
 from app.llm.agents.doc_qa import Passage
 from app.llm.agents.proposer import PROPOSER_V6, Persona, ProposerContext, proposer_prompt
+from app.llm.calls import model_settings
 from app.llm.prompts import load_prompt
 from app.pipeline.conversation import ThreadLine
 from app.pipeline.dossier import AttachmentText, Dossier
@@ -99,6 +101,7 @@ class V6Label(BaseModel):
     never_mentions: list[str] = Field(default_factory=list)
     min_questions: int = 0
     max_questions: int | None = None  # the dossier answers the mail: more questions than this is asking what is known
+    min_words: int = 0  # the recommended reply explains itself: shorter than this is a one-liner
     escalate: bool = False
     resolves: bool = False  # nothing is left to decide: the proposal closes the case
     real_only: bool = False
@@ -164,6 +167,8 @@ def hard_problem(label: V6Label, out: V6Output) -> str | None:
     for words in label.mentions_any:
         if not any(w.lower() in first.lower() for w in words):
             return f"missing: {words[0]}"
+    if len(first.split()) < label.min_words:
+        return f"too short: {len(first.split())} words"
     if first.count("?") < label.min_questions:
         return "too few questions"
     if label.max_questions is not None and first.count("?") > label.max_questions:
@@ -211,7 +216,8 @@ def run(version: str, settings: Settings) -> EvalResult:
     agent = spec_agent(settings, PROPOSER_V6.name, Proposal, loaded, gemini_prompted=True)
 
     async def task(inputs: V6Input) -> V6Output:
-        return _output((await agent.run(proposer_prompt(context(inputs, persona), version))).output)
+        prompt = proposer_prompt(context(inputs, persona), version)
+        return _output((await agent.run(prompt, model_settings=model_settings(settings, PROPOSER_V6))).output)
 
     dataset = load()
     if settings.llm_model != "fake":  # the judge needs a real model; the fake cannot grade prose
@@ -229,6 +235,7 @@ def run(version: str, settings: Settings) -> EvalResult:
     scores = score([(g, o) for _, g, o, _ in done])
     if settings.llm_model != "fake":
         scores["judge_pass"] = sum(all(a.value for a in asserts.values()) for *_, asserts in done) / (len(done) or 1)
+        scores["median_words"] = float(median(len(o.variants[0].split()) if o.variants else 0 for _, _, o, _ in done))
     misses = [
         f"| {name} | {problem} | {cell(o.variants[0] if o.variants else '')} |"
         for name, g, o, asserts in done

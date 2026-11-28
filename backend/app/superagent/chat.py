@@ -24,6 +24,7 @@ from app.core.logging import get_logger
 from app.core.settings import Settings
 from app.db.models import ModelCall
 from app.llm.budget import CONCIERGE_PURPOSE, check_budget
+from app.llm.calls import run_cost
 from app.llm.runtime import build_model, describe_model_error
 
 log = get_logger(__name__)
@@ -85,7 +86,9 @@ def chat_answer(
         result = Agent(build_model(settings, AGENT_NAME), instructions=system_prompt).run_sync(
             query,
             message_history=history_messages(history),
-            model_settings=ModelSettings(timeout=settings.llm_timeout_sec, max_tokens=CHAT_MAX_TOKENS),
+            model_settings=ModelSettings(
+                timeout=settings.llm_timeout_sec, max_tokens=CHAT_MAX_TOKENS, thinking=settings.llm_quality_thinking
+            ),
         )
     except Exception as exc:  # a provider problem degrades to the caller's fallback, never to a 500
         row.latency_ms = int((time.perf_counter() - started) * 1000)
@@ -96,5 +99,6 @@ def chat_answer(
     row.latency_ms = int((time.perf_counter() - started) * 1000)
     row.output = {"chars": len(result.output)}
     row.tokens_in, row.tokens_out = result.usage.input_tokens, result.usage.output_tokens
+    row.tokens_cached, row.cost_usd = result.usage.cache_read_tokens, run_cost(result)
     record_call(engine, row)
     return result.output.strip() or None

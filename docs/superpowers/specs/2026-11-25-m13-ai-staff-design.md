@@ -123,7 +123,8 @@ Automatic sending (send mode stays off); running the forwarded-mail repair or la
 - **Gemini only** (user, 2026-11-25): every model call and web search uses the Gemini API key. No other LLM, search
   or embedding provider; the non-Gemini fallback in prod (`openai:gpt-4.1-mini`) is removed and prod refuses any
   non-`google-gla:` model.
-- Models (my call, the user asked for the best quality with thinking on and reasonable speed):
+- Models (my call, the user asked for the best quality with thinking on and reasonable speed; **tiers and reasoning
+  levels amended 2026-11-29 for cost, see ADR 0019**):
   - quality tier, reasoning `high`, 180 s and 16k output tokens per call: proposer, draft research, Astra's research
     loop, person memory. The strongest Gemini Pro model the key lists (`GET /v1beta/models`), fallback
     `google-gla:gemini-3.8-flash` at high reasoning.

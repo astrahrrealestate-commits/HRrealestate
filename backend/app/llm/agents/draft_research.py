@@ -1,5 +1,5 @@
-"""Draft research agent (M13 T8, quality tier): reads the pages found for a mail's research questions and says what
-they answer, each claim tied to a numbered source and a verbatim quote.
+"""Draft research agent (M13 T8, fast tier since ADR 0019): reads the pages found for a mail's research questions and
+says what they answer, each claim tied to a numbered source and a verbatim quote.
 
 Questions and pages are untrusted (they come from the mail and the web): they reach the model only inside escaped
 `<data>` and `<document>` blocks. The `[source N, question Q]` line before each page is written by code. The agent has

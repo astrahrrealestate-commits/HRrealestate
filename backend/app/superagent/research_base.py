@@ -15,7 +15,7 @@ from app.llm.embeddings import TextEmbedder
 from app.superagent.sources import SourceLog
 
 AGENT_NAME = "super_agent_research"
-MAX_TOOL_CALLS = 10
+MAX_TOOL_CALLS = 8  # each tool turn resends every earlier result (ADR 0019)
 MAX_HITS = 10
 SNIPPET_CHARS = 600
 TOOL_SHARE = 0.6  # of the deadline: later lookups are refused, so the model still has time to answer

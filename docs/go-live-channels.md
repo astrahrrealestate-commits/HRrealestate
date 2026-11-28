@@ -306,7 +306,8 @@ Agents run on deterministic offline models until `LLM_MODEL` is set (default `fa
 | Variable | Value |
 |---|---|
 | `LLM_MODEL` | fast tier: `google-gla:gemini-3.8-flash`. Prod runs Gemini only (M13): any other provider or `fake` is refused at startup |
-| `LLM_QUALITY_MODEL` | quality tier (proposer, draft research, Astra's research loop, person memory; reasoning `high`, 180 s, 16k output tokens). Empty = `LLM_MODEL`. Pick it with `uv run python -m app.dev.gemini_models` (lists what the key can call); **not chosen yet** |
+| `LLM_QUALITY_MODEL` | quality tier (the drafts and Astra's research loop; 180 s, 16k output tokens). Empty = `LLM_MODEL`. Pick it with `uv run python -m app.dev.gemini_models` (lists what the key can call); **not chosen yet** |
+| `LLM_QUALITY_THINKING`, `LLM_FAST_THINKING` | reasoning levels, billed as output ([ADR 0019](adr/0019-llm-reasoning-levels.md)): drafts and Astra's answers `medium` (default), background work `low` (default) |
 | `LLM_FALLBACK_MODELS` | `google-gla:gemini-3.8-flash`. Replace `openai:gpt-4.1-mini` **before** deploying M13: prod refuses to start with it |
 | `EMBEDDING_MODEL` | `google-gla:gemini-embedding-001` |
 | `GEMINI_API_KEY` | the one key for every model, embedding and web search. Earlier guidance limited it to test data (Google AI Studio, no EU data processing agreement); the owner chose Gemini only on 2026-11-25, so confirm the key's project is on paid terms with a data processing agreement before real tenant mail runs on it |
