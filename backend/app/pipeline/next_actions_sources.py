@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
 from app.context.message_origin import is_owner_authored
+from app.context.thread_state import is_read
 from app.contracts import ActionType, CaseState, Category, Direction, Urgency
 from app.contracts.categories import current_category
 from app.db.enums import ActionStatus, ApprovalStatus, TaskStatus, WaitStatus
@@ -40,6 +41,7 @@ from app.pipeline.next_actions_items import (
     load_quote_reviews,
     matches_period,
     one_line,
+    period_key,
 )
 
 __all__ = [
@@ -143,18 +145,27 @@ def _newest_per_case(session: Session, company_id: UUID, case_ids: list[UUID]) -
     return {case_id: (message, body) for case_id, message, body in rows}
 
 
+def _reply_approvals(session: Session, company_id: UUID) -> tuple[set[UUID], dict[UUID, datetime]]:
+    """Cases with a reply card waiting, and when each case's newest approved reply was drafted."""
+    rows = session.execute(
+        select(ActionRow.case_id, Approval.status, Approval.created_at)
+        .join(Approval, (Approval.action_id == ActionRow.id) & (Approval.company_id == company_id))
+        .where(
+            ActionRow.company_id == company_id,
+            Approval.status.in_([ApprovalStatus.pending, ApprovalStatus.approved]),
+            ActionRow.type == ActionType.reply_draft,
+        )
+    ).all()
+    pending = {case_id for case_id, status, _ in rows if status is ApprovalStatus.pending}
+    approved: dict[UUID, datetime] = {}
+    for case_id, status, created in rows:
+        if status is ApprovalStatus.approved:
+            approved[case_id] = max(as_utc(created), approved.get(case_id, as_utc(created)))
+    return pending, approved
+
+
 def load_replies_needed(session: Session, company_id: UUID, viewer: ActionViewer) -> list[RankedItem]:
-    live_cases = set(
-        session.scalars(
-            select(ActionRow.case_id)
-            .join(Approval, (Approval.action_id == ActionRow.id) & (Approval.company_id == company_id))
-            .where(
-                Approval.company_id == company_id,
-                Approval.status.in_([ApprovalStatus.pending, ApprovalStatus.approved]),
-                ActionRow.type == ActionType.reply_draft,
-            )
-        ).all()
-    )
+    pending, approved_at = _reply_approvals(session, company_id)
     cases = list(
         session.execute(
             select(Case, Person.display_name)
@@ -162,9 +173,7 @@ def load_replies_needed(session: Session, company_id: UUID, viewer: ActionViewer
             .where(Case.company_id == company_id, Case.state.in_(OPEN_STATES))
         ).all()
     )
-    wanted = [
-        c.id for c, _ in cases if c.id not in live_cases and current_category(c.category.value) is not Category.spam
-    ]
+    wanted = [c.id for c, _ in cases if c.id not in pending and current_category(c.category.value) is not Category.spam]
     newest_of = _newest_per_case(session, company_id, wanted)
     out: list[RankedItem] = []
     for case, name in cases:
@@ -174,7 +183,11 @@ def load_replies_needed(session: Session, company_id: UUID, viewer: ActionViewer
         newest, body = newest_of[case.id]
         if newest.direction is Direction.outbound or is_owner_authored(newest):
             continue
-        if not (isinstance(body, dict) and body.get("requires_reply")):
+        # An approval answers only the mail that existed when its draft was made.
+        if case.id in approved_at and approved_at[case.id] >= as_utc(newest.sent_at):
+            continue
+        # Mail the model has not read (still queued, or failed) is shown: new mail is never hidden.
+        if isinstance(body, dict) and not body.get("requires_reply"):
             continue
         party = viewer.party(name)
         why = (one_line(case.summary) if viewer.inbox else "") or "Inbound message awaiting reply"
@@ -223,7 +236,7 @@ def _case_meta_map(
     if not unique_ids:
         return {}
     case_rows = session.execute(
-        select(Case.id, Person.display_name, Unit.address, Unit.label)
+        select(Case.id, Person.display_name, Unit.address, Unit.label, Case.last_read_at)
         .outerjoin(Person, (Person.id == Case.primary_person_id) & (Person.company_id == company_id))
         .outerjoin(Unit, (Unit.id == Case.unit_id) & (Unit.company_id == company_id))
         .where(Case.company_id == company_id, Case.id.in_(unique_ids))
@@ -235,11 +248,13 @@ def _case_meta_map(
             "channel": None,
             "subject": None,
             "last_at": None,
+            "last_read_at": read_at,
+            "is_read": True,
         }
-        for cid, pname, addr, ulabel in case_rows
+        for cid, pname, addr, ulabel, read_at in case_rows
     }
     msgs = session.execute(
-        select(CaseLink.case_id, MessageRow.channel, MessageRow.sent_at, MessageRow.meta)
+        select(CaseLink.case_id, MessageRow.channel, MessageRow.sent_at, MessageRow.meta, MessageRow.direction)
         .join(MessageRow, MessageRow.id == CaseLink.message_id)
         .where(
             CaseLink.company_id == company_id,
@@ -249,7 +264,7 @@ def _case_meta_map(
         )
         .order_by(CaseLink.case_id, MessageRow.sent_at.desc(), MessageRow.id.desc())
     ).all()
-    for cid, ch, sent_at, msg_meta in msgs:
+    for cid, ch, sent_at, msg_meta, direction in msgs:
         entry = meta.get(cid)
         if entry is None or entry["last_at"] is not None:
             continue
@@ -257,6 +272,13 @@ def _case_meta_map(
         entry["channel"] = ch.value if ch else "gmail"
         entry["subject"] = str(subj)[:160] if subj else None
         entry["last_at"] = as_utc(sent_at)
+        read_at = entry["last_read_at"]
+        entry["is_read"] = is_read(
+            last_read_at=read_at if isinstance(read_at, datetime) else None,
+            last_activity_at=as_utc(sent_at),
+            last_from_owner=direction is Direction.outbound,
+            closed=False,
+        )
     return meta
 
 
@@ -279,6 +301,7 @@ def enrich_actions(
             "has_draft": act.has_draft or act.kind == "approve_draft" or act.approval_id is not None,
         }
         if m is not None:
+            updates["is_read"] = m["is_read"]
             if not act.channel and m["channel"] is not None:
                 updates["channel"] = m["channel"]
             if not act.sender_name and m["sender_name"] is not None:
@@ -293,6 +316,16 @@ def enrich_actions(
             updates["waiting_days"] = wait_days
         out.append(act.model_copy(update=updates))
     return out
+
+
+def _urgency_matches(urgency: Urgency, chosen: str) -> bool:
+    allowed = {
+        "emergency": ("emergency",),
+        "high": ("high",),
+        "low": ("normal", "low"),
+        "urgent": ("emergency", "high"),
+    }
+    return chosen not in allowed or urgency.value in allowed[chosen]
 
 
 def waiting_split(
@@ -333,6 +366,7 @@ def waiting_split_page(
     urgency_filter: Literal["all", "emergency", "high", "low", "urgent"] = "all",
     sort: Literal["priority", "latest"] = "priority",
     period: str = "all",
+    periods: set[str] | None = None,
 ) -> tuple[list[NextAction], list[NextAction], int, int]:
     """Split true owner promises & active third-party waits into `(us, other, us_total, other_total)`."""
     ref = as_utc(now or datetime.now(UTC))
@@ -423,15 +457,8 @@ def waiting_split_page(
     for_us: list[tuple[tuple[object, ...], NextAction]] = []
     for_other: list[tuple[tuple[object, ...], NextAction]] = []
 
+    chase_limit = company_row.escalate_after_chases if company_row is not None else 2
     for c in cat_cases:
-        if urgency_filter == "emergency" and c.urgency is not Urgency.emergency:
-            continue
-        if urgency_filter == "high" and c.urgency is not Urgency.high:
-            continue
-        if urgency_filter == "low" and c.urgency not in (Urgency.normal, Urgency.low):
-            continue
-        if urgency_filter == "urgent" and c.urgency not in (Urgency.emergency, Urgency.high):
-            continue
         promise = open_promises.get(c.id)
         wait = active_waits.get(c.id)
         newest = latest_msgs.get(c.id)
@@ -439,7 +466,10 @@ def waiting_split_page(
         approval_id = pending_approvals.get(c.id)
         has_draft = approval_id is not None
         last_at = as_utc(newest.sent_at) if newest is not None else as_utc(c.opened_at)
-        if not matches_period(last_at, period, ref, tz):
+        owed = promise is not None or wait is not None or c.state is not CaseState.open
+        if periods is not None and owed and (key := period_key(last_at, tz)) is not None:
+            periods.add(key)
+        if not _urgency_matches(c.urgency, urgency_filter) or not matches_period(last_at, period, ref, tz):
             continue
         days = max(0, (ref - last_at).days)
 
@@ -530,6 +560,7 @@ def waiting_split_page(
                 chase_count=wait.chase_count if wait is not None else 0,
                 wait_status=w_status,
                 wait_id=wait.id if wait is not None else None,
+                chase_limit=chase_limit,
             )
             other_key: tuple[object, ...] = (
                 (-last_at.timestamp(),)

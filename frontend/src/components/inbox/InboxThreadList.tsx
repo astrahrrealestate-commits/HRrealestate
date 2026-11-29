@@ -22,6 +22,8 @@ interface InboxThreadListProps {
   className?: string;
   /** When true, pin urgent threads to their own top section regardless of date. */
   groupByUrgency?: boolean;
+  /** Oldest first: the date groups run backwards too. */
+  oldestFirst?: boolean;
   hasMore?: boolean;
   isLoadingMore?: boolean;
   onLoadMore?: () => void;
@@ -46,6 +48,7 @@ export function InboxThreadList({
   loadState = "ready",
   isFiltered = false,
   groupByUrgency = true,
+  oldestFirst = false,
   selectedThreadId,
   checkedIds,
   onToggleCheck,
@@ -69,7 +72,7 @@ export function InboxThreadList({
     const monthBuckets = new Map<string, { label: string; threads: InboxThread[] }>();
 
     threads.forEach((t) => {
-      if (groupByUrgency && isUrgent(t)) {
+      if (groupByUrgency && isUrgent(t) && t.status !== "closed") {
         urgentGroup.push(t);
         return;
       }
@@ -102,6 +105,9 @@ export function InboxThreadList({
       }
     });
 
+    // Urgency sort reaches months out of order (all urgency tiers), so order them by their key, newest first.
+    monthOrder.sort((a, b) => (a === "earlier" ? 1 : b === "earlier" ? -1 : b.localeCompare(a)));
+
     const groups: ThreadGroup[] = [
       { id: "urgent", label: "Urgent", threads: urgentGroup },
       { id: "today", label: "Today", threads: todayGroup },
@@ -110,8 +116,9 @@ export function InboxThreadList({
       ...monthOrder.map((key) => ({ id: key, ...monthBuckets.get(key)! })),
     ];
 
-    return groups.filter((g) => g.threads.length > 0);
-  }, [threads, groupByUrgency]);
+    const shown = groups.filter((g) => g.threads.length > 0);
+    return oldestFirst ? shown.reverse() : shown;
+  }, [threads, groupByUrgency, oldestFirst]);
 
   if (threads.length === 0) {
     return (

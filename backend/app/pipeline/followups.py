@@ -279,7 +279,14 @@ def _escalation(case: Case, wait: WaitRow, who: str) -> Action:
 
 
 def _store(
-    session: Session, company: Company, case: Case, action: Action, now: datetime, persona: Persona | None = None
+    session: Session,
+    company: Company,
+    case: Case,
+    action: Action,
+    now: datetime,
+    persona: Persona | None = None,
+    *,
+    wait: WaitRow | None = None,
 ) -> UUID | None:
     status = ActionStatus.paused if company.paused else ActionStatus.pending_approval
     row = ActionRow(
@@ -295,6 +302,8 @@ def _store(
     stamp_persona(row, action.payload, persona)
     session.add(row)
     session.flush()
+    if wait is not None:
+        wait.chaser_action_id = row.id
     if company.paused:
         return None
     return approvals.open_approval(session, company.id, row.id, 1, urgency=case.urgency, now=now)
@@ -388,7 +397,9 @@ def handle_wait_due(
         )
         if current is None or current.chase_count != step or current.status is not wait.status:
             return None  # a concurrent run already handled this step
-        approval_id = _store(session, company, case, action, now, persona)
+        if current.chaser_action_id is not None:  # one card per wait: an older unapproved one is replaced
+            case_repo.expire_card(session, company_id, current.chaser_action_id)
+        approval_id = _store(session, company, case, action, now, persona, wait=current)
         if decision is ChaseStep.chase:
             next_due = add_business_days(now, company.chase_after_days, company.timezone)
             work_repo.record_chase(session, company.id, wait_id, at=now, next_due=next_due)
@@ -472,4 +483,5 @@ def ensure_case_chaser_draft(
     with Session(engine) as session, session.begin():
         case = case_repo.get_case(session, company_id, case_id)
         company = _company(session, company_id)
-        return _store(session, company, case, action, now, persona)
+        escalated = work_repo.active_case_wait(session, company_id, case_id)
+        return _store(session, company, case, action, now, persona, wait=escalated)

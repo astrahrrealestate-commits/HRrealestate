@@ -528,4 +528,5 @@ def test_brixx_tickets_reach_the_pulse_the_attention_list_and_the_briefing(portf
 
 
 def test_a_company_without_brixx_data_has_an_empty_attention_list(portfolio: Portfolio) -> None:
-    assert portfolio.client.get("/api/dashboard/attention").json() == {"items": [], "total": 0, "urgentCount": 0}
+    empty = {"items": [], "total": 0, "urgentCount": 0, "urgentExcludingRent": 0}
+    assert portfolio.client.get("/api/dashboard/attention").json() == empty

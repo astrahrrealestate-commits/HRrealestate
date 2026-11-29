@@ -22,6 +22,7 @@ export interface ThreadRowItem {
   waitingDays?: number;
   overdueDays?: number;
   chaseCount?: number;
+  chaseLimit?: number;
   waitStatus?: "waiting" | "chased" | "escalated" | "promise" | string;
   dueAt?: string | null;
   count?: number;
@@ -82,6 +83,7 @@ export function ThreadRow({
   const isoTime = validDate ? dateObj.toISOString() : "";
   const overdueDays = t.overdueDays ?? 0;
   const chaseCount = t.chaseCount ?? 0;
+  const chaseTag = chaseCount > 0 ? ` · Chase ${chaseCount}/${t.chaseLimit ?? 2}` : "";
   const isEscalated = t.waitStatus === "escalated";
   const dueShort =
     t.dueAt && !isNaN(new Date(t.dueAt).getTime())
@@ -223,7 +225,7 @@ export function ThreadRow({
             </span>
           ) : overdueDays > 0 ? (
             <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#E14D12]/10 text-[#E14D12] text-[11px] font-semibold">
-              {overdueDays}d overdue{chaseCount > 0 ? ` · Chase ${chaseCount}/2` : ""}
+              {overdueDays}d overdue{chaseTag}
             </span>
           ) : t.waitStatus === "promise" && dueShort ? (
             <span className="text-[var(--accent-ink)] text-[11.5px] font-medium">
@@ -231,7 +233,7 @@ export function ThreadRow({
             </span>
           ) : dueShort && t.status === "waiting" ? (
             <span className="text-[var(--ink-2)] text-[11.5px] font-medium">
-              Due {dueShort}{chaseCount > 0 ? ` · Chase ${chaseCount}/2` : ""}
+              Due {dueShort}{chaseTag}
             </span>
           ) : (t.waitingDays ?? 0) >= 1 ? (
             <span className="text-[var(--accent-ink)] text-xs font-medium">

@@ -552,3 +552,15 @@ bidirectional translation controls onto the new unified Composer, and fixed what
 - [ ] Reloaded mail is still drafted only by `scripts/mail_reload.sh <env> draft-open`, 14 days unless a number is given
 - [ ] A case with an older waiting draft is skipped by `draft-open`, so its newest mail stays undrafted
 - [ ] Mail triaged "no reply needed" is not reviewed for wrong verdicts
+
+## Dashboard, filters, categories and follow-ups (2026-11-29; [ADR 0020](adr/0020-one-thread-index-for-inbox.md))
+- [x] Start-up: Today reads counts from `/api/inbox/stats` (was 100 hydrated threads, capped counts), refreshes every 30 s, and a failed call keeps what is shown
+- [x] Inbox tabs, filters, filter counts, search and paging run over every thread; a filter change drops the old answer
+- [x] New mail is never hidden: after an earlier approved reply, on a read thread, or when the model has not read it
+- [x] Desk order: urgency, then overdue, then newest; read state shown; tab rows never come from another category
+- [x] Follow-ups: an answer closes escalated waits and expires the unsent chaser; one live chaser card; escalated stays on the desk
+- [x] A case's category follows later mail that asks for something (always out of Administration); BRIXX-linked cases keep theirs
+- [ ] Existing cases keep their stored category until new mail arrives (a backfill needs the user's OK)
+- [ ] Not checked against real data or in a browser
+- [ ] `make smoke` not run (port 5433 held by another project)
+- [ ] `next build` stops on Next.js's own security check for the pinned version (compile succeeds)

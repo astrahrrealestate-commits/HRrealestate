@@ -7,8 +7,8 @@ import pytest
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from app.api.inbox.listing import stats_counts as inbox_stats_counts
 from app.api.inbox.routes import _build_live_threads
-from app.api.inbox.thread_batch import inbox_stats_counts
 from app.contracts import ActionType, Category, Channel, Direction, OutboundMode, Urgency
 from app.core.ids import new_id
 from app.db.enums import ActionStatus, ApprovalStatus, LinkMethod, SendStatus

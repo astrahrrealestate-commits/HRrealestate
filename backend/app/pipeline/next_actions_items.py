@@ -6,7 +6,7 @@ from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.context.sender_label import safe_name
@@ -69,6 +69,8 @@ class NextAction(Contract):
     chase_count: int = 0
     wait_status: Literal["waiting", "chased", "escalated", "promise"] | None = None
     wait_id: UUID | None = None
+    chase_limit: int = 2
+    is_read: bool = True  # False when the case holds mail newer than the owner's last look
 
 
 class ActionViewer:
@@ -206,8 +208,10 @@ def load_overdue_waits(
         .outerjoin(Person, (Person.id == WaitRow.party_person_id) & (Person.company_id == company_id))
         .where(
             WaitRow.company_id == company_id,
-            WaitRow.status == WaitStatus.waiting,
-            WaitRow.expected_by <= now,
+            or_(
+                (WaitRow.status == WaitStatus.waiting) & (WaitRow.expected_by <= now),
+                WaitRow.status == WaitStatus.escalated,  # the ladder ran out: it needs him until answered
+            ),
             Case.state.in_(OPEN_STATES),
         )
         .order_by(WaitRow.expected_by.asc())

@@ -6,8 +6,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.orm import Session
 
+from app.api.inbox.listing import stats_counts as inbox_stats_counts
 from app.api.inbox.routes import _build_live_threads
-from app.api.inbox.thread_batch import inbox_stats_counts
 from app.contracts import Category, Channel, Direction, Urgency
 from app.contracts.categories import SHOWN_CATEGORIES
 from app.db.enums import LinkMethod

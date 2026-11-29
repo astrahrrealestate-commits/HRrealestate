@@ -1,4 +1,5 @@
 import { InboxThread } from "@/types/inbox";
+import { localParts } from "@/lib/clock";
 import { isNeedsYou, isUrgent } from "@/lib/selectors";
 import { SHOWN_CATEGORIES } from "@/lib/categoryLabels";
 
@@ -8,9 +9,10 @@ function matchesThreadPeriod(receivedAt: string, period: string): boolean {
   if (period === "this_week") {
     return Date.now() - dt.getTime() <= 7 * 86_400_000;
   }
-  const ym = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+  const local = localParts(dt); // the company's clock, as the server counts months
+  const ym = `${local.year}-${String(local.month).padStart(2, "0")}`;
   if (/^\d{4}-\d{2}$/.test(period)) return ym === period;
-  if (/^\d{4}$/.test(period)) return String(dt.getFullYear()) === period;
+  if (/^\d{4}$/.test(period)) return String(local.year) === period;
   return true;
 }
 
@@ -70,18 +72,4 @@ export function matchesTab(thread: InboxThread, tab: string): boolean {
   if (tab === "needs_you") return isNeedsYou(thread) && !isActivelySnoozed(thread);
   if (tab === "done") return !isNeedsYou(thread) && !isActivelySnoozed(thread);
   return true;
-}
-
-/**
- * The badge on a filter option: how many threads the list would show with that option ticked, given the active tab
- * and the options already ticked in the other groups.
- */
-export function optionCount(threads: InboxThread[], tab: string, selectedIds: string[], optionId: string): number {
-  const predicate = optionId.startsWith("period_")
-    ? (t: InboxThread) => matchesThreadPeriod(t.receivedAt, optionId.slice(7))
-    : OPTION_PREDICATES[optionId];
-  if (!predicate) return 0;
-  return threads.filter(
-    (t) => matchesTab(t, tab) && matchesFilters(t, selectedIds, groupOf(optionId)) && predicate(t)
-  ).length;
 }

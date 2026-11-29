@@ -52,6 +52,7 @@ class WaitRow(Base, CompanyScoped):
     __table_args__ = (
         Index(None, "status", "expected_by"),
         Index(None, "source_action_id"),
+        Index(None, "chaser_action_id"),
         Index(
             "uq_waits_open",
             "case_id",
@@ -72,6 +73,7 @@ class WaitRow(Base, CompanyScoped):
     chase_count: Mapped[int] = mapped_column(default=0, server_default="0")
     last_chased_at: Mapped[datetime | None]
     source_action_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("actions.id"))
+    chaser_action_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("actions.id"))  # the ladder's live card
 
 
 class DocumentRow(Base, CompanyScoped):

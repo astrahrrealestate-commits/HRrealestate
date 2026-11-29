@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Clock, Inbox, Loader2, UserCheck } from "lucide-react";
@@ -18,6 +18,7 @@ import {
   extractPeriodYears,
   fallbackCategorySummaries,
   formatPeriodLabel,
+  pickInitialCategory,
   type BusinessCategory,
   type DashboardTab,
   type UrgencyFilter,
@@ -26,6 +27,7 @@ import { CategoryTabs } from "@/components/today/CategoryTabs";
 import { ThreadRow, type ThreadRowItem } from "@/components/ui/ThreadRow";
 import { cn } from "@/lib/utils";
 import { useCachedState } from "@/hooks/useCachedState";
+import { usePolling } from "@/hooks/usePolling";
 import { readView, writeView } from "@/lib/viewCache";
 
 function actionToThreadRow(action: CategoryNextAction): ThreadRowItem {
@@ -54,9 +56,10 @@ function actionToThreadRow(action: CategoryNextAction): ThreadRowItem {
     waitingDays: action.waiting_days ?? undefined,
     overdueDays: action.overdue_days ?? 0,
     chaseCount: action.chase_count ?? 0,
+    chaseLimit: action.chase_limit,
     waitStatus: action.wait_status ?? undefined,
     dueAt: action.due_at,
-    isRead: false,
+    isRead: action.is_read ?? true,
     category: action.category,
     status: action.waiting_side === "third_party" ? "waiting" : "needs_you",
   };
@@ -69,6 +72,8 @@ interface CategoryDeskViewProps {
   loading?: boolean;
   loadingMore?: boolean;
   offline?: boolean;
+  /** The last load of this view failed: never read as "nothing waiting". */
+  failed?: boolean;
   urgencyFilter?: UrgencyFilter;
   onSelectUrgency?: (filter: UrgencyFilter) => void;
   sortOrder?: "priority" | "latest";
@@ -94,6 +99,7 @@ export function CategoryDeskView({
   loading = false,
   loadingMore = false,
   offline = false,
+  failed = false,
   urgencyFilter = "all",
   onSelectUrgency,
   sortOrder = "priority",
@@ -187,6 +193,8 @@ export function CategoryDeskView({
                 <span className="font-semibold text-[var(--ink)]">{label}</span>
                 {offline ? (
                   <span> — Offline. Connect to load open actions.</span>
+                ) : failed ? (
+                  <span> — Could not load. Retrying…</span>
                 ) : desk?.brief ? (
                   <span> — &ldquo;{desk.brief}&rdquo;</span>
                 ) : loading ? (
@@ -363,7 +371,7 @@ export function CategoryDeskView({
                 </button>
               ) : null}
             </div>
-          ) : !offline && !loading ? (
+          ) : !offline && !loading && !failed ? (
             <div className="rounded-lg border border-dashed border-[var(--line)] bg-[var(--bg)]/50 px-4 py-5 text-center text-[12.5px] text-[var(--ink-3)]">
               {urgencyFilter === "all"
                 ? `No open ${label.toLowerCase()} messages needing action right now.`
@@ -452,7 +460,9 @@ export function CategoryDeskView({
                           <ThreadRow
                             key={item.id}
                             t={actionToThreadRow(item)}
-                            actionLabel={hasDraft ? "Review chaser" : undefined}
+                            actionLabel={
+                              hasDraft ? ((item.chase_count ?? 0) > 0 ? "Review chaser" : "Review draft") : undefined
+                            }
                             onSelect={() => onOpenAction?.(item)}
                             onChase={canChase && onChaseFollowup ? () => onChaseFollowup(item) : undefined}
                             onDone={onResolveFollowup ? () => onResolveFollowup(item) : undefined}
@@ -492,6 +502,20 @@ interface CategoryDeskProps {
   allHasUrgent?: boolean;
 }
 
+const PAGE_SIZE = 10;
+const MORE_SIZE = 20;
+const MAX_PAGE = 100; // the API's largest page
+const RADAR_STEP = 25;
+const RADAR_START = 15;
+const REFRESH_MS = 30000;
+
+interface LoadedDesk {
+  key: string;
+  category: DashboardTab;
+  data: CategoryDeskData | null;
+  failed?: boolean;
+}
+
 export function CategoryDesk({
   onAskAstra,
   allContent,
@@ -504,167 +528,192 @@ export function CategoryDesk({
   const [urgencyFilter, setUrgencyFilter] = useState<UrgencyFilter>("all");
   const [sortOrder, setSortOrder] = useState<"priority" | "latest">("priority");
   const [periodFilter, setPeriodFilter] = useState<string>("all");
-  const [radarLimit, setRadarLimit] = useState<number>(15);
-  const [desk, setDesk] = useState<CategoryDeskData | null>(() => readView(`today.desk.${activeCategory}`) ?? null);
-  const [loading, setLoading] = useState<boolean>(desk === null);
+  const [radarLimit, setRadarLimit] = useState<number>(RADAR_START);
+  const [loaded, setLoaded] = useState<LoadedDesk | null>(() => {
+    const seen = readView<CategoryDeskData>(`today.desk.${activeCategory}`);
+    return seen ? { key: "", category: activeCategory, data: seen } : null;
+  });
   const [loadingMore, setLoadingMore] = useState<boolean>(false);
   const [offline, setOffline] = useState<boolean>(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  // Whether he (or a previous visit) picked a tab; until then the most urgent category opens.
+  const chosen = useRef(readView<DashboardTab>("today.category") !== undefined);
+  const shownCount = useRef(PAGE_SIZE);
+  // Only the newest desk request may write: a slower, older answer is dropped.
+  const latestRequest = useRef(0);
+  const refreshing = useRef<string | null>(null);
+  const loadingMoreKey = useRef<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    getDashboardCategories().then((loaded) => {
-      if (!active) return;
-      if (!loaded) {
-        setOffline(true);
-        setLoading(false);
-        return;
-      }
-      setOffline(false);
-      setSummaries(loaded);
-    });
-    return () => {
-      active = false;
-    };
-  }, [setSummaries]);
+  const queryKey = `${activeCategory}|${urgencyFilter}|${sortOrder}|${periodFilter}|${radarLimit}`;
 
-  useEffect(() => {
-    if (offline || activeCategory === "all") {
-      return;
-    }
-    let active = true;
-    getCategoryDesk(activeCategory as BusinessCategory, {
+  // Rows on screen always belong to the open tab; while another query loads, its own cached rows or nothing.
+  const current = loaded && loaded.category === activeCategory ? loaded : null;
+  const desk = current?.data ?? null;
+  const failed = current?.key === queryKey && Boolean(current.failed);
+  const loading = activeCategory !== "all" && !offline && loaded?.key !== queryKey;
+
+  const options = useCallback(
+    (limit: number, offset: number) => ({
       urgency: urgencyFilter,
       sort: sortOrder,
       period: periodFilter,
-      limit: 10,
-      offset: 0,
+      limit,
+      offset,
       radarLimit,
-    }).then((data) => {
-      if (!active) return;
-      if (data) {
-        if (urgencyFilter === "all" && sortOrder === "priority" && periodFilter === "all" && radarLimit === 15) {
-          writeView(`today.desk.${activeCategory}`, data);
-        }
-        setDesk(data);
+    }),
+    [urgencyFilter, sortOrder, periodFilter, radarLimit]
+  );
+
+  const refreshSummaries = useCallback(async () => {
+    const found = await getDashboardCategories();
+    setOffline(!found);
+    if (!found) return;
+    setSummaries(found);
+    if (!chosen.current) {
+      chosen.current = true;
+      setActiveCategory(pickInitialCategory(found));
+    }
+  }, [setActiveCategory, setSummaries]);
+
+  /** `force` asks again even while the same query is in flight (after "Done", that answer is already old). */
+  const refreshDesk = useCallback(
+    async (force = false) => {
+      const key = queryKey;
+      if (activeCategory === "all" || loadingMoreKey.current === key) return;
+      if (!force && refreshing.current === key) return;
+      refreshing.current = key;
+      const request = ++latestRequest.current;
+      const limit = Math.min(MAX_PAGE, Math.max(PAGE_SIZE, shownCount.current));
+      const data = await getCategoryDesk(activeCategory as BusinessCategory, options(limit, 0));
+      if (request !== latestRequest.current) return;
+      refreshing.current = null;
+      if (!data) {
+        // Keep what this very query already shows; never another tab's or filter's rows.
+        setLoaded((prev) => ({
+          key,
+          category: activeCategory,
+          data: prev?.category === activeCategory && prev.key === key ? prev.data : null,
+          failed: true,
+        }));
+        return;
       }
-      setLoading(false);
-    });
-    return () => {
-      active = false;
-    };
-  }, [activeCategory, urgencyFilter, sortOrder, periodFilter, radarLimit, offline]);
+      if (urgencyFilter === "all" && sortOrder === "priority" && periodFilter === "all" && radarLimit === RADAR_START) {
+        writeView(`today.desk.${activeCategory}`, data);
+      }
+      setLoaded((prev) => {
+        // Rows loaded beyond the API's largest page stay on screen below the refreshed ones.
+        const tail = prev?.key === key ? (prev.data?.actions.slice(MAX_PAGE) ?? []) : [];
+        const fresh = new Set(data.actions.map((a) => a.id));
+        const actions = [...data.actions, ...tail.filter((a) => !fresh.has(a.id))];
+        return { key, category: activeCategory, data: { ...data, actions } };
+      });
+    },
+    [activeCategory, queryKey, options, urgencyFilter, sortOrder, periodFilter, radarLimit]
+  );
+
+  // For callbacks that outlive a tab or filter switch: always the query on screen now.
+  const refreshCurrent = useRef(refreshDesk);
+  useEffect(() => {
+    refreshCurrent.current = refreshDesk;
+  }, [refreshDesk]);
+
+  useEffect(() => {
+    shownCount.current = PAGE_SIZE;
+  }, [activeCategory, urgencyFilter, sortOrder, periodFilter]);
+
+  // New mail appears without a reload; the effect runs at once when the query changes.
+  usePolling(refreshSummaries, REFRESH_MS);
+  usePolling(() => refreshDesk(), REFRESH_MS);
+  useEffect(() => {
+    void refreshDesk();
+  }, [refreshDesk]);
 
   const handleSelect = (category: DashboardTab) => {
+    chosen.current = true;
+    setNotice(null);
+    if (category === activeCategory) return;
     setUrgencyFilter("all");
     setPeriodFilter("all");
-    setRadarLimit(15);
+    setRadarLimit(RADAR_START);
     const seen = readView<CategoryDeskData>(`today.desk.${category}`);
-    if (seen) setDesk(seen);
-    setLoading(category !== "all" && !seen);
+    setLoaded(seen ? { key: "", category, data: seen } : null);
     setActiveCategory(category);
   };
 
   const handleLoadMore = async () => {
-    if (loadingMore || activeCategory === "all" || !desk) return;
+    if (loadingMore || loading || activeCategory === "all" || !desk) return;
     setLoadingMore(true);
-    const data = await getCategoryDesk(activeCategory as BusinessCategory, {
-      urgency: urgencyFilter,
-      sort: sortOrder,
-      period: periodFilter,
-      limit: 20,
-      offset: desk.actions.length,
-      radarLimit,
-    });
-    if (data) {
-      setDesk((prev) =>
-        prev
-          ? {
-              ...data,
-              actions: [...prev.actions, ...data.actions.filter((a) => !prev.actions.some((p) => p.id === a.id))],
-            }
-          : data
-      );
+    const key = queryKey;
+    loadingMoreKey.current = key;
+    refreshing.current = null;
+    const request = ++latestRequest.current; // a poll already in flight would cut the list back
+    const data = await getCategoryDesk(activeCategory as BusinessCategory, options(MORE_SIZE, desk.actions.length));
+    if (data && request === latestRequest.current) {
+      const known = new Set(desk.actions.map((a) => a.id));
+      const actions = [...desk.actions, ...data.actions.filter((a) => !known.has(a.id))];
+      shownCount.current = actions.length;
+      setLoaded({ key, category: activeCategory, data: { ...data, actions } });
     }
+    loadingMoreKey.current = null;
     setLoadingMore(false);
-  };
-
-  const refreshDesk = async () => {
-    if (activeCategory === "all") return;
-    const data = await getCategoryDesk(activeCategory as BusinessCategory, {
-      urgency: urgencyFilter,
-      sort: sortOrder,
-      period: periodFilter,
-      limit: Math.max(10, desk?.actions.length ?? 10),
-      offset: 0,
-      radarLimit,
-    });
-    if (data) {
-      if (urgencyFilter === "all" && sortOrder === "priority" && periodFilter === "all" && radarLimit === 15) {
-        writeView(`today.desk.${activeCategory}`, data);
-      }
-      setDesk(data);
-    }
   };
 
   const handleChaseFollowup = async (action: CategoryNextAction) => {
     if (!action.case_id) return;
+    setNotice("Drafting the chaser…");
     const res = await chaseFollowup(action.case_id);
     if (res?.approval_id) {
-      await refreshDesk();
+      setNotice(null);
       router.push(action.target_url || "/inbox");
+      return;
     }
+    setNotice(
+      res
+        ? "No chaser was drafted: sending is paused for this company."
+        : "Could not draft the chaser. Try again in a moment."
+    );
   };
 
   const handleResolveFollowup = async (action: CategoryNextAction) => {
     if (!action.case_id) return;
-    setDesk((prev) =>
-      prev
-        ? {
-          ...prev,
-          waiting_for_us: (prev.waiting_for_us ?? []).filter((x) => x.id !== action.id),
-          waiting_for_other: (prev.waiting_for_other ?? []).filter((x) => x.id !== action.id),
-        }
-        : prev
-    );
+    setNotice(null);
     const ok = await resolveFollowup(action.case_id);
-    if (ok) {
-      await refreshDesk();
-    }
+    if (!ok) setNotice("Could not mark it done. Try again in a moment.");
+    await Promise.all([refreshCurrent.current(true), refreshSummaries()]);
   };
 
   return (
-    <CategoryDeskView
-      summaries={summaries}
-      activeCategory={activeCategory}
-      desk={desk}
-      loading={loading}
-      loadingMore={loadingMore}
-      offline={offline}
-      urgencyFilter={urgencyFilter}
-      onSelectUrgency={(f) => {
-        setLoading(true);
-        setUrgencyFilter(f);
-      }}
-      sortOrder={sortOrder}
-      onSelectSort={(s) => {
-        setLoading(true);
-        setSortOrder(s);
-      }}
-      periodFilter={periodFilter}
-      onSelectPeriod={(p) => {
-        setLoading(true);
-        setPeriodFilter(p);
-      }}
-      onLoadMore={handleLoadMore}
-      onLoadMoreRadar={() => setRadarLimit((prev) => prev + 25)}
-      onSelectCategory={handleSelect}
-      onOpenAction={(action) => router.push(action.target_url || "/inbox")}
-      onAskAstra={onAskAstra}
-      onChaseFollowup={handleChaseFollowup}
-      onResolveFollowup={handleResolveFollowup}
-      allContent={allContent}
-      allCount={allCount}
-      allHasUrgent={allHasUrgent}
-    />
+    <>
+      {notice && (
+        <p role="status" className="text-[12.5px] text-[var(--ink-2)]">
+          {notice}
+        </p>
+      )}
+      <CategoryDeskView
+        summaries={summaries}
+        activeCategory={activeCategory}
+        desk={desk}
+        loading={loading}
+        loadingMore={loadingMore}
+        offline={offline}
+        failed={failed}
+        urgencyFilter={urgencyFilter}
+        onSelectUrgency={setUrgencyFilter}
+        sortOrder={sortOrder}
+        onSelectSort={setSortOrder}
+        periodFilter={periodFilter}
+        onSelectPeriod={setPeriodFilter}
+        onLoadMore={handleLoadMore}
+        onLoadMoreRadar={() => setRadarLimit((prev) => Math.min(200, prev + RADAR_STEP))}
+        onSelectCategory={handleSelect}
+        onOpenAction={(action) => router.push(action.target_url || "/inbox")}
+        onAskAstra={onAskAstra}
+        onChaseFollowup={handleChaseFollowup}
+        onResolveFollowup={handleResolveFollowup}
+        allContent={allContent}
+        allCount={allCount}
+        allHasUrgent={allHasUrgent}
+      />
+    </>
   );
 }

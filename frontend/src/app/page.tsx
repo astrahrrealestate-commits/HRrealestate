@@ -11,18 +11,18 @@ import { CalendarApprovalsCard } from "@/components/today/CalendarApprovalsCard"
 import { BrixxAttentionCard } from "@/components/today/BrixxAttentionCard";
 import { formatLongDay } from "@/lib/clock";
 import { cn, formatCurrency } from "@/lib/utils";
-import { needsYouCount, urgentCount } from "@/lib/selectors";
 import {
   getDashboardAttention,
   getDashboardBriefing,
   getDashboardPulse,
-  getInboxThreads,
+  getInboxStats,
   syncGmailInbox,
   type AttentionItem,
+  type InboxStats,
 } from "@/lib/api";
+import { usePolling } from "@/hooks/usePolling";
 import { getPortfolio, getTenantProfiles } from "@/lib/portfolioApi";
 import type { PropertyComplex, TenantProfile } from "@/types/portfolio";
-import { InboxThread } from "@/types/inbox";
 import { PulseMetrics } from "@/types/dashboard";
 import { useSuperAgent } from "@/context/SuperAgentContext";
 import { useAuth } from "@/context/AuthContext";
@@ -42,9 +42,10 @@ export default function TodayPage() {
   const { t } = useLanguage();
 
   // Live backend state (never seed demo metrics when offline)
-  const [threads, setThreads] = useCachedState<InboxThread[]>("today.threads", []);
+  const [inboxStats, setInboxStats] = useCachedState<InboxStats | null>("today.inboxStats", null);
   const [attentionItems, setAttentionItems] = useCachedState<AttentionItem[]>("today.attention", []);
   const [attentionTotal, setAttentionTotal] = useCachedState<number>("today.attentionTotal", 0);
+  const [urgentBrixx, setUrgentBrixx] = useCachedState<number>("today.urgentBrixx", 0);
   const [metrics, setMetrics] = useCachedState<PulseMetrics | null>("today.metrics", null);
   const [portfolio, setPortfolio] = useCachedState<PropertyComplex[] | null>("today.portfolio", null);
   const [tenants, setTenants] = useCachedState<TenantProfile[] | null>("today.tenants", null);
@@ -69,36 +70,41 @@ export default function TodayPage() {
   }, []);
 
   const fetchDashboardSnapshot = useCallback(async () => {
-    const [threadsRes, pulseRes, attentionRes] = await Promise.allSettled([
-      getInboxThreads({ limit: 100, sort: "priority", includeHtml: false }),
+    const [statsRes, pulseRes, attentionRes] = await Promise.allSettled([
+      getInboxStats(),
       getDashboardPulse(),
       getDashboardAttention(),
     ]);
-    return { threadsRes, pulseRes, attentionRes };
+    return { statsRes, pulseRes, attentionRes };
   }, []);
 
+  // A failed call keeps what is on screen: an unreachable API never reads as "nothing to do".
   const commitDashboardSnapshot = useCallback(
     (snap: Awaited<ReturnType<typeof fetchDashboardSnapshot>>) => {
-      if (snap.threadsRes.status === "fulfilled" && snap.threadsRes.value.isLive) {
-        setThreads(snap.threadsRes.value.threads || []);
+      if (snap.statsRes.status === "fulfilled" && snap.statsRes.value) {
+        setInboxStats(snap.statsRes.value);
       }
       if (snap.pulseRes.status === "fulfilled" && snap.pulseRes.value.isLive && snap.pulseRes.value.metrics) {
         setMetrics(snap.pulseRes.value.metrics);
       }
-      if (snap.attentionRes.status === "fulfilled") {
-        setAttentionItems(snap.attentionRes.value.items || []);
-        setAttentionTotal(snap.attentionRes.value.total || 0);
+      if (snap.attentionRes.status === "fulfilled" && snap.attentionRes.value.isLive) {
+        setAttentionItems(snap.attentionRes.value.items);
+        setAttentionTotal(snap.attentionRes.value.total);
+        setUrgentBrixx(snap.attentionRes.value.urgentExcludingRent);
       }
     },
-    [setAttentionItems, setAttentionTotal, setMetrics, setThreads]
+    [setAttentionItems, setAttentionTotal, setInboxStats, setMetrics, setUrgentBrixx]
   );
+
+  const refreshDashboard = useCallback(async () => {
+    commitDashboardSnapshot(await fetchDashboardSnapshot());
+  }, [commitDashboardSnapshot, fetchDashboardSnapshot]);
+
+  // Loads at once, then keeps the counts current while the tab is open.
+  usePolling(refreshDashboard, 30000);
 
   useEffect(() => {
     let mounted = true;
-    fetchDashboardSnapshot().then((snap) => {
-      if (mounted) commitDashboardSnapshot(snap);
-    });
-
     const secondaryTimer = setTimeout(() => {
       if (!mounted) return;
       Promise.allSettled([getPortfolio(), getTenantProfiles()]).then(([pRes, tRes]) => {
@@ -112,7 +118,7 @@ export default function TodayPage() {
       mounted = false;
       clearTimeout(secondaryTimer);
     };
-  }, [fetchDashboardSnapshot, commitDashboardSnapshot, setPortfolio, setTenants]);
+  }, [setPortfolio, setTenants]);
 
   useEffect(() => {
     let mounted = true;
@@ -127,16 +133,13 @@ export default function TodayPage() {
     };
   }, [briefingKind, setBriefings]);
 
-  // Single source of truth counts
-  const currentNeedsYouCount = useMemo(() => needsYouCount(threads), [threads]);
-  const urgentAttentionCount = useMemo(
-    () => attentionItems.filter((i) => i.urgent && i.kind !== "rent").length,
-    [attentionItems]
-  );
-  const currentUrgentCount = useMemo(
-    () => urgentCount(threads) + urgentAttentionCount,
-    [threads, urgentAttentionCount]
-  );
+  // The server counts every thread, with the same rules as the inbox tabs.
+  const currentNeedsYouCount = inboxStats?.needsYouCount ?? 0;
+  const urgentMail = inboxStats?.urgentNeedsYouCount ?? 0;
+  const urgentAttentionCount = urgentBrixx;
+  const currentUrgentCount = urgentMail + urgentBrixx;
+  // Urgent mail opens in the inbox; when the urgent items are all BRIXX ones they are on the maintenance page.
+  const urgentHref = urgentMail > 0 ? "/inbox?tab=needs_you&urgency=urgent" : "/maintenance";
 
   // Portfolio footer stats
   const overdueTenants = useMemo(
@@ -167,20 +170,20 @@ export default function TodayPage() {
       {
         count: currentNeedsYouCount,
         label: t("need you"),
-        href: "/inbox",
+        href: "/inbox?tab=needs_you",
       },
       {
         count: currentUrgentCount,
         label: t("urgent"),
         urgent: currentUrgentCount > 0,
-        href: "/inbox",
+        href: urgentHref,
       },
       {
         count: metrics?.autonomousActionsWeek ?? 0,
         label: t("handled this week"),
       },
     ],
-    [currentNeedsYouCount, currentUrgentCount, metrics?.autonomousActionsWeek, t]
+    [currentNeedsYouCount, currentUrgentCount, urgentHref, metrics?.autonomousActionsWeek, t]
   );
 
   const handleSyncMailbox = async () => {
@@ -188,8 +191,7 @@ export default function TodayPage() {
     try {
       const res = await syncGmailInbox();
       showToast(res.message);
-      const snap = await fetchDashboardSnapshot();
-      commitDashboardSnapshot(snap);
+      await refreshDashboard();
     } catch {
       showToast("Sync finished.");
     } finally {
@@ -202,7 +204,7 @@ export default function TodayPage() {
   return (
     <WorkspaceShell
       pageTitle="Main Dashboard"
-      pendingCount={currentNeedsYouCount}
+      pendingCount={inboxStats ? currentNeedsYouCount : undefined}
       onSyncMailbox={handleSyncMailbox}
       isSyncing={isSyncing}
       agentPageName="Today"
@@ -267,7 +269,7 @@ export default function TodayPage() {
                 <span>Here is your live portfolio desk: </span>
               )}
               <Link
-                href="/inbox"
+                href="/inbox?tab=needs_you"
                 className="font-semibold text-[var(--ink)] hover:underline underline-offset-4 whitespace-nowrap"
               >
                 {currentNeedsYouCount} need your call
@@ -276,7 +278,7 @@ export default function TodayPage() {
                 <>
                   ,{" "}
                   <Link
-                    href="/inbox"
+                    href={urgentHref}
                     className="font-semibold text-[var(--accent-ink)] hover:underline underline-offset-4 whitespace-nowrap"
                   >
                     {currentUrgentCount} {currentUrgentCount === 1 ? "is" : "are"} urgent

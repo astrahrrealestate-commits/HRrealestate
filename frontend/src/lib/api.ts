@@ -4,6 +4,7 @@
  * Pure data integration layer (REST endpoints) with robust error handling and fallback.
  */
 
+import type { Facets } from "@/lib/inboxQuery";
 import type { AnswerSource } from "./sources";
 import { InboxThread } from "@/types/inbox";
 import { caseRefTail, ticketRef } from "@/lib/caseRef";
@@ -23,6 +24,7 @@ import { getContactDisplayName, getSnippet, getUnifiedThreadId } from "@/lib/sel
 export interface FetchThreadsParams {
   channel?: "all" | "gmail" | "whatsapp" | string;
   audience?: "all" | "tenants" | "contractors";
+  who?: string;
   category?: string;
   tab?: string;
   urgency?: "all" | "emergency" | "high" | "low" | string;
@@ -64,10 +66,15 @@ function parseTimestampToIso(ts?: string): string {
   return isNaN(parsed.getTime()) ? "" : parsed.toISOString();
 }
 
+export interface InboxStats {
+  needsYouCount: number;
+  urgentNeedsYouCount: number;
+}
+
 /**
- * Fetches lightweight inbox badge counts from SQL (GET /api/inbox/stats).
+ * Badge counts over every thread, from the same rules as the inbox tabs (GET /api/inbox/stats).
  */
-export async function getInboxNeedsYouCount(): Promise<number | null> {
+export async function getInboxStats(): Promise<InboxStats | null> {
   try {
     const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/stats`, {
       method: "GET",
@@ -76,12 +83,18 @@ export async function getInboxNeedsYouCount(): Promise<number | null> {
     });
     if (res.ok) {
       const data = await res.json();
-      if (typeof data.needsYouCount === "number") return data.needsYouCount;
+      if (typeof data.needsYouCount === "number") {
+        return { needsYouCount: data.needsYouCount, urgentNeedsYouCount: data.urgentNeedsYouCount ?? 0 };
+      }
     }
   } catch {
     // Offline fallback
   }
   return null;
+}
+
+export async function getInboxNeedsYouCount(): Promise<number | null> {
+  return (await getInboxStats())?.needsYouCount ?? null;
 }
 
 /**
@@ -96,11 +109,14 @@ export async function getInboxThreads(
   total?: number;
   hasMore?: boolean;
   availablePeriods?: string[];
+  facets?: Facets;
+  tabCounts?: Record<string, number>;
 }> {
   const query = new URLSearchParams();
   if (params.channel && params.channel !== "all") query.set("channel", params.channel);
   if (params.audience && params.audience !== "all") query.set("audience", params.audience);
   if (params.category && params.category !== "all") query.set("category", params.category);
+  if (params.who && params.who !== "all") query.set("who", params.who);
   if (params.tab && params.tab !== "all") query.set("tab", params.tab);
   if (params.urgency && params.urgency !== "all") query.set("urgency", params.urgency);
   if (params.period && params.period !== "all") query.set("period", params.period);
@@ -232,6 +248,8 @@ export async function getInboxThreads(
           total: data.total ?? liveThreads.length,
           hasMore: Boolean(data.has_more),
           availablePeriods: Array.isArray(data.availablePeriods) ? data.availablePeriods : [],
+          facets: data.facets ?? {},
+          tabCounts: data.tabCounts ?? {},
         };
       }
     }
@@ -576,9 +594,15 @@ export interface AttentionItem {
  * when Gmail and WhatsApp are not connected.
  * GET /api/dashboard/attention
  */
-export async function getDashboardAttention(): Promise<{ items: AttentionItem[]; total: number; urgentCount: number }> {
+export async function getDashboardAttention(): Promise<{
+  items: AttentionItem[];
+  total: number;
+  urgentCount: number;
+  urgentExcludingRent: number;
+  isLive: boolean;
+}> {
   try {
-    const res = await apiFetch(`${BACKEND_BASE_URL}/api/dashboard/attention?limit=20`, {
+    const res = await apiFetch(`${BACKEND_BASE_URL}/api/dashboard/attention?limit=50`, {
       method: "GET",
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(10000),
@@ -586,13 +610,19 @@ export async function getDashboardAttention(): Promise<{ items: AttentionItem[];
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data.items)) {
-        return { items: data.items, total: data.total ?? data.items.length, urgentCount: data.urgentCount ?? 0 };
+        return {
+          items: data.items,
+          total: data.total ?? data.items.length,
+          urgentCount: data.urgentCount ?? 0,
+          urgentExcludingRent: data.urgentExcludingRent ?? 0,
+          isLive: true,
+        };
       }
     }
   } catch {
     // Offline: nothing to show
   }
-  return { items: [], total: 0, urgentCount: 0 };
+  return { items: [], total: 0, urgentCount: 0, urgentExcludingRent: 0, isLive: false };
 }
 
 /**
@@ -2303,6 +2333,8 @@ export interface CategoryNextAction {
   chase_count?: number;
   wait_status?: "waiting" | "chased" | "escalated" | "promise" | null;
   wait_id?: string | null;
+  chase_limit?: number;
+  is_read?: boolean;
 }
 
 export interface CategoryDeskData {

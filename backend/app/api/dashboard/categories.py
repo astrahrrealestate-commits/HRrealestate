@@ -128,6 +128,7 @@ def get_category_desk(
             ranked = sorted(ranked, key=latest_sort_ts, reverse=True)
         page = ranked[offset : offset + limit]
         actions = enrich_actions(session, principal.company_id, viewer, page, now=now)
+        radar_periods: set[str] = set()
         wait_us, wait_other, wait_us_total, wait_other_total = waiting_split_page(
             session,
             principal.company_id,
@@ -138,6 +139,7 @@ def get_category_desk(
             urgency_filter=urgency,
             sort=sort,
             period=period,
+            periods=radar_periods,
         )
     total_matching = len(ranked)
     return CategoryDeskResponse(
@@ -152,7 +154,7 @@ def get_category_desk(
         waiting_for_other=wait_other,
         waiting_for_us_total=wait_us_total,
         waiting_for_other_total=wait_other_total,
-        available_periods=periods,
+        available_periods=sorted({*periods, *radar_periods}, reverse=True),
     )
 
 

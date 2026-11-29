@@ -46,6 +46,7 @@ class AttentionResponse(BaseModel):
     items: list[AttentionItem]
     total: int
     urgentCount: int
+    urgentExcludingRent: int = 0  # unreconciled rent is settled in Exact Online, so the headline leaves it out
 
 
 @dataclass(frozen=True)

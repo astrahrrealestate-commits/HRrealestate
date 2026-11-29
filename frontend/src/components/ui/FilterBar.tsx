@@ -122,7 +122,10 @@ export function FilterBar({
       options:
         group.id === "type"
           ? group.options
-          : group.options.filter((opt) => opt.count === undefined || opt.count > 0),
+          : group.options.filter(
+              // a ticked option stays listed even when nothing matches, so it can always be unticked
+              (opt) => opt.count === undefined || opt.count > 0 || selectedFilterIds.includes(opt.id)
+            ),
     }))
     .filter((group) => group.options.length > 0);
 
