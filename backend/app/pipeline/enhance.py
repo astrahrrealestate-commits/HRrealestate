@@ -350,7 +350,7 @@ def enhance_draft(
         case = session.get(Case, case_id)
         if case is None or case.company_id != company_id:
             return EnhanceResult(ok=False, problem="Case not found.")
-        base_loaded = propose.load_message(engine, msg_copy.id, embedder=embedder)
+        base_loaded = propose.load_message(engine, msg_copy.id, embedder=embedder, force_reply=True)
         if base_loaded is None:
             return EnhanceResult(ok=False, problem=redraft.NOTHING)
         # Detach scalar fields before session closes

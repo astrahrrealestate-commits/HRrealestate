@@ -635,10 +635,59 @@ function TenantsContent() {
     });
   }, [liveEmails, onlyUnread, mailCategoryFilter, mailPriorityFilter, mailSearch]);
 
+  const normalizeSubject = (s: string) =>
+    s.replace(/^(re:\s*|fwd:\s*)+/gi, "").trim().toLowerCase();
+
+  const getEmailThreadKey = (email: ContactEmailItem) => {
+    if (email.threadRef && email.threadRef.trim()) {
+      return `ref:${email.threadRef.trim()}`;
+    }
+    const norm = normalizeSubject(email.subject || "");
+    if (norm) {
+      return `subj:${norm}`;
+    }
+    return `id:${email.id}`;
+  };
+
   const activeOpenEmail = useMemo(() => {
     if (!openEmailId) return null;
     return liveEmails.find((e) => e.id === openEmailId) || null;
   }, [openEmailId, liveEmails]);
+
+  // All messages belonging to the currently open thread chain
+  const activeThreadChain = useMemo(() => {
+    if (!activeOpenEmail) return [];
+    const targetKey = getEmailThreadKey(activeOpenEmail);
+    const chain = liveEmails.filter((e) => getEmailThreadKey(e) === targetKey);
+    return [...chain].reverse(); // chronological (oldest to newest)
+  }, [activeOpenEmail, liveEmails]);
+
+  // Group filtered emails by mail chain (threadRef or normalized subject)
+  const groupedEmailThreads = useMemo(() => {
+    const groups: Array<{
+      threadKey: string;
+      latestEmail: ContactEmailItem;
+      count: number;
+      emails: ContactEmailItem[];
+    }> = [];
+
+    const map = new Map<string, { threadKey: string; latestEmail: ContactEmailItem; count: number; emails: ContactEmailItem[] }>();
+
+    for (const email of filteredEmails) {
+      const key = getEmailThreadKey(email);
+      const existing = map.get(key);
+      if (!existing) {
+        const item = { threadKey: key, latestEmail: { ...email }, count: 1, emails: [email] };
+        map.set(key, item);
+        groups.push(item);
+      } else {
+        existing.count += 1;
+        existing.emails.push(email);
+        if (email.isUnread) existing.latestEmail.isUnread = true;
+      }
+    }
+    return groups;
+  }, [filteredEmails]);
 
   return (
     <div className="flex h-dvh bg-[#0A1B2F] overflow-hidden font-sans antialiased">
@@ -1120,9 +1169,9 @@ function TenantsContent() {
                     >
                       <Mail className="w-4 h-4" />
                       <span>{t("Mails")}</span>
-                      {liveEmails.length > 0 && (
+                      {groupedEmailThreads.length > 0 && (
                         <span className="text-[10.5px] px-1.5 py-0.2 rounded-full bg-[#f1f5f9] text-[#475569] font-mono">
-                          {liveEmails.length}
+                          {groupedEmailThreads.length}
                         </span>
                       )}
                     </button>
@@ -1411,45 +1460,59 @@ function TenantsContent() {
                           </div>
 
                           {/* Thread Subject Title */}
-                          <h2 className="text-base sm:text-lg font-bold text-[#111215] tracking-tight">
-                            {activeOpenEmail.subject}
-                          </h2>
-
-                          {/* Sender info */}
-                          <div className="flex items-start justify-between text-xs pt-1 border-b border-[#f3f4f6] pb-3">
-                            <div className="flex items-center gap-3">
-                              <div className="w-8 h-8 rounded-full bg-[#111215] text-white font-bold text-xs flex items-center justify-center shrink-0">
-                                {getInitials(activeOpenEmail.sender)}
-                              </div>
-                              <div>
-                                <div className="font-semibold text-[#111215] text-xs">
-                                  {activeOpenEmail.sender}
-                                </div>
-                                <div className="text-[#64748b] text-[11px] font-mono">
-                                  &lt;{activeOpenEmail.senderEmail}&gt; · to me
-                                </div>
-                              </div>
-                            </div>
-                            <span className="text-[11px] text-[#8b929e] font-mono">
-                              {activeOpenEmail.date} at {activeOpenEmail.time}
-                            </span>
+                          <div className="flex items-center justify-between gap-2">
+                            <h2 className="text-base sm:text-lg font-bold text-[#111215] tracking-tight">
+                              {activeOpenEmail.subject}
+                            </h2>
+                            {activeThreadChain.length > 1 && (
+                              <span className="text-xs text-[#64748b] font-medium bg-[#f1f5f9] px-2.5 py-0.5 rounded-full border border-[#e2e8f0]">
+                                {activeThreadChain.length} messages in chain
+                              </span>
+                            )}
                           </div>
 
-                          {/* Message Body */}
-                          <div className="text-[13px] text-[#334155] leading-relaxed whitespace-pre-line py-2">
-                            {activeOpenEmail.body}
-                          </div>
+                          {/* Thread Messages (Chronological) */}
+                          <div className="space-y-4">
+                            {activeThreadChain.map((msg) => (
+                              <div key={msg.id} className="border border-[#e2e8f0] rounded-xl p-4 bg-white shadow-2xs space-y-3">
+                                {/* Sender info */}
+                                <div className="flex items-start justify-between text-xs border-b border-[#f3f4f6] pb-2.5">
+                                  <div className="flex items-center gap-2.5">
+                                    <div className="w-7 h-7 rounded-full bg-[#111215] text-white font-bold text-[11px] flex items-center justify-center shrink-0">
+                                      {getInitials(msg.sender)}
+                                    </div>
+                                    <div>
+                                      <div className="font-semibold text-[#111215] text-xs">
+                                        {msg.sender}
+                                      </div>
+                                      <div className="text-[#64748b] text-[11px] font-mono">
+                                        &lt;{msg.senderEmail}&gt; · to me
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <span className="text-[11px] text-[#8b929e] font-mono whitespace-nowrap">
+                                    {msg.date ? `${msg.date} · ` : ""}{msg.time}
+                                  </span>
+                                </div>
 
-                          {/* Attachments */}
-                          {activeOpenEmail.hasAttachments && (
-                            <div className="py-2 flex items-center gap-2">
-                              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#cbd5e1] bg-[#f8fafc] text-xs text-[#334155]">
-                                <Paperclip className="w-3.5 h-3.5 text-[#64748b]" />
-                                <span>lease_addendum_2024.pdf</span>
-                                <span className="text-[#94a3b8] text-[10px]">(2.4 MB)</span>
+                                {/* Message Body */}
+                                <div className="text-[13px] text-[#334155] leading-relaxed whitespace-pre-line py-1">
+                                  {msg.body}
+                                </div>
+
+                                {/* Attachments */}
+                                {msg.hasAttachments && (
+                                  <div className="pt-1 flex items-center gap-2">
+                                    <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#cbd5e1] bg-[#f8fafc] text-xs text-[#334155]">
+                                      <Paperclip className="w-3.5 h-3.5 text-[#64748b]" />
+                                      <span>lease_addendum_2024.pdf</span>
+                                      <span className="text-[#94a3b8] text-[10px]">(2.4 MB)</span>
+                                    </div>
+                                  </div>
+                                )}
                               </div>
-                            </div>
-                          )}
+                            ))}
+                          </div>
 
                           {/* Proposer Agent AI Draft Reply Box */}
                           <div className="mt-4 pt-4 border-t border-[#e2e8f0] space-y-3 bg-[#f8fafc] p-4 rounded-xl border">
@@ -1615,55 +1678,62 @@ function TenantsContent() {
                           </div>
                         </div>
                       ) : (
-                        /* Flat Mail List (matching Contacts UI) */
                         <div className="flex-1 overflow-y-auto divide-y divide-[#f3f4f6]">
-                          {filteredEmails.map((email) => (
+                          {/* Flat Mail List Grouped by Thread Chain */}
+                          {groupedEmailThreads.map(({ threadKey, latestEmail, count, emails }) => (
                             <div
-                              key={email.id}
+                              key={threadKey}
                               onClick={() => {
-                                setOpenEmailId(email.id);
+                                setOpenEmailId(latestEmail.id);
                                 setMobileInfoPref({ contactId: activeContact.id, expanded: false });
                               }}
                               className={cn(
                                 "flex items-center justify-between gap-3 px-3.5 sm:px-7 py-2.5 min-h-[44px] cursor-pointer transition-colors select-none",
-                                email.isUnread
+                                latestEmail.isUnread
                                   ? "bg-[#fafbff] hover:bg-[#f3f5fb]"
                                   : "bg-white hover:bg-[#f9fafb]"
                               )}
                             >
-                              {/* Left: Category Badge + Subject */}
+                              {/* Left: Category Badge + Subject + Count + Snippet */}
                               <div className="flex-1 min-w-0 flex items-center gap-2.5">
-                                {email.category && (
+                                {latestEmail.category && (
                                   <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-[#f1f5f9] text-[#475569] border border-[#e2e8f0] uppercase tracking-wider shrink-0">
-                                    {email.category.replace("_", " ")}
+                                    {latestEmail.category.replace("_", " ")}
                                   </span>
                                 )}
 
-                                <span
-                                  className={cn(
-                                    "text-[13px] truncate",
-                                    email.isUnread
-                                      ? "text-[#111215] font-semibold"
-                                      : "text-[#4b515d]"
+                                <div className="flex items-center gap-1.5 min-w-0 truncate">
+                                  <span
+                                    className={cn(
+                                      "text-[13px] truncate",
+                                      latestEmail.isUnread
+                                        ? "text-[#111215] font-semibold"
+                                        : "text-[#4b515d]"
+                                    )}
+                                  >
+                                    {latestEmail.subject}
+                                  </span>
+                                  {count > 1 && (
+                                    <span className="text-[11px] font-medium text-[#64748b] bg-[#f1f5f9] px-1.5 py-0.5 rounded-full border border-[#e2e8f0] shrink-0 font-mono">
+                                      ({count})
+                                    </span>
                                   )}
-                                >
-                                  {email.subject}
-                                </span>
+                                </div>
                                 <span className="text-[#94a3b8] text-[12px] truncate hidden md:inline font-normal">
-                                  — {email.snippet}
+                                  — {latestEmail.snippet}
                                 </span>
                               </div>
 
                               {/* Right: Reply Pill + Timestamp */}
                               <div className="flex items-center gap-2.5 shrink-0">
-                                {email.hasAttachments && (
+                                {emails.some((e) => e.hasAttachments) && (
                                   <Paperclip className="w-3.5 h-3.5 text-[#94a3b8]" />
                                 )}
                                 <button
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setOpenEmailId(email.id);
+                                    setOpenEmailId(latestEmail.id);
                                     setMobileInfoPref({ contactId: activeContact.id, expanded: false });
                                   }}
                                   className="inline-flex items-center gap-1 h-[24px] px-2.5 rounded-full text-[11px] font-medium border border-[#e5e7eb] text-[#8b929e] hover:text-[#111215] hover:bg-[#f1f5f9] transition-colors cursor-pointer"
@@ -1672,14 +1742,14 @@ function TenantsContent() {
                                   <span>Reply</span>
                                 </button>
 
-                                <span className="text-[11px] text-[#8b929e] font-mono min-w-[36px] text-right">
-                                  {email.time}
+                                <span className="text-[11px] text-[#8b929e] font-mono min-w-[36px] text-right whitespace-nowrap">
+                                  {latestEmail.date ? `${latestEmail.date} · ` : ""}{latestEmail.time}
                                 </span>
                               </div>
                             </div>
                           ))}
 
-                          {filteredEmails.length === 0 && (
+                          {groupedEmailThreads.length === 0 && (
                             <div className="text-center py-16 text-[#94a3b8] text-xs">
                               No email messages on file for this tenant.
                             </div>

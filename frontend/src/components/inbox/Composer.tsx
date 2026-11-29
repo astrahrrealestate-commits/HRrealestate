@@ -131,6 +131,7 @@ export function Composer({
   const [mobileEnResults, setMobileEnResults] = useState<Record<string, string | null>>({});
   const [mobileEnLoadingText, setMobileEnLoadingText] = useState<string | null>(null);
   const [enhancePrompt, setEnhancePrompt] = useState("");
+  const [isEnhanceOpen, setIsEnhanceOpen] = useState(false);
   const [isEnhancing, setIsEnhancing] = useState(false);
   const [enhanceError, setEnhanceError] = useState<string | null>(null);
   const [enhanceSources, setEnhanceSources] = useState<string[]>([]);
@@ -197,9 +198,14 @@ export function Composer({
     enhancedDraftsState && enhancedDraftsState.threadKey === key ? enhancedDraftsState.drafts : drafts;
 
   const handleEnhance = async (instructionOverride?: string) => {
-    const instruction = (instructionOverride ?? enhancePrompt).trim();
+    const rawInstruction = (instructionOverride ?? enhancePrompt).trim();
+    const instruction =
+      rawInstruction ||
+      (hasDraft
+        ? "Improve clarity, tone, and completeness while keeping all facts accurate."
+        : "Draft a helpful, professional reply based on this message and thread context.");
     const targetCaseId = caseId || key;
-    if (!instruction || !targetCaseId || isEnhancing) return;
+    if (!targetCaseId || isEnhancing) return;
     if (enhanceVoice.isListening) enhanceVoice.stopListening();
     setIsEnhancing(true);
     setEnhanceError(null);
@@ -301,7 +307,7 @@ export function Composer({
     return (
       <div
         className={cn(
-          "rounded-2xl border border-[var(--line)] bg-[var(--pane)] shadow-[0_4px_16px_rgba(10,27,47,0.06)] focus-within:border-[#1a73e8] focus-within:ring-2 focus-within:ring-[#1a73e8]/15 transition-all space-y-1.5",
+          "rounded-xl border border-[var(--line)]/80 bg-[var(--bg)]/70 focus-within:border-[#1a73e8] focus-within:bg-[var(--pane)] transition-all space-y-1.5",
           compact ? "px-2.5 py-2" : "px-3 py-2"
         )}
       >
@@ -322,9 +328,11 @@ export function Composer({
               }
             }}
             placeholder={
-              compact
-                ? "Enhance draft (e.g. shorter, check lease)..."
-                : "Enhance draft (e.g. shorter, check lease, add WWS rule)..."
+              !hasDraft
+                ? "Optional instructions (or leave blank to auto-draft)..."
+                : compact
+                  ? "Enhance draft (e.g. shorter, check lease)..."
+                  : "Enhance draft (e.g. shorter, check lease, add WWS rule)..."
             }
             disabled={isEnhancing}
             className="w-full min-h-[24px] max-h-[120px] bg-transparent text-[12.5px] leading-snug py-0.5 text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none resize-none overflow-y-auto"
@@ -379,44 +387,12 @@ export function Composer({
           <div className="flex items-center gap-1.5 shrink-0 ml-auto">
             <button
               type="button"
-              onClick={() => enhanceVoice.toggleVoiceInput(enhancePrompt)}
-              disabled={isEnhancing}
-              className={cn(
-                "p-1.5 rounded-full transition-all cursor-pointer shrink-0 border",
-                enhanceVoice.isListening
-                  ? "bg-cyan-500 text-black border-cyan-400 animate-pulse"
-                  : "bg-[var(--bg)] border-[var(--line)] text-[var(--ink-2)] hover:text-[var(--ink)]"
-              )}
-              title={
-                enhanceVoice.isListening
-                  ? "Stop dictating instruction"
-                  : `Dictate instruction (${enhanceVoice.speechLang === "nl" ? "Dutch" : "English"})`
-              }
-              aria-label="Dictate enhancement instruction"
-            >
-              {enhanceVoice.isListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-            </button>
-            <button
-              type="button"
-              onClick={() => enhanceVoice.setSpeechLang((prev) => (prev === "nl" ? "en" : "nl"))}
-              className="text-[10px] font-bold px-2 py-1 rounded-full border border-[var(--line)] bg-[var(--bg)] hover:bg-[var(--selected)] text-[var(--ink-2)] cursor-pointer inline-flex items-center gap-1 shrink-0"
-              title="Switch instruction voice language (NL / EN)"
-            >
-              {enhanceVoice.speechLang === "nl" ? (
-                <FlagNL className="w-3 h-2" />
-              ) : (
-                <FlagUK className="w-3 h-2" />
-              )}
-              <span>{enhanceVoice.speechLang === "nl" ? "NL" : "EN"}</span>
-            </button>
-            <button
-              type="button"
               onClick={() => void handleEnhance()}
-              disabled={isEnhancing || !enhancePrompt.trim()}
-              className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#1a73e8] text-white hover:bg-[#1557b0] disabled:opacity-45 cursor-pointer inline-flex items-center gap-1 shrink-0 shadow-2xs"
+              disabled={isEnhancing}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#1a73e8] text-white hover:bg-[#1557b0] disabled:opacity-45 cursor-pointer inline-flex items-center gap-1 shrink-0"
             >
               {isEnhancing ? <Loader2 className="w-3 h-3 animate-spin" /> : <ArrowRight className="w-3 h-3" />}
-              <span>{isEnhancing ? "Enhancing..." : "Enhance"}</span>
+              <span>{isEnhancing ? (hasDraft ? "Enhancing..." : "Drafting...") : (hasDraft ? "Enhance" : "Create AI Draft")}</span>
             </button>
           </div>
         </div>
@@ -559,6 +535,7 @@ export function Composer({
     }
     const threadHasDraft = Boolean(draftText) || hasDrafts;
     setIsDesktopExpanded(threadHasDraft);
+    setIsEnhanceOpen(false);
   }, [key, initialSent, hasDrafts, draftText]);
 
   useEffect(() => {
@@ -848,6 +825,24 @@ export function Composer({
               </div>
             )}
 
+            {!hasDraft && (caseId || key) && !isEnhanceOpen && (
+              <div className="flex justify-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEnhanceOpen(true);
+                    setTimeout(() => enhanceTextareaRef.current?.focus(), 40);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EFF6FF] hover:bg-[#DBEAFE] border border-[#BFDBFE]/80 text-[11.5px] font-semibold text-[#1a73e8] transition-colors cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Create AI Draft</span>
+                </button>
+              </div>
+            )}
+
+            {isEnhanceOpen && renderEnhanceBar(true)}
+
             {renderAttachmentChips()}
 
             {/* Single-Line / Auto-Growing WhatsApp-Style Chat Input Bar (Pre-filled with Draft 1 when available) */}
@@ -907,6 +902,26 @@ export function Composer({
                   placeholder={activeChannel === "gmail" ? "Type a Gmail reply..." : "Type a WhatsApp reply..."}
                   className="w-full max-h-[180px] overflow-y-auto text-[14.5px] bg-transparent text-[var(--ink)] placeholder:text-[#94A3B8] focus:outline-none resize-none leading-[1.35] py-0.5"
                 />
+
+                {(caseId || key) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsEnhanceOpen((prev) => !prev);
+                      setTimeout(() => enhanceTextareaRef.current?.focus(), 40);
+                    }}
+                    className={cn(
+                      "w-7 h-7 rounded-full shrink-0 flex items-center justify-center transition-colors cursor-pointer mb-0.5",
+                      isEnhanceOpen
+                        ? "bg-[#1a73e8]/15 text-[#1a73e8]"
+                        : "text-[#1a73e8] hover:bg-blue-50"
+                    )}
+                    title={hasDraft ? "Enhance draft" : "Create AI Draft"}
+                    aria-label={hasDraft ? "Enhance draft" : "Create AI Draft"}
+                  >
+                    <Sparkles className="w-4 h-4 stroke-[2]" />
+                  </button>
+                )}
 
                 {(caseId || key) && (
                   <button
@@ -973,10 +988,10 @@ export function Composer({
         ) : (
           /* EXPANDED DRAFT MODE (Floating, scrollable cards for mobile) */
           <div className="flex flex-col gap-2">
-            {/* Slim Top Draft Toolbar: Draft Switcher Tabs + EN / Reject / Expand / Collapse */}
+            {/* Slim Top Draft Toolbar: Draft Switcher Tabs + Enhance / EN / Reject / Expand / Collapse */}
             <div className="flex items-center justify-between gap-2">
               {effectiveDrafts && effectiveDrafts.length > 0 ? (
-                <div className="flex items-center gap-0.5 bg-[var(--bg)] p-0.5 rounded-full border border-[var(--line)] overflow-x-auto max-w-full">
+                <div className="flex items-center gap-1 overflow-x-auto max-w-full">
                   {effectiveDrafts.map((d, idx) => {
                     const draftKey = getDraftKey(d, idx);
                     const isSelected = selectedDraftId === draftKey;
@@ -987,10 +1002,10 @@ export function Composer({
                         type="button"
                         onClick={() => selectDraft(d, idx)}
                         className={cn(
-                          "px-2.5 py-1 rounded-full text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer",
+                          "px-2.5 py-1 rounded-lg text-[11.5px] font-medium whitespace-nowrap transition-colors cursor-pointer",
                           isSelected
-                            ? "bg-[var(--pane)] text-[var(--accent-ink)] font-bold shadow-2xs border border-[var(--line)]"
-                            : "text-[var(--ink-3)] hover:text-[var(--ink)]"
+                            ? "bg-[var(--accent)]/10 text-[var(--accent-ink)] font-semibold"
+                            : "text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--bg)]"
                         )}
                       >
                         {label}
@@ -1005,26 +1020,33 @@ export function Composer({
                 </span>
               )}
 
-              <div className="flex items-center gap-1 shrink-0">
-                {draftPersona && (
-                  <Link
-                    href="/settings?group=persona"
-                    title={`Acting as ${draftPersona.actingAs} · ${draftPersona.name} v${draftPersona.version}`}
-                    className="h-7 px-2 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] text-[#1a73e8] inline-flex items-center gap-1 text-[10.5px] font-semibold shrink-0"
-                  >
-                    <UserCheck className="w-3.5 h-3.5 stroke-[2.2]" />
-                    <span>{draftPersona.actingAs}</span>
-                  </Link>
-                )}
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEnhanceOpen((prev) => !prev);
+                    setTimeout(() => enhanceTextareaRef.current?.focus(), 40);
+                  }}
+                  className={cn(
+                    "px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer inline-flex items-center gap-1",
+                    isEnhanceOpen
+                      ? "bg-[#1a73e8]/12 text-[#1a73e8]"
+                      : "text-[var(--ink-2)] hover:bg-[var(--bg)]"
+                  )}
+                  title="Enhance or adjust draft"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Enhance</span>
+                </button>
                 {mobileEnAvailable && (
                   <button
                     type="button"
                     onClick={() => void handleToggleMobileEn()}
                     className={cn(
-                      "px-2 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer inline-flex items-center gap-1",
+                      "px-1.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer inline-flex items-center gap-1",
                       isMobileEnOpen
-                        ? "bg-[#1a73e8]/10 text-[#1a73e8] border-[#1a73e8]/30"
-                        : "bg-[var(--bg)] text-[var(--ink-2)] border-[var(--line)]"
+                        ? "bg-[#1a73e8]/10 text-[#1a73e8]"
+                        : "text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--bg)]"
                     )}
                     title="Show English translation"
                   >
@@ -1035,7 +1057,7 @@ export function Composer({
                 <button
                   type="button"
                   onClick={handleRejectClick}
-                  className="w-7 h-7 rounded-full border border-[var(--line)] bg-[var(--bg)] text-[var(--ink-3)] hover:text-red-600 hover:border-red-300 flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-7 h-7 rounded-lg text-[var(--ink-3)] hover:text-red-600 hover:bg-red-50 flex items-center justify-center transition-colors cursor-pointer"
                   title="Reject draft"
                   aria-label="Reject draft"
                 >
@@ -1044,7 +1066,7 @@ export function Composer({
                 <button
                   type="button"
                   onClick={handleOpenFullEdit}
-                  className="w-7 h-7 rounded-full border border-[var(--line)] bg-[var(--bg)] text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-7 h-7 rounded-lg text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--bg)] flex items-center justify-center transition-colors cursor-pointer"
                   title="Full-screen editor"
                   aria-label="Expand full editor"
                 >
@@ -1053,7 +1075,7 @@ export function Composer({
                 <button
                   type="button"
                   onClick={() => setExpandedDraftThreadKey(null)}
-                  className="w-7 h-7 rounded-full border border-[var(--line)] bg-[var(--bg)] text-[var(--ink-2)] hover:text-[var(--ink)] flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-7 h-7 rounded-lg text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--bg)] flex items-center justify-center transition-colors cursor-pointer"
                   title="Collapse to chat bar"
                   aria-label="Collapse drafts"
                 >
@@ -1134,11 +1156,11 @@ export function Composer({
               <DraftCommitments commitments={activeCommitments} />
             </div>
 
-            {/* Mobile Floating Enhance Prompt Bar */}
-            {renderEnhanceBar(true)}
+            {/* Mobile Floating Enhance Prompt Bar (only open when Enhance button clicked) */}
+            {isEnhanceOpen && renderEnhanceBar(true)}
 
-            {/* Single Side-by-Side Bottom Action Row */}
-            <div className="flex items-center gap-2">
+            {/* Single Side-by-Side Bottom Action Row (pr-12 avoids overlap with floating Astra FAB) */}
+            <div className="flex items-center gap-2 pr-12 sm:pr-0">
               {activeChannel === "whatsapp" && cleanPhone && (
                 <Button
                   variant="secondary"
@@ -1257,11 +1279,11 @@ export function Composer({
             className
           )}
         >
-          {/* Floating Top Strip: Channel + Draft Switcher + Commitments Pill + Persona + Controls */}
-          <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-[var(--ink-3)] px-0.5">
-            <div className="flex items-center gap-2 flex-wrap min-w-0">
-              {/* Locked Channel Pill */}
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--ink)] bg-[var(--pane)] border border-[var(--line)] px-2.5 py-1 rounded-full shadow-2xs shrink-0">
+          {/* Clean Top Strip: Channel + Borderless Draft Tabs + Commitments + Persona + Ghost Controls */}
+          <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-[var(--ink-3)] px-1">
+            <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+              {/* Locked Channel Label (borderless) */}
+              <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--ink-2)] shrink-0">
                 {activeChannel === "gmail" ? (
                   <>
                     <Mail className="w-3.5 h-3.5 text-[var(--ink-3)]" />
@@ -1275,9 +1297,9 @@ export function Composer({
                 )}
               </span>
 
-              {/* Floating AI Draft Switcher Pills */}
+              {/* Clean Segmented AI Draft Tabs (no outer box) */}
               {effectiveDrafts && effectiveDrafts.length > 0 && (
-                <div className="flex items-center gap-0.5 bg-[var(--pane)] p-0.5 rounded-full border border-[var(--line)] shadow-2xs">
+                <div className="flex items-center gap-1">
                   {effectiveDrafts.map((d, idx) => {
                     const draftKey = getDraftKey(d, idx);
                     const isSelected = selectedDraftId === draftKey;
@@ -1288,10 +1310,10 @@ export function Composer({
                         type="button"
                         onClick={() => selectDraft(d, idx)}
                         className={cn(
-                          "px-2.5 py-0.5 rounded-full text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+                          "px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap",
                           isSelected
-                            ? "bg-[var(--selected)] text-[var(--ink)] font-bold"
-                            : "text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--bg)]"
+                            ? "bg-[var(--accent)]/12 text-[var(--accent-ink)] font-semibold"
+                            : "text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--selected)]/60"
                         )}
                         title={d.text}
                       >
@@ -1306,20 +1328,20 @@ export function Composer({
               <DraftCommitments commitments={activeCommitments} />
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               {effectiveDrafts && effectiveDrafts.length > 0 && draftPersona && (
                 <Link
                   href="/settings?group=persona"
                   title={`Drafted using "${draftPersona.name}" (v${draftPersona.version}). Click to edit persona.`}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink-2)] hover:text-[var(--ink)] bg-[var(--pane)] border border-[var(--line)] px-2.5 py-1 rounded-full shadow-2xs transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--selected)]/60 px-2 py-1 rounded-lg transition-colors whitespace-nowrap"
                 >
                   <UserCheck className="w-3 h-3 text-[#1a73e8] shrink-0" />
-                  <span>Acting as <strong className="font-semibold text-[var(--ink)]">{draftPersona.actingAs}</strong></span>
+                  <span>Acting as <strong className="font-semibold text-[var(--ink-2)]">{draftPersona.actingAs}</strong></span>
                 </Link>
               )}
               {detectedLanguage && (
                 <span
-                  className="text-[10.5px] font-semibold text-[var(--ink-3)] bg-[var(--pane)] border border-[var(--line)] px-2 py-1 rounded-full shadow-2xs whitespace-nowrap"
+                  className="text-[10.5px] font-semibold text-[var(--ink-3)] px-1.5 py-0.5 rounded whitespace-nowrap"
                   title={detectedLanguage}
                 >
                   {detectedLanguage.toLowerCase().includes("nl") || detectedLanguage.toLowerCase().includes("dutch")
@@ -1332,7 +1354,7 @@ export function Composer({
               <button
                 type="button"
                 onClick={handleOpenFullEdit}
-                className="p-1.5 rounded-full bg-[var(--pane)] border border-[var(--line)] shadow-2xs hover:bg-[var(--selected)] text-[var(--ink-3)] hover:text-[var(--ink)] cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-[var(--selected)] text-[var(--ink-3)] hover:text-[var(--ink)] cursor-pointer transition-colors"
                 title="Expand reply window"
                 aria-label="Expand reply window"
               >
@@ -1344,7 +1366,7 @@ export function Composer({
                   desktopCollapsedByThread.current[key] = true;
                   setIsDesktopExpanded(false);
                 }}
-                className="p-1.5 rounded-full bg-[var(--pane)] border border-[var(--line)] shadow-2xs hover:bg-[var(--selected)] text-[var(--ink-3)] hover:text-[var(--ink)] cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-[var(--selected)] text-[var(--ink-3)] hover:text-[var(--ink)] cursor-pointer transition-colors"
                 title="Collapse reply box"
                 aria-label="Collapse reply box"
               >
@@ -1438,21 +1460,39 @@ export function Composer({
             {renderAttachmentChips()}
           </div>
 
-          {/* Floating Enhance / Redraft Prompt Bar (with voice mic + NL/EN toggle) */}
-          {renderEnhanceBar(false)}
+          {/* Floating Enhance / Redraft Prompt Bar (only open when Enhance button is clicked) */}
+          {isEnhanceOpen && renderEnhanceBar(false)}
 
-          {/* Floating Bottom Utility & Action Row */}
+          {/* Clean Bottom Utility & Action Row (borderless ghost utilities, single primary CTA) */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            {/* Left floating utilities: Dictate + Lang + Translate to Dutch */}
-            <div className="flex items-center gap-1.5 flex-wrap">
+            {/* Left utilities: Enhance toggle + Dictate + Lang + Translate to Dutch + Attach */}
+            <div className="flex items-center gap-1 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsEnhanceOpen((prev) => !prev);
+                  setTimeout(() => enhanceTextareaRef.current?.focus(), 40);
+                }}
+                className={cn(
+                  "px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer flex items-center gap-1.5 shrink-0 select-none",
+                  isEnhanceOpen
+                    ? "bg-[#1a73e8]/12 text-[#1a73e8]"
+                    : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)]/70"
+                )}
+                title="Open AI draft enhancement prompt"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#1a73e8]" />
+                <span>{hasDraft ? "Enhance" : "Create AI Draft"}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => toggleVoiceInput(content)}
                 className={cn(
-                  "px-2.5 py-1 rounded-full text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 shrink-0 border shadow-2xs select-none",
+                  "px-2 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 shrink-0 select-none",
                   isListening
-                    ? "bg-cyan-500 text-black border-cyan-400 shadow-[0_0_15px_rgba(0,229,255,0.7)] animate-pulse font-semibold ring-2 ring-cyan-300"
-                    : "bg-[var(--pane)] hover:bg-[var(--selected)] text-[var(--ink-2)] hover:text-[var(--ink)] border-[var(--line)]"
+                    ? "bg-cyan-500 text-black shadow-[0_0_12px_rgba(0,229,255,0.6)] animate-pulse font-semibold"
+                    : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)]/70"
                 )}
                 title={isListening ? "Listening... click to stop" : `Voice dictation (${speechLang === "nl" ? "Dutch" : "English"})`}
                 aria-label="Voice input"
@@ -1468,7 +1508,7 @@ export function Composer({
               <button
                 type="button"
                 onClick={() => setSpeechLang((prev) => (prev === "nl" ? "en" : "nl"))}
-                className="text-[10.5px] font-bold px-2.5 py-1 rounded-full border shadow-2xs transition-all cursor-pointer flex items-center gap-1 select-none bg-[var(--pane)] hover:bg-[var(--selected)] border-[var(--line)] text-[var(--ink-2)]"
+                className="text-[11px] font-bold px-2 py-1 rounded-lg transition-colors cursor-pointer flex items-center gap-1 select-none text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)]/70"
                 title={speechLang === "nl" ? "Voice language: Nederlands (click to switch to English)" : "Voice language: English (click to switch to Nederlands)"}
               >
                 <span className="inline-flex items-center gap-1">
@@ -1497,7 +1537,7 @@ export function Composer({
                   type="button"
                   onClick={() => void translateContentToDutch()}
                   disabled={isTranslating}
-                  className="text-[10.5px] font-bold px-2.5 py-1 rounded-full border shadow-2xs transition-all cursor-pointer flex items-center gap-1 select-none bg-[var(--pane)] hover:bg-[var(--selected)] text-[var(--ink-2)] hover:text-[var(--ink)] border-[var(--line)] disabled:opacity-60"
+                  className="text-[11px] font-semibold px-2 py-1 rounded-lg transition-colors cursor-pointer flex items-center gap-1 select-none text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)]/70 disabled:opacity-60"
                   title="Translate the text in the box to Dutch before sending"
                 >
                   {isTranslating ? <Loader2 className="w-3 h-3 animate-spin" /> : <Languages className="w-3 h-3" />}
@@ -1524,7 +1564,7 @@ export function Composer({
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={isUploadingAttachment}
-                  className="text-[10.5px] font-bold px-2.5 py-1 rounded-full border shadow-2xs transition-all cursor-pointer flex items-center gap-1 select-none bg-[var(--pane)] hover:bg-[var(--selected)] text-[var(--ink-2)] hover:text-[var(--ink)] border-[var(--line)] disabled:opacity-60"
+                  className="text-[11px] font-semibold px-2 py-1 rounded-lg transition-colors cursor-pointer flex items-center gap-1 select-none text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)]/70 disabled:opacity-60"
                   title="Attach file for Gmail/WhatsApp & sync to Google Drive"
                 >
                   {isUploadingAttachment ? (
@@ -1552,10 +1592,10 @@ export function Composer({
                   </Button>
                   {activeChannel === "whatsapp" && cleanPhone && (
                     <Button
-                      variant="secondary"
+                      variant="ghost"
                       size="sm"
                       onClick={() => handleOpenWhatsApp()}
-                      className="whitespace-nowrap shrink-0 h-8 text-emerald-700 hover:text-emerald-800 bg-[var(--pane)] hover:bg-[var(--selected)] border border-[var(--line)] font-semibold cursor-pointer"
+                      className="whitespace-nowrap shrink-0 h-8 text-emerald-700 hover:text-emerald-800 hover:bg-[var(--selected)] font-semibold cursor-pointer"
                       icon={<ExternalLink className="w-3.5 h-3.5 text-emerald-600" />}
                       title="Open this drafted reply directly in WhatsApp Web or App"
                     >
@@ -1564,11 +1604,11 @@ export function Composer({
                   )}
                   {activeChannel === "gmail" && effectiveEmail && (
                     <Button
-                      variant="secondary"
+                      variant="ghost"
                       size="sm"
                       onClick={() => handleOpenGmail()}
                       disabled={isDraftingGmail}
-                      className="whitespace-nowrap shrink-0 h-8 text-[var(--ink)] bg-[var(--pane)] hover:bg-[var(--selected)] border border-[var(--line)] font-semibold cursor-pointer"
+                      className="whitespace-nowrap shrink-0 h-8 text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)] font-semibold cursor-pointer"
                       icon={isDraftingGmail ? <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" /> : <ExternalLink className="w-3.5 h-3.5 text-blue-600" />}
                       title={isReply ? "Reply to this thread in Gmail" : "Compose a new email in Gmail"}
                     >

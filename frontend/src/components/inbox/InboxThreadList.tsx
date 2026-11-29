@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { localDayNumber } from "@/lib/clock";
 import { InboxThread } from "@/types/inbox";
 import { ThreadRow, ThreadRowItem } from "@/components/ui/ThreadRow";
@@ -60,6 +60,16 @@ export function InboxThreadList({
   isLoadingMore = false,
   onLoadMore,
 }: InboxThreadListProps) {
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!selectedThreadId || !listRef.current) return;
+    const activeEl = listRef.current.querySelector('[data-selected="true"]');
+    if (activeEl instanceof HTMLElement) {
+      activeEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [selectedThreadId, threads.length]);
+
   // Group threads into Urgent (if urgency sort), Today, Yesterday, This Week, then Month Year
   const groupedThreads = useMemo(() => {
     const now = new Date();
@@ -143,6 +153,7 @@ export function InboxThreadList({
 
   return (
     <div
+      ref={listRef}
       className={cn(
         "w-full h-full overflow-y-auto bg-[var(--pane)] border-r border-[var(--line)] flex flex-col",
         className
@@ -150,8 +161,8 @@ export function InboxThreadList({
     >
       {groupedThreads.map((group) => (
         <div key={group.id} className="relative">
-          {/* Sticky Group Header (Section 5.2) */}
-          <div className="sticky top-0 z-10 px-4 py-1.5 bg-[var(--bg)]/90 backdrop-blur-xs border-b border-[var(--line)] text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-3)] flex items-center justify-between">
+          {/* Sticky Group Header */}
+          <div className="sticky top-0 z-10 px-4 py-1.5 bg-white/95 backdrop-blur-xs border-b border-[var(--line)]/50 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-3)] flex items-center justify-between">
             <span className={group.id === "urgent" ? "text-[var(--accent-ink)]" : ""}>
               {group.label}
             </span>
@@ -159,7 +170,7 @@ export function InboxThreadList({
           </div>
 
           {/* Grouped Thread Rows */}
-          <div className="divide-y divide-[var(--line)]">
+          <div className="divide-y divide-[var(--line)]/50">
             {group.threads.map((t) => {
               const needsAttention = isNeedsYou(t);
               const rowItem: ThreadRowItem = {
@@ -186,7 +197,7 @@ export function InboxThreadList({
                 <ThreadRow
                   key={t.id}
                   t={rowItem}
-                  selected={t.id === selectedThreadId}
+                  selected={t.id === selectedThreadId || Boolean(t.caseId && t.caseId === selectedThreadId)}
                   checked={checkedIds?.has(t.id)}
                   onToggleCheck={onToggleCheck ? () => onToggleCheck(t.id) : undefined}
                   onSelect={() => onSelectThread(t.id)}

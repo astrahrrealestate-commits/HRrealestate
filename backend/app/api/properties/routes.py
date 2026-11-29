@@ -5,6 +5,7 @@ directory tables. Rent amounts and lockbox codes are not stored there yet, so th
 (unknown, see `rentDataAvailable` on the dashboard pulse) and no lockbox code is ever returned.
 """
 
+import contextlib
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -19,7 +20,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_engine
 from app.api.v1.access import require_section
 from app.api.v1.auth import Principal, require_session
-from app.contracts import CaseState, Channel
+from app.contracts import CaseState, Category, Channel
 from app.db.models import Case, ChannelIdentity, Lease, LeaseParty, Person, Unit
 from app.db.models.finance import TenantRentPayment
 from app.directory.brixx.unit_facts import UnitFacts, unit_facts
@@ -151,11 +152,29 @@ def _load_units_batch(session: Session, company_id: UUID, unit_ids: list[UUID], 
         uid: int(cnt)
         for uid, cnt in session.execute(
             select(Case.unit_id, func.count(Case.id))
-            .where(Case.company_id == company_id, Case.unit_id.in_(unit_ids), Case.state != CaseState.resolved)
+            .where(
+                Case.company_id == company_id,
+                Case.unit_id.in_(unit_ids),
+                Case.category == Category.maintenance,
+                Case.state != CaseState.resolved,
+                Case.state != CaseState.closed,
+            )
             .group_by(Case.unit_id)
         ).all()
         if uid is not None
     }
+    # Also include active/open BRIXX maintenance tickets keyed by unit_id
+    from app.api.maintenance.brixx_tickets import brixx_tickets
+
+    with contextlib.suppress(Exception):
+        unit_map = {u.label: u.id for u in session.scalars(select(Unit).where(Unit.id.in_(unit_ids))).all()}
+        for bt in brixx_tickets(session, company_id, open_only=True, contacts=False):
+            u_lbl = bt.get("unitLabel")
+            if u_lbl and u_lbl in unit_map:
+                u_id = unit_map[u_lbl]
+                # If this BRIXX ticket is already linked to a Case, it's counted above; otherwise add it
+                if not bt.get("linkedCase"):
+                    open_tickets_by_unit[u_id] = open_tickets_by_unit.get(u_id, 0) + 1
     return _UnitBatch(
         leases_by_unit=leases_by_unit,
         tenants_by_lease=tenants_by_lease,

@@ -82,6 +82,7 @@ class SendEmailReplyResponse(BaseModel):
 
 class ContactEmailItemResponse(BaseModel):
     id: str
+    threadRef: str | None = None
     sender: str
     senderEmail: str
     subject: str
@@ -333,6 +334,7 @@ def get_contact_communications(
                     mapped_emails.append(
                         ContactEmailItemResponse(
                             id=str(msg.id),
+                            threadRef=msg.thread_ref,
                             sender=shown_sender_name(msg, names.get(msg.id))
                             if msg.direction == Direction.inbound
                             else msg.sender_identity,

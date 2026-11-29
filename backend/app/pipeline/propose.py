@@ -194,7 +194,12 @@ def _trusted(action: Action, loaded: Loaded) -> Action:
 
 
 def _prepare(
-    engine: Engine, message_id: UUID, *, replay: bool = True, embedder: TextEmbedder | None = None
+    engine: Engine,
+    message_id: UUID,
+    *,
+    replay: bool = True,
+    embedder: TextEmbedder | None = None,
+    force_reply: bool = False,
 ) -> Loaded | ProposeResult:
     """The proposer context of a message; with `replay`, a message that already has actions returns those instead."""
     with Session(engine) as session:
@@ -218,15 +223,23 @@ def _prepare(
             return ProposeResult()
         case = case_repo.get_case(session, msg.company_id, case_id)
         understanding = Understanding.model_validate(with_defaults(und.body))
-        if not understanding.requires_reply and not understanding.suspicious.flag:
+        if not force_reply and not understanding.requires_reply and not understanding.suspicious.flag:
             return ProposeResult()  # nothing to answer: no proposal, no draft, no model call (suspicious mail stays)
+        if force_reply and not understanding.requires_reply:
+            understanding = understanding.model_copy(update={"requires_reply": True})
         return load(session, msg, case, understanding, embedder)
 
 
-def load_message(engine: Engine, message_id: UUID, embedder: TextEmbedder | None = None) -> Loaded | None:
+def load_message(
+    engine: Engine,
+    message_id: UUID,
+    embedder: TextEmbedder | None = None,
+    *,
+    force_reply: bool = False,
+) -> Loaded | None:
     """The proposer context even when the message was proposed before (owner-requested redraft); None when there is
     nothing to answer (no understanding, no case, no reply needed, or Harjot's own mail)."""
-    loaded = _prepare(engine, message_id, replay=False, embedder=embedder)
+    loaded = _prepare(engine, message_id, replay=False, embedder=embedder, force_reply=force_reply)
     return loaded if isinstance(loaded, Loaded) else None
 
 

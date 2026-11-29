@@ -23,6 +23,7 @@ export interface AIDraftVariant {
 
 export interface ContactEmailItem {
   id: string;
+  threadRef?: string;
   sender: string;
   senderEmail: string;
   subject: string;

@@ -32,7 +32,15 @@ import { useCachedState } from "@/hooks/useCachedState";
 interface BriefingPayload {
   headline: string;
   summarySentence: string;
-  sections: Array<{ category: string; headline: string; details: string; urgency: string }>;
+  executiveSummary?: string;
+  sections: Array<{
+    category: string;
+    headline: string;
+    details: string;
+    urgency: string;
+    threadId?: string | null;
+    actionLabel?: string | null;
+  }>;
 }
 
 export default function TodayPage() {
@@ -231,14 +239,14 @@ export default function TodayPage() {
               </h1>
             </div>
 
-            <div className="inline-flex rounded-lg border border-[var(--line)] p-0.5 bg-[var(--pane)] text-xs font-medium shrink-0 self-start sm:self-auto">
+            <div className="inline-flex rounded-lg bg-[var(--selected)]/70 p-0.5 text-xs font-medium shrink-0 self-start sm:self-auto">
               <button
                 type="button"
                 onClick={() => setBriefingKind("daily")}
                 className={cn(
-                  "px-2.5 py-1 rounded-md transition-colors cursor-pointer",
+                  "px-2.5 py-1 rounded-md transition-all cursor-pointer",
                   briefingKind === "daily"
-                    ? "bg-[var(--ink)] text-white font-semibold"
+                    ? "bg-white text-[var(--ink)] font-semibold shadow-2xs"
                     : "text-[var(--ink-2)] hover:text-[var(--ink)]"
                 )}
               >
@@ -248,9 +256,9 @@ export default function TodayPage() {
                 type="button"
                 onClick={() => setBriefingKind("weekly")}
                 className={cn(
-                  "px-2.5 py-1 rounded-md transition-colors cursor-pointer",
+                  "px-2.5 py-1 rounded-md transition-all cursor-pointer",
                   briefingKind === "weekly"
-                    ? "bg-[var(--ink)] text-white font-semibold"
+                    ? "bg-white text-[var(--ink)] font-semibold shadow-2xs"
                     : "text-[var(--ink-2)] hover:text-[var(--ink)]"
                 )}
               >
@@ -292,7 +300,7 @@ export default function TodayPage() {
               <button
                 type="button"
                 onClick={() => setIsBriefingExpanded((prev) => !prev)}
-                className="text-xs font-medium text-[var(--ink-2)] hover:text-[var(--ink)] inline-flex items-center gap-1 cursor-pointer shrink-0 self-start py-1 px-2 rounded-md border border-[var(--line)] hover:bg-[var(--selected)]"
+                className="text-xs font-medium text-[var(--ink-2)] hover:text-[var(--ink)] inline-flex items-center gap-1 cursor-pointer shrink-0 self-start py-1 px-2 rounded-md hover:bg-[var(--selected)] transition-colors"
               >
                 <span>{isBriefingExpanded ? "Hide breakdown" : "Breakdown"}</span>
                 <ChevronDown
@@ -302,25 +310,72 @@ export default function TodayPage() {
             )}
           </div>
 
-          {isBriefingExpanded && briefingData?.sections && (
-            <div className="p-3.5 bg-[var(--pane)] border border-[var(--line)] rounded-[var(--radius-pane)] grid grid-cols-1 md:grid-cols-3 gap-2.5">
-              {briefingData.sections.map((sec, idx) => (
-                <div
-                  key={idx}
-                  className={cn(
-                    "p-3 rounded-lg border text-xs space-y-1",
-                    sec.urgency === "emergency"
-                      ? "bg-[#E14D12]/5 border-[#E14D12]/25"
-                      : "bg-[var(--bg)] border-[var(--line)]"
-                  )}
-                >
-                  <span className="font-semibold uppercase tracking-wider text-[10.5px] text-[var(--ink-3)]">
-                    {sec.category}
+          {isBriefingExpanded && briefingData && (
+            <div className="p-4 sm:p-5 bg-white border border-[var(--line)]/70 rounded-xl shadow-2xs divide-y divide-[var(--line)]/50 text-xs space-y-3.5">
+              {/* Executive Summary Memo */}
+              {briefingData.executiveSummary && (
+                <div className="pb-3.5 space-y-1">
+                  <span className="font-semibold uppercase tracking-wider text-[10px] text-[var(--accent)] font-mono">
+                    {briefingKind === "daily" ? "Morning Executive Memo" : "Weekly Executive Memo"}
                   </span>
-                  <div className="font-semibold text-[13px] text-[var(--ink)] leading-snug">{sec.headline}</div>
-                  <div className="text-[12px] text-[var(--ink-2)] leading-relaxed">{sec.details}</div>
+                  <p className="text-[13px] text-[var(--ink)] leading-relaxed font-normal">
+                    {briefingData.executiveSummary}
+                  </p>
                 </div>
-              ))}
+              )}
+
+              {/* Categorized grouping inside clean single surface */}
+              {briefingData.sections && briefingData.sections.length > 0 && Array.from(new Set(briefingData.sections.map((s) => s.category))).map((catName) => {
+                const groupSections = briefingData.sections.filter((s) => s.category === catName);
+                return (
+                  <div key={catName} className="py-3.5 first:pt-0 last:pb-0 space-y-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold uppercase tracking-wider text-[10px] text-[var(--ink-3)] font-mono">
+                        {catName}
+                      </span>
+                      <span className="text-[10px] text-[var(--ink-3)]">·</span>
+                      <span className="text-[10px] text-[var(--ink-3)]">
+                        {groupSections.length} {groupSections.length === 1 ? "item" : "items"}
+                      </span>
+                    </div>
+
+                    <div className="space-y-2">
+                      {groupSections.map((sec, idx) => (
+                        <div
+                          key={idx}
+                          className="flex flex-col sm:flex-row sm:items-start justify-between gap-2 p-2.5 rounded-lg bg-[var(--bg)]/60 hover:bg-[var(--bg)] border border-transparent hover:border-[var(--line)] transition-colors"
+                        >
+                          <div className="space-y-0.5 min-w-0 pr-2">
+                            <div className="flex items-center gap-2">
+                              {sec.urgency === "emergency" && (
+                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" />
+                              )}
+                              {sec.urgency === "high" && (
+                                <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                              )}
+                              <h4 className="font-medium text-[13px] text-[var(--ink)] leading-snug">
+                                {sec.headline}
+                              </h4>
+                            </div>
+                            <p className="text-[12px] text-[var(--ink-2)] leading-relaxed pl-3.5">
+                              {sec.details}
+                            </p>
+                          </div>
+
+                          {sec.threadId && (
+                            <Link
+                              href={`/inbox?thread=${sec.threadId}`}
+                              className="text-[11.5px] font-medium text-[var(--ink-2)] hover:text-[var(--ink)] hover:underline whitespace-nowrap self-start sm:self-center shrink-0 pl-3.5 sm:pl-0"
+                            >
+                              {sec.actionLabel || "Open"} →
+                            </Link>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
 
@@ -330,9 +385,10 @@ export default function TodayPage() {
         {/* M13 Live 6-Category Desk + All (BRIXX & Calendar) */}
         <CategoryDesk
           onAskAstra={(action) => {
-            superAgent.setActiveDrawerInfo({ title: action.title, kind: "Next Action" });
+            superAgent.setCurrentPageName(`Dashboard (${action.category})`);
+            superAgent.setActiveDrawerInfo({ title: action.title, kind: "Mail / Action" });
             superAgent.setSelectedContext(
-              `${action.category} (${action.urgency}): ${action.title}${action.case_id ? ` [case:${action.case_id}]` : ""}${action.why ? ` — ${action.why}` : ""}`
+              `Page: Dashboard (${action.category} tab) | Item: ${action.title} | Urgency: ${action.urgency}${action.case_id ? ` | case_id: ${action.case_id}` : ""}${action.why ? ` | Details: ${action.why}` : ""}${action.target_url ? ` | Link: ${action.target_url}` : ""}`
             );
             superAgent.setIsOpen(true);
           }}

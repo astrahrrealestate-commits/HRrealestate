@@ -21,7 +21,7 @@ from app.contracts import CaseState
 from app.core.ids import case_ref
 from app.core.rent_data import RENT_DATA_AVAILABLE
 from app.db.enums import SendStatus
-from app.db.models import Approval, Case, Lease, Person, Send, TenantRentPayment, Unit, WaitRow
+from app.db.models import ActionRow, Approval, Case, Lease, Person, Send, TenantRentPayment, Unit, WaitRow
 from app.directory.brixx.sync import BRIXX_TZ
 
 router = APIRouter(
@@ -377,11 +377,14 @@ class BriefingSection(BaseModel):
     headline: str
     details: str
     urgency: str = "normal"
+    threadId: str | None = None
+    actionLabel: str | None = None
 
 
 class BriefingResponse(BaseModel):
     headline: str
     summarySentence: str
+    executiveSummary: str = ""
     sections: list[BriefingSection]
     generatedAt: str
 
@@ -427,59 +430,223 @@ def get_executive_briefing(
     cid = principal.company_id
     now = datetime.now(UTC)
     with Session(engine) as session:
-        urgent = session.scalars(
-            select(Case)
+        # 1. Immediate Action: Pending approvals (drafts waiting for review)
+        approvals_query = (
+            select(ActionRow, Case, Person.display_name)
+            .join(Approval, Approval.action_id == ActionRow.id)
+            .join(Case, Case.id == ActionRow.case_id)
+            .outerjoin(Person, Person.id == Case.primary_person_id)
+            .where(Approval.company_id == cid, Approval.status == "pending")
+            .order_by(Approval.created_at.desc())
+        )
+        pending_rows = session.execute(approvals_query).all()
+        pending_n = len(pending_rows)
+
+        # 2. Urgent / Emergencies across all categories
+        urgent_query = (
+            select(Case, Person.display_name)
+            .outerjoin(Person, Person.id == Case.primary_person_id)
             .where(Case.company_id == cid, Case.urgency.in_(["emergency", "high"]), Case.state.in_(OPEN_CASE_STATES))
             .order_by((Case.urgency == "emergency").desc(), Case.opened_at.desc())
+        )
+        urgent_rows = session.execute(urgent_query).all()
+
+        # 3. Carried over / Stale items: waits overdue and stale pending approvals (>24h)
+        stale_cutoff = now - timedelta(hours=24)
+        stale_approvals = [
+            (act, c, name) for act, c, name in pending_rows if act.created_at and act.created_at < stale_cutoff
+        ]
+
+        overdue_waits = session.execute(
+            select(WaitRow, Case, Person.display_name)
+            .join(Case, Case.id == WaitRow.case_id)
+            .outerjoin(Person, Person.id == WaitRow.party_person_id)
+            .where(
+                WaitRow.company_id == cid,
+                WaitRow.status == "waiting",
+                WaitRow.expected_by < now,
+            )
+            .order_by(WaitRow.expected_by.asc())
+            .limit(5)
         ).all()
-        pending = session.scalar(
-            select(func.count(Approval.id)).where(Approval.company_id == cid, Approval.status == "pending")
+
+        # 4. Operations pulse by active category
+        category_counts = session.execute(
+            select(Case.category, func.count(Case.id))
+            .where(Case.company_id == cid, Case.state.in_(OPEN_CASE_STATES))
+            .group_by(Case.category)
+        ).all()
+        open_cases_total = sum(c for _, c in category_counts)
+
+        # 5. Weekly stats (resolved cases & decisions over past 7 days)
+        week_ago = now - timedelta(days=7)
+        resolved_7d = (
+            session.scalar(
+                select(func.count(Case.id)).where(
+                    Case.company_id == cid, Case.state == CaseState.resolved, Case.resolved_at >= week_ago
+                )
+            )
+            or 0
         )
-        open_cases = session.scalar(
-            select(func.count(Case.id)).where(Case.company_id == cid, Case.state.in_(OPEN_CASE_STATES))
+        decisions_7d = (
+            session.scalar(
+                select(func.count(Approval.id)).where(Approval.company_id == cid, Approval.decided_at >= week_ago)
+            )
+            or 0
         )
+
         brixx = attention_items(session, cid, _today(), _viewer(principal))
-    pending_n, open_n = pending or 0, open_cases or 0
-    brixx_urgent = [item for item in brixx if item.urgent]
-    top = urgent[0] if urgent else None
-    top_title = (top.summary or "Urgent case") if top else "Nothing urgent"
-    top_detail = (
-        f"Case state: {top.state.value}. Category: {top.category.value}." if top else "No urgent cases are open."
-    )
-    if top is None and brixx_urgent:
-        first = brixx_urgent[0]
-        top_title, top_detail = first.title, f"{first.unitLabel or first.title}: {first.detail}"
+
+    sections: list[BriefingSection] = []
+
+    # Section A: Needs Your Decision (Pending Approvals)
+    for act, c, name in pending_rows[:3]:
+        act_type_clean = act.type.value.replace("_", " ").capitalize() if hasattr(act.type, "value") else str(act.type)
+        cat_name = c.category.value.capitalize() if hasattr(c.category, "value") else str(c.category)
+        sections.append(
+            BriefingSection(
+                category="Needs Your Call",
+                headline=f"{act_type_clean} · {name or 'Contact'} ({cat_name})",
+                details=(c.summary or act.rationale or "Draft reply awaiting sign-off")[:180],
+                urgency="high",
+                threadId=str(c.id),
+                actionLabel="Review draft",
+            )
+        )
+
+    # Section B: Emergencies & Urgent Matters
+    for c, name in urgent_rows[:3]:
+        # Skip if already listed in approvals
+        if any(sec.threadId == str(c.id) for sec in sections):
+            continue
+        cat_name = c.category.value.capitalize() if hasattr(c.category, "value") else str(c.category)
+        urg_label = "Emergency" if c.urgency == "emergency" else "High priority"
+        sections.append(
+            BriefingSection(
+                category="Urgent Triage",
+                headline=f"[{urg_label}] {name or 'Matter'} · {cat_name}",
+                details=(c.summary or "Urgent case needs attention")[:180],
+                urgency="emergency" if c.urgency == "emergency" else "high",
+                threadId=str(c.id),
+                actionLabel="Open case",
+            )
+        )
+
+    # Section C: Carried Over / Unfinished Work
+    for _act, c, name in stale_approvals[:2]:
+        if any(sec.threadId == str(c.id) for sec in sections):
+            continue
+        cat_name = c.category.value.capitalize() if hasattr(c.category, "value") else str(c.category)
+        sections.append(
+            BriefingSection(
+                category="Carried Over",
+                headline=f"Pending >24h · {name or 'Draft'} ({cat_name})",
+                details=(c.summary or "Draft has been waiting for your review since yesterday")[:180],
+                urgency="normal",
+                threadId=str(c.id),
+                actionLabel="Review draft",
+            )
+        )
+
+    for w, c, name in overdue_waits[:2]:
+        cat_name = c.category.value.capitalize() if hasattr(c.category, "value") else str(c.category)
+        sections.append(
+            BriefingSection(
+                category="Carried Over",
+                headline=f"Awaiting reply · {name or 'Third party'} ({cat_name})",
+                details=f"{w.about} ({w.chase_count} reminder{'s' if w.chase_count != 1 else ''} sent)",
+                urgency="normal",
+                threadId=str(c.id),
+                actionLabel="View thread",
+            )
+        )
+
+    # Section D: Category Summary Pulse
+    cat_items = [
+        f"{cat.value.replace('_', ' ').capitalize()} ({count})"
+        for cat, count in category_counts
+        if cat != "spam" and count > 0
+    ]
+    if cat_items:
+        sections.append(
+            BriefingSection(
+                category="Category Pulse",
+                headline="Active open desks",
+                details="  ·  ".join(cat_items),
+                urgency="normal",
+            )
+        )
+
+    # Include any BRIXX items
+    sections.extend(_brixx_sections(brixx))
+
     weekly = kind == "weekly"
-    return BriefingResponse(
-        headline=(
-            f"Weekly review: {_plural(open_n, 'open case')}, "
-            f"{_plural(len(urgent) + len(brixx_urgent), 'urgent matter')}."
-            if weekly
-            else f"Morning pulse: {_plural(len(urgent) + len(brixx_urgent), 'matter')} need attention; "
+    brixx_urgent = [item for item in brixx if item.urgent]
+    top_urgent_n = len(urgent_rows)
+    total_urgent_n = top_urgent_n + len(brixx_urgent)
+    if weekly:
+        headline_text = (
+            f"Weekly review: {_plural(open_cases_total, 'open case')}, {_plural(total_urgent_n, 'urgent matter')}."
+        )
+        resolved_phrase = f"{resolved_7d} cases resolved and {decisions_7d} decisions executed"
+        stale_phrase = (
+            f"{len(stale_approvals)} draft approvals pending review" if stale_approvals else "no stale drafts"
+        )
+        waits_phrase = f"{len(overdue_waits)} overdue third-party responses" if overdue_waits else "no overdue waits"
+        emergency_phrase = (
+            f"{total_urgent_n} high-urgency matter(s) remain open" if total_urgent_n else "all urgent issues cleared"
+        )
+
+        executive_summary = (
+            f"Weekly operational health is steady: across your portfolio, {resolved_phrase} over the past 7 days. "
+            f"Heading into the coming week, {emergency_phrase}, with {stale_phrase} and {waits_phrase}."
+        )
+    else:
+        headline_text = (
+            f"Morning pulse: {_plural(total_urgent_n, 'matter')} need attention; "
             f"{_plural(pending_n, 'draft')} awaiting your review."
-        ),
-        summarySentence=(
-            f"{_plural(pending_n, 'decision')} waiting on you." if weekly else f"{top_title}. {pending_n} in the inbox."
-        ),
-        sections=[
-            BriefingSection(
-                category="Urgent triage",
-                headline=top_title,
-                details=top_detail,
-                urgency="emergency" if urgent or brixx_urgent else "normal",
-            ),
-            *_brixx_sections(brixx),
-            BriefingSection(
-                category="Pending approvals",
-                headline=f"{_plural(pending_n, 'draft')} awaiting review",
-                details="Review and approve them in the inbox; nothing is sent until you do.",
-                urgency="high" if pending_n else "normal",
-            ),
-            BriefingSection(
-                category="Operations",
-                headline=f"{_plural(open_n, 'open case')}",
-                details="Counted from the cases in the system.",
-            ),
-        ],
+        )
+        if pending_n > 0:
+            top_decisions = [
+                f"{act.type.value.replace('_', ' ')} for {name or 'contact'}" for act, _, name in pending_rows[:2]
+            ]
+            action_phrase = f"You have {pending_n} decision(s) waiting for review ({', '.join(top_decisions)})."
+        else:
+            action_phrase = "All draft approvals are cleared."
+
+        if total_urgent_n > 0:
+            top_u = urgent_rows[0] if urgent_rows else None
+            if top_u and top_u[0].summary:
+                summary_snippet = top_u[0].summary[:60]
+            elif brixx_urgent:
+                summary_snippet = brixx_urgent[0].title
+            else:
+                summary_snippet = "needs triage"
+            top_name = top_u[1] if top_u and top_u[1] else "case"
+            urgent_phrase = f"{total_urgent_n} priority issue(s) active, notably {top_name}: {summary_snippet}."
+        else:
+            urgent_phrase = "No emergency or high-urgency incidents reported."
+
+        carried_phrase = (
+            f" {len(stale_approvals)} unapproved draft(s) carried over from yesterday." if stale_approvals else ""
+        )
+
+        executive_summary = (
+            f"Daily operational overview: {action_phrase} {urgent_phrase}{carried_phrase} "
+            f"Clearing pending decisions will keep tenant and contractor workflows moving smoothly."
+        )
+
+    if pending_n > 0:
+        summary_sentence = f"{_plural(pending_n, 'decision')} waiting on you."
+    elif top_urgent_n == 0:
+        summary_sentence = "All priority decisions clear for today."
+    else:
+        summary_sentence = f"{top_urgent_n} urgent matter active."
+
+    return BriefingResponse(
+        headline=headline_text,
+        summarySentence=summary_sentence,
+        executiveSummary=executive_summary,
+        sections=sections,
         generatedAt=now.isoformat(),
     )

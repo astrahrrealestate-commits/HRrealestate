@@ -437,13 +437,16 @@ function MaintenanceContent() {
         // 2b. Category dropdown filter (if not "all")
         if (categoryFilter !== "all" && (t.category || "").toLowerCase() !== categoryFilter.toLowerCase()) return false;
 
-        // 3. Search query
+        // 3. Search query (matches hyphenated e.g. "54-G" against space-separated "54 G" or vice-versa)
         if (searchQuery.trim()) {
           const q = searchQuery.toLowerCase().trim();
+          const qNormalized = q.replace(/[-\s]+/g, " ");
+          const unitNorm = t.unitLabel.toLowerCase().replace(/[-\s]+/g, " ");
           const match =
             t.ticketNumber.toLowerCase().includes(q) ||
             t.issueTitle.toLowerCase().includes(q) ||
             t.unitLabel.toLowerCase().includes(q) ||
+            unitNorm.includes(qNormalized) ||
             t.contractorName.toLowerCase().includes(q) ||
             t.tenantName.toLowerCase().includes(q);
           if (!match) return false;

@@ -764,16 +764,16 @@ function InboxContent() {
         <button
           type="button"
           onClick={() => setIsComposeOpen(true)}
-          className="inline-flex items-center gap-1 h-7 px-2.5 rounded-[var(--radius-ctl)] bg-[#0A1B2F] hover:bg-[#142c47] text-white text-[11.5px] font-semibold transition-colors cursor-pointer shrink-0"
+          className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-[#0A1B2F] hover:bg-[#142c47] text-white text-[12px] font-semibold transition-all cursor-pointer shadow-2xs shrink-0"
           title="Compose new message (c)"
         >
-          <PenSquare className="w-3 h-3" />
+          <PenSquare className="w-3.5 h-3.5" />
           <span>Compose</span>
         </button>
         <button
           type="button"
           onClick={cycleLayoutMode}
-          className="hidden lg:inline-flex items-center gap-1 h-7 px-2 rounded-[var(--radius-ctl)] border border-[var(--line)] bg-[var(--pane)] hover:bg-[var(--selected)] text-[var(--ink-2)] text-[11.5px] transition-colors cursor-pointer shrink-0"
+          className="hidden lg:inline-flex items-center gap-1 h-7 px-2 rounded-lg border border-[var(--line)]/70 bg-transparent hover:bg-[var(--selected)] text-[var(--ink-2)] hover:text-[var(--ink)] text-[11.5px] transition-colors cursor-pointer shrink-0"
           title={`Layout: ${splitLabel} (click to switch)`}
           aria-label={`Switch layout (${splitLabel})`}
         >
