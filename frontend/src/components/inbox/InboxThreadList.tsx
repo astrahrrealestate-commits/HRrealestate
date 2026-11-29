@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { localDayNumber } from "@/lib/clock";
 import { InboxThread } from "@/types/inbox";
 import { ThreadRow, ThreadRowItem } from "@/components/ui/ThreadRow";
@@ -57,6 +57,16 @@ export function InboxThreadList({
   isLoadingMore = false,
   onLoadMore,
 }: InboxThreadListProps) {
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!selectedThreadId || !listRef.current) return;
+    const activeEl = listRef.current.querySelector('[data-selected="true"]');
+    if (activeEl instanceof HTMLElement) {
+      activeEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  }, [selectedThreadId, threads.length]);
+
   // Group threads into Urgent (if urgency sort), Today, Yesterday, This Week, then Month Year
   const groupedThreads = useMemo(() => {
     const now = new Date();
@@ -136,6 +146,7 @@ export function InboxThreadList({
 
   return (
     <div
+      ref={listRef}
       className={cn(
         "w-full h-full overflow-y-auto bg-[var(--pane)] border-r border-[var(--line)] flex flex-col",
         className
@@ -179,7 +190,7 @@ export function InboxThreadList({
                 <ThreadRow
                   key={t.id}
                   t={rowItem}
-                  selected={t.id === selectedThreadId}
+                  selected={t.id === selectedThreadId || Boolean(t.caseId && t.caseId === selectedThreadId)}
                   checked={checkedIds?.has(t.id)}
                   onToggleCheck={onToggleCheck ? () => onToggleCheck(t.id) : undefined}
                   onSelect={() => onSelectThread(t.id)}

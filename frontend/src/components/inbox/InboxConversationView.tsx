@@ -802,7 +802,7 @@ export function InboxConversationView({
                 <button
                   type="button"
                   onClick={() => toggleMsgExpanded(msg.id)}
-                  className="w-full px-3.5 py-2.5 rounded-[10px] border border-[var(--line)] bg-[var(--bg)]/50 hover:bg-[var(--selected)]/70 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                  className="w-full px-1.5 py-2.5 border-b border-[var(--line)] hover:bg-[var(--selected)]/45 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-2.5 min-w-0 flex-1">
                     <Avatar name={msg.senderName || thread.senderName} channel={msg.channel} size="sm" className="shrink-0" />
@@ -844,8 +844,8 @@ export function InboxConversationView({
               )}
 
               {msg.channel === "gmail" ? (
-                <article className="rounded-xl border border-[var(--line)] bg-[var(--pane)] shadow-2xs overflow-hidden min-w-0">
-                  <div className="px-4 py-3 border-b border-[var(--line)] bg-[var(--bg)]/45 space-y-1">
+                <article className="border-b border-[var(--line)] pb-4 pt-1 min-w-0">
+                  <div className="py-2 space-y-1">
                     <div className="flex items-start justify-between gap-2 min-w-0">
                       <div className="flex items-center gap-2.5 min-w-0">
                         <Avatar
@@ -913,7 +913,7 @@ export function InboxConversationView({
                     </div>
                   </div>
 
-                  <div className="px-4 py-3.5 space-y-2.5 min-w-0">
+                  <div className="pt-2 space-y-2.5 min-w-0">
                     {msg.replyTo && (
                       <div className="pl-2.5 py-1 border-l-2 border-[var(--accent)] bg-[var(--selected)]/70 rounded-r text-xs">
                         <span className="font-semibold text-[11px] text-[var(--accent-ink)] block truncate">

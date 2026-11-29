@@ -105,8 +105,15 @@ export function AskEstateOSPanel({
   const { t, language } = useLanguage();
   const isOpen = propIsOpen !== undefined ? propIsOpen : superAgent.isOpen;
   const onClose = propOnClose || (() => superAgent.setIsOpen(false));
-  const currentPageName = propPageName || superAgent.currentPageName || "Today";
-  const selectedContext = propContext || superAgent.selectedContext || "The whole page";
+  const hasActiveItemContext = Boolean(superAgent.activeDrawerInfo && superAgent.selectedContext);
+  const currentPageName =
+    (hasActiveItemContext && superAgent.currentPageName) ||
+    propPageName ||
+    superAgent.currentPageName ||
+    "Today";
+  const selectedContext =
+    (hasActiveItemContext ? superAgent.selectedContext : propContext || superAgent.selectedContext) ||
+    "The whole page";
   const panelMode = superAgent.panelMode || "center";
   const togglePanelMode = superAgent.togglePanelMode;
   const activeDrawerInfo = superAgent.activeDrawerInfo;
@@ -2454,6 +2461,32 @@ export function AskEstateOSPanel({
 
           {/* Center Column: Messages & Input */}
           <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+            {activeDrawerInfo && (
+              <div
+                className={cn(
+                  "px-4 py-1.5 border-b flex items-center justify-between gap-2 text-[11.5px] shrink-0",
+                  isDark
+                    ? "bg-[#14181B] border-[#1E2328] text-[#CBD5E1]"
+                    : "bg-[#EFF6FF]/85 border-[#DBEAFE] text-[#1E3A8A]"
+                )}
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-semibold shrink-0">{activeDrawerInfo.kind}:</span>
+                  <span className="truncate font-medium">{activeDrawerInfo.title}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    superAgent.setActiveDrawerInfo(null);
+                    superAgent.setSelectedContext(propContext || "The whole page");
+                  }}
+                  className="text-[10.5px] opacity-75 hover:opacity-100 px-1.5 py-0.5 rounded cursor-pointer shrink-0"
+                  title="Clear item focus and ask about the whole page"
+                >
+                  Clear ×
+                </button>
+              </div>
+            )}
             {/* 2. Scrollable Message Thread */}
             <div
               className={cn(

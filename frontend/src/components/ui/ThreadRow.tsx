@@ -92,6 +92,8 @@ export function ThreadRow({
     <div
       role="button"
       tabIndex={0}
+      data-thread-id={t.id}
+      data-selected={selected ? "true" : undefined}
       onClick={onSelect}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -99,16 +101,16 @@ export function ThreadRow({
           onSelect?.();
         }
       }}
-      aria-current={selected}
+      aria-current={selected ? "true" : undefined}
       className={cn(
         "group grid w-full items-start gap-2.5 border-b border-[var(--line)] px-3.5 py-2.5 text-left transition-colors cursor-pointer relative focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]",
         onToggleCheck
           ? "grid-cols-[18px_8px_36px_1fr_auto]"
           : "grid-cols-[8px_40px_1fr_auto]",
         // Gmail-style contrast: unread rows are elevated crisp pane with rich text, read rows are calm muted bg
-        isUnread ? "bg-[var(--pane)]" : "bg-[var(--bg)]/60 text-[var(--ink-3)]",
-        checked && "bg-blue-50/70",
-        selected && "bg-[var(--selected)] shadow-[inset_2px_0_0_var(--ink)]",
+        !selected && (isUnread ? "bg-[var(--pane)] hover:bg-[var(--bg)]/80" : "bg-[var(--bg)]/60 text-[var(--ink-3)] hover:bg-[var(--bg)]"),
+        checked && !selected && "bg-blue-50/70",
+        selected && "bg-blue-50/95 dark:bg-blue-950/40 shadow-[inset_4px_0_0_var(--accent,#1a73e8)] text-[var(--ink)]",
         className
       )}
     >
