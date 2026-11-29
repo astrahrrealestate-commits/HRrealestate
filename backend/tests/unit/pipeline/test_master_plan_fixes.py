@@ -62,7 +62,7 @@ def test_rank_key_orders_urgency_then_latest_newest_first() -> None:
 
     ordered = sorted(
         [old_urgent, normal, overdue_late, new_urgent, emergency, overdue_early],
-        key=next_actions._rank_key,
+        key=lambda item: next_actions._rank_key(item, now),
     )
     assert [item.action.id for item in ordered] == [
         emergency.action.id,

@@ -544,3 +544,23 @@ bidirectional translation controls onto the new unified Composer, and fixed what
 - [x] `proposer/v15` published and pinned: fuller, crisper replies. Real-model eval holds `v14` (ADR 0019). `make check` 4115 unit, 1578 integration, 86 frontend; estateos-reviewer verdict ship, estateos-security 0 blockers
 - [ ] Saving measured on stage from `model_calls` (per `prompt_name`, before and after the deploy)
 - [ ] Concierge and research eval at the new levels
+
+## A needed reply is never silently left out (2026-11-29)
+- [x] A message that needs an answer and gets a proposal with no reply draft is asked for again once; if still none, a notice says so and the draft report counts it (was accepted silently). The retry never loses the first escalation, also when it fails, and no case-state change is offered without a reply
+- [ ] Not checked on a real model
+- [ ] Astra reports a missing reply as "other proposals waiting", not as a failed draft
+- [ ] Reloaded mail is still drafted only by `scripts/mail_reload.sh <env> draft-open`, 14 days unless a number is given
+- [ ] A case with an older waiting draft is skipped by `draft-open`, so its newest mail stays undrafted
+- [ ] Mail triaged "no reply needed" is not reviewed for wrong verdicts
+
+## Dashboard, filters, categories and follow-ups (2026-11-29; [ADR 0020](adr/0020-one-thread-index-for-inbox.md))
+- [x] Start-up: Today reads counts from `/api/inbox/stats` (was 100 hydrated threads, capped counts), refreshes every 30 s, and a failed call keeps what is shown
+- [x] Inbox tabs, filters, filter counts, search and paging run over every thread; a filter change drops the old answer
+- [x] New mail is never hidden: after an earlier approved reply, on a read thread, or when the model has not read it
+- [x] Desk order: urgency, then overdue, then newest; read state shown; tab rows never come from another category
+- [x] Follow-ups: an answer closes escalated waits and expires the unsent chaser; one live chaser card; escalated stays on the desk
+- [x] A case's category follows later mail that asks for something (always out of Administration); BRIXX-linked cases keep theirs
+- [ ] Existing cases keep their stored category until new mail arrives (a backfill needs the user's OK)
+- [ ] Not checked against real data or in a browser
+- [ ] `make smoke` not run (port 5433 held by another project)
+- [ ] `next build` stops on Next.js's own security check for the pinned version (compile succeeds)

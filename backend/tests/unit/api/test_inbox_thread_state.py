@@ -20,6 +20,7 @@ from app.api.inbox.routes import (
     snooze_thread,
 )
 from app.api.v1.auth import Principal
+from app.api.v1.sections import Access
 from app.db.models.pipeline import CaseState
 
 PRINCIPAL = Principal(company_id=uuid4(), owner_id=uuid4(), email="owner@example.test")
@@ -210,18 +211,38 @@ def test_send_thread_reply_creates_approved_action_and_enqueues_sender() -> None
 
 
 def test_get_inbox_threads_passes_sort_priority_param() -> None:
+    from app.api.inbox.listing import ThreadPage
     from app.api.inbox.routes import get_inbox_threads
 
     session = _mock_session_with_case(None)
-    session.query.return_value.filter.return_value.scalar.return_value = 0
     with (
         patch("app.api.inbox.routes.Session", return_value=session),
-        patch("app.api.inbox.routes._build_live_threads", return_value=[]) as mock_build,
+        patch("app.api.inbox.routes.list_threads", return_value=ThreadPage([], 0, False)) as mock_list,
     ):
         get_inbox_threads(engine=MagicMock(), sort="priority", limit=100, principal=PRINCIPAL)
-    mock_build.assert_called_once()
-    assert mock_build.call_args.kwargs["sort"] == "priority"
-    assert mock_build.call_args.kwargs["limit"] == 100
+    mock_list.assert_called_once()
+    query = mock_list.call_args.args[2]
+    assert (query.sort, query.limit) == ("priority", 100)
+
+
+def test_a_profile_without_the_inbox_section_cannot_search_message_text() -> None:
+    from app.api.inbox.listing import ThreadPage
+    from app.api.inbox.routes import get_inbox_threads
+
+    session = _mock_session_with_case(None)
+    reader = Principal(
+        company_id=uuid4(),
+        owner_id=uuid4(),
+        email="reader@example.test",
+        access=Access(role="manager", sections=frozenset({"dashboard"})),
+    )
+    with (
+        patch("app.api.inbox.routes.Session", return_value=session),
+        patch("app.api.inbox.routes.list_threads", return_value=ThreadPage([], 0, False)) as mock_list,
+    ):
+        get_inbox_threads(engine=MagicMock(), search="NL91ABNA", principal=reader)
+
+    assert mock_list.call_args.args[2].search == ""
 
 
 def test_get_inbox_thread_single_case_validation_and_lookup() -> None:

@@ -321,20 +321,44 @@ def expire_pending_reply_drafts(
     )
     if before is not None:
         stmt = stmt.where(Approval.created_at <= before)
-    res = session.execute(stmt)
-    expired = int(res.rowcount or 0)  # type: ignore[attr-defined]
-    if expired:
-        session.execute(
-            update(ActionRow)
-            .where(
-                ActionRow.company_id == company_id,
-                ActionRow.id.in_(action_ids),
-                ActionRow.status == ActionStatus.pending_approval,
-            )
-            .values(status=ActionStatus.superseded)
+    expired = list(session.scalars(stmt.returning(Approval.action_id)))
+    _supersede(session, company_id, expired)
+    return len(expired)
+
+
+def _supersede(session: Session, company_id: UUID, action_ids: list[UUID]) -> None:
+    """Only the actions whose card expired: another pending card of the case stays live."""
+    from app.pipeline import work_repo
+
+    if not action_ids:
+        return
+    for action_id in action_ids:
+        work_repo.close_action_tasks(session, company_id, action_id)  # its "approve this" task goes with the card
+    session.execute(
+        update(ActionRow)
+        .where(
+            ActionRow.company_id == company_id,
+            ActionRow.id.in_(action_ids),
+            ActionRow.status == ActionStatus.pending_approval,
         )
-        session.flush()
-    return expired
+        .values(status=ActionStatus.superseded)
+    )
+    session.flush()
+
+
+def expire_card(session: Session, company_id: UUID, action_id: UUID) -> None:
+    """Expire one action's pending card (a chaser or escalation that was answered or replaced)."""
+    expired = session.scalars(
+        update(Approval)
+        .where(
+            Approval.company_id == company_id,
+            Approval.action_id == action_id,
+            Approval.status == ApprovalStatus.pending,
+        )
+        .values(status=ApprovalStatus.expired)
+        .returning(Approval.action_id)
+    )
+    _supersede(session, company_id, list(expired))
 
 
 def close_case_pending(session: Session, company_id: UUID, case_id: UUID) -> None:

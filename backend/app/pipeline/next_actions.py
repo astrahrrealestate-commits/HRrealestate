@@ -114,7 +114,7 @@ def _brixx_ranked(items: Sequence[BrixxAttentionLike], viewer: ActionViewer, now
                     approval_id=None,
                     prepared=None,
                     target_url=item.href,
-                    last_at=created,
+                    last_at=None if item.kind == "lease" else created,  # a lease has an end date, no activity
                 ),
                 created,
             )
@@ -122,13 +122,18 @@ def _brixx_ranked(items: Sequence[BrixxAttentionLike], viewer: ActionViewer, now
     return out
 
 
-def _rank_key(item: RankedItem) -> tuple[int, int, float, float, int, str]:
+_DUE_SOON = timedelta(days=2)
+
+
+def _rank_key(item: RankedItem, now: datetime) -> tuple[int, int, float, float, int, str]:
+    """Urgency, then what is overdue or due now (oldest date first), then the newest. A date far ahead is no reason
+    to rank above mail that just arrived."""
     a = item.action
-    has_due = 0 if a.due_at is not None else 1
-    due_ts = a.due_at.timestamp() if a.due_at is not None else 0.0
+    due = a.due_at if a.due_at is not None and a.due_at <= now + _DUE_SOON else None
+    due_ts = due.timestamp() if due is not None else 0.0
     return (
         _URGENCY_ORDER[a.urgency],
-        has_due,
+        0 if due is not None else 1,
         due_ts,
         -item.created_at.timestamp(),
         _TIE_PRIORITY[a.kind],
@@ -140,7 +145,7 @@ def _gather(
     session: Session, company_id: UUID, viewer: ActionViewer, brixx_items: Sequence[BrixxAttentionLike], now: datetime
 ) -> list[RankedItem]:  # fmt: skip
     items = [*all_pipeline_items(session, company_id, viewer, now), *_brixx_ranked(brixx_items, viewer, now)]
-    return sorted(items, key=_rank_key)
+    return sorted(items, key=lambda item: _rank_key(item, now))
 
 
 _THREAD_KINDS: frozenset[ActionKind] = frozenset({"approve_draft", "reply_needed", "overdue_wait"})
@@ -175,7 +180,7 @@ def next_actions(
 
 def latest_sort_ts(action: NextAction) -> float:
     """Numeric UTC timestamp for sorting NextAction by newest activity without mixing datetime/str/None."""
-    stamp: datetime | str | None = action.last_at or action.due_at
+    stamp: datetime | str | None = action.last_at
     if stamp is None:
         return 0.0
     if isinstance(stamp, str):

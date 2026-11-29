@@ -9,9 +9,9 @@ import { ResizeHandle, usePersistedPaneSize } from "@/components/ui/ResizableSpl
 import { InboxThreadList } from "@/components/inbox/InboxThreadList";
 import { InboxConversationView } from "@/components/inbox/InboxConversationView";
 import { InboxComposeModal } from "@/components/inbox/InboxComposeModal";
-import { threadMatchesQuery } from "@/lib/threadSearch";
 import { formatClock } from "@/lib/clock";
-import { matchesFilters, matchesTab, optionCount, isActivelySnoozed } from "@/lib/inboxFilters";
+import { matchesFilters, matchesTab, isActivelySnoozed } from "@/lib/inboxFilters";
+import { facetCount, filterParams, urlFilterIds, type Facets } from "@/lib/inboxQuery";
 import { InboxThread } from "@/types/inbox";
 import { Check, Clock, Columns2, Rows2, List, PenSquare, MailOpen } from "lucide-react";
 import {
@@ -23,7 +23,7 @@ import {
   markThreadDone,
   snoozeThread,
 } from "@/lib/api";
-import { needsYouCount, isUrgent } from "@/lib/selectors";
+import { isUrgent } from "@/lib/selectors";
 import { fetchInboxThreadById } from "@/lib/inboxSingleThread";
 import { cn } from "@/lib/utils";
 import { useSuperAgent } from "@/context/SuperAgentContext";
@@ -85,6 +85,8 @@ function InboxContent() {
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">(() =>
     readView("inbox.threads") === undefined ? "loading" : "ready"
   );
+  const [facets, setFacets] = useCachedState<Facets>("inbox.facets", {});
+  const [tabCounts, setTabCounts] = useCachedState<Record<string, number>>("inbox.tabCounts", {});
   const [hasMore, setHasMore] = useCachedState<boolean>("inbox.hasMore", true);
   const [isLoadingMore, setIsLoadingMore] = useState<boolean>(false);
 
@@ -92,12 +94,13 @@ function InboxContent() {
   const draftParam = searchParams?.get("draft") || "";
   const searchParam = searchParams?.get("search") || "";
   const tabParam = searchParams?.get("tab") || "";
+  const urgencyParam = searchParams?.get("urgency") || "";
 
   const [activeTab, setActiveTab] = useState<string>(() =>
     ["needs_you", "unread", "snoozed", "all", "done"].includes(tabParam) ? tabParam : "all"
   );
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedFilterIds, setSelectedFilterIds] = useState<string[]>([]);
+  const [selectedFilterIds, setSelectedFilterIds] = useState<string[]>(() => urlFilterIds(urgencyParam));
   const [sortBy, setSortBy] = useState<string>("latest");
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -112,6 +115,10 @@ function InboxContent() {
       setActiveTab(tabParam);
     }
   }, [tabParam]);
+
+  useEffect(() => {
+    if (urgencyParam) setSelectedFilterIds(urlFilterIds(urgencyParam));
+  }, [urgencyParam]);
 
   const {
     size: listWidth,
@@ -264,28 +271,7 @@ function InboxContent() {
     return true;
   };
 
-  const apiCategory = useMemo(() => {
-    const types = selectedFilterIds.filter((id) => id.startsWith("type_"));
-    return types.length === 1 ? types[0].slice(5) : "all";
-  }, [selectedFilterIds]);
-
-  const apiChannel = useMemo(() => {
-    const chans = selectedFilterIds.filter((id) => id === "ch_gmail" || id === "ch_whatsapp");
-    return chans.length === 1 ? chans[0].slice(3) : "all";
-  }, [selectedFilterIds]);
-
-  const apiUrgency = useMemo(() => {
-    const urgs = selectedFilterIds.filter((id) => id.startsWith("urg_"));
-    if (urgs.length === 0) return "all";
-    if (urgs.length === 1) return urgs[0].slice(4);
-    if (urgs.length === 2 && !urgs.includes("urg_low")) return "urgent";
-    return "all";
-  }, [selectedFilterIds]);
-
-  const apiPeriod = useMemo(() => {
-    const periods = selectedFilterIds.filter((id) => id.startsWith("period_"));
-    return periods.length === 1 ? periods[0].slice(7) : "all";
-  }, [selectedFilterIds]);
+  const filters = useMemo(() => filterParams(selectedFilterIds), [selectedFilterIds]);
 
   const apiSort = useMemo<"recent" | "oldest" | "priority">(() => {
     if (sortBy === "urgency") return "priority";
@@ -293,35 +279,43 @@ function InboxContent() {
     return "recent";
   }, [sortBy]);
 
-  const inFlightRef = useRef(false);
+  const query = useMemo(
+    () => ({ ...filters, tab: activeTab, search: searchQuery, sort: apiSort }),
+    [filters, activeTab, searchQuery, apiSort]
+  );
+  const queryKey = JSON.stringify(query);
+  // The query on screen: an answer to any other one (a filter changed while it was in flight) is dropped.
+  const queryKeyRef = useRef(queryKey);
+  const inFlightRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (queryKeyRef.current === queryKey) return;
+    queryKeyRef.current = queryKey;
+    freshRef.current = false; // rows loaded for the previous filters do not carry over
+  }, [queryKey]);
+
   const fetchThreads = useCallback(() => {
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    getInboxThreads({
-      limit: 20,
-      offset: 0,
-      category: apiCategory,
-      channel: apiChannel,
-      urgency: apiUrgency,
-      period: apiPeriod,
-      tab: activeTab,
-      search: searchQuery,
-      sort: apiSort,
-    })
-      .then(({ threads: live, isLive, total, hasMore: more, availablePeriods: serverPeriods }) => {
-        if (!mountedRef.current) return;
-        if (!isLive) {
+    const key = JSON.stringify(query);
+    if (inFlightRef.current.has(key)) return;
+    inFlightRef.current.add(key);
+    getInboxThreads({ ...query, limit: 20, offset: 0 })
+      .then((res) => {
+        if (!mountedRef.current || queryKeyRef.current !== key) return;
+        if (!res.isLive) {
           setLoadState((prev) => (prev === "ready" ? prev : "error"));
           return;
         }
+        const { threads: live, total, hasMore: more } = res;
         setLoadState("ready");
         if (total !== undefined) setTotalServerThreads(total);
-        if (more !== undefined) setHasMore(more);
-        if (serverPeriods && serverPeriods.length > 0) setAvailablePeriods(serverPeriods);
+        if (res.availablePeriods) setAvailablePeriods(res.availablePeriods);
+        setFacets(res.facets ?? {});
+        setTabCounts(res.tabCounts ?? {});
 
         const firstOfVisit = !freshRef.current;
         freshRef.current = true;
+        // A poll refreshes page one only: after "load more" the server's flag for page one would be wrong.
         setThreads((prev) => {
+          if (more !== undefined && (firstOfVisit || prev.length <= 20)) setHasMore(more);
           const currentParam = threadParamRef.current;
           return mergeFirstPage(prev, live, {
             firstOfVisit,
@@ -343,16 +337,14 @@ function InboxContent() {
         if (mountedRef.current) setLoadState((prev) => (prev === "ready" ? prev : "error"));
       })
       .finally(() => {
-        inFlightRef.current = false;
+        inFlightRef.current.delete(key);
       });
-  }, [activeTab, apiCategory, apiChannel, apiPeriod, apiSort, apiUrgency, searchQuery, setAvailablePeriods, setHasMore, setThreads, setTotalServerThreads]);
+  }, [query, setAvailablePeriods, setFacets, setHasMore, setTabCounts, setThreads, setTotalServerThreads]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      fetchThreads();
-    }, searchQuery.trim() ? 250 : 0);
+    const timer = setTimeout(fetchThreads, searchQuery.trim() ? 250 : 0);
     return () => clearTimeout(timer);
-  }, [activeTab, apiCategory, apiChannel, apiPeriod, apiSort, apiUrgency, searchQuery, fetchThreads]);
+  }, [searchQuery, fetchThreads]);
 
   // Poll live threads every 8s while visible; background worker handles Gmail ingestion.
   usePolling(fetchThreads, 8000);
@@ -368,11 +360,7 @@ function InboxContent() {
     try {
       const res = await syncGmailInbox();
       showToast(res.message);
-      const { threads: refreshed, total } = await getInboxThreads();
-      if (refreshed && refreshed.length > 0) {
-        setThreads(refreshed);
-        if (total !== undefined) setTotalServerThreads(total);
-      }
+      fetchThreads(); // with the filters on screen
     } catch {
       showToast("Sync finished.");
     } finally {
@@ -384,6 +372,7 @@ function InboxContent() {
     (id: string) => {
       setSelectedThreadId(id);
       setShowThreadsDrawer(false);
+      readOnOpenRef.current = id;
 
       if (id) {
         const target = threads.find((t) => t.id === id);
@@ -400,6 +389,7 @@ function InboxContent() {
   const handleMarkUnread = useCallback(
     (id: string) => {
       const target = threads.find((t) => t.id === id);
+      readOnOpenRef.current = id; // the open thread is not read again behind his back
       setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, isRead: false } : t)));
       void markThreadRead(target?.caseId || id, false);
       showToast("Marked as unread.");
@@ -410,23 +400,17 @@ function InboxContent() {
   const handleLoadMore = useCallback(async () => {
     if (isLoadingMore || !hasMore) return;
     setIsLoadingMore(true);
+    const key = queryKeyRef.current;
     try {
-      const { threads: moreThreads, hasMore: more } = await getInboxThreads({
-        limit: 20,
-        offset: threads.length,
-        category: apiCategory,
-        channel: apiChannel,
-        urgency: apiUrgency,
-        period: apiPeriod,
-        tab: activeTab,
-        search: searchQuery,
-        sort: apiSort,
-      });
-      if (moreThreads && moreThreads.length > 0) {
+      // A row fetched alone for a link is outside the paging, so it does not move the offset.
+      const paged = threads.filter((t) => !fetchedByIdRef.current.has(t.id)).length;
+      const { threads: moreThreads, hasMore: more, isLive } = await getInboxThreads({ ...query, limit: 20, offset: paged });
+      // A failed request says nothing about whether there is more: keep the button.
+      if (!isLive || queryKeyRef.current !== key) return;
+      if (moreThreads.length > 0) {
         setThreads((prev) => {
           const existingIds = new Set(prev.map((t) => t.id));
-          const additions = moreThreads.filter((t) => !existingIds.has(t.id));
-          return [...prev, ...additions];
+          return [...prev, ...moreThreads.filter((t) => !existingIds.has(t.id))];
         });
       }
       setHasMore(Boolean(more));
@@ -435,7 +419,7 @@ function InboxContent() {
     } finally {
       setIsLoadingMore(false);
     }
-  }, [activeTab, apiCategory, apiChannel, apiPeriod, apiSort, apiUrgency, hasMore, isLoadingMore, searchQuery, setHasMore, setThreads, threads.length]);
+  }, [query, hasMore, isLoadingMore, setHasMore, setThreads, threads]);
 
   const handleApproveDraft = async (
     threadId: string,
@@ -559,17 +543,16 @@ function InboxContent() {
   };
 
   const tabs: FilterTab[] = useMemo(() => {
-    const unreadCnt = threads.filter((t) => t.isRead === false || (t.isRead === undefined && t.status === "needs_approval")).length;
-    const snoozedCnt = threads.filter(isActivelySnoozed).length;
-    const base: FilterTab[] = [
-      { id: "needs_you", label: t("inbox.needs_you"), count: needsYouCount(threads.filter((x) => !isActivelySnoozed(x))) },
-      { id: "unread", label: "Unread", count: unreadCnt > 0 ? unreadCnt : undefined },
+    // The server counts every thread, not only the rows loaded here.
+    const snoozedCnt = tabCounts.snoozed ?? 0;
+    return [
+      { id: "needs_you", label: t("inbox.needs_you"), count: tabCounts.needs_you ?? 0 },
+      { id: "unread", label: "Unread", count: tabCounts.unread || undefined },
       ...(snoozedCnt > 0 ? [{ id: "snoozed", label: "Snoozed", count: snoozedCnt }] : []),
       { id: "all", label: t("inbox.all") },
       { id: "done", label: t("inbox.done") },
     ];
-    return base;
-  }, [threads, t]);
+  }, [tabCounts, t]);
 
   const sortOptions: SortChoice[] = [
     { id: "urgency", label: "Sort: Urgent + Latest" },
@@ -578,7 +561,7 @@ function InboxContent() {
   ];
 
   const filterGroups: FilterGroup[] = useMemo(() => {
-    const countOf = (optionId: string) => optionCount(threads, activeTab, selectedFilterIds, optionId);
+    const countOf = (optionId: string) => facetCount(facets, optionId);
     const years = extractPeriodYears(availablePeriods);
     return [
       {
@@ -639,7 +622,7 @@ function InboxContent() {
         })),
       },
     ];
-  }, [availablePeriods, threads, activeTab, selectedFilterIds, t]);
+  }, [availablePeriods, facets, t]);
 
   const handleFilterToggle = (id: string) => {
     setSelectedFilterIds((prev) =>
@@ -648,10 +631,8 @@ function InboxContent() {
   };
 
   const filteredAndSortedThreads = useMemo(() => {
-    let result = threads.filter((t) => matchesTab(t, activeTab) && matchesFilters(t, selectedFilterIds));
-    if (searchQuery.trim()) {
-      result = result.filter((t) => threadMatchesQuery(t, searchQuery));
-    }
+    // The server already filtered and searched; this only drops rows his own clicks just moved out of the view.
+    const result = threads.filter((t) => matchesTab(t, activeTab) && matchesFilters(t, selectedFilterIds));
 
     const urgencyTier = (t: InboxThread) => {
       if (t.urgency === "emergency") return 0;
@@ -670,7 +651,7 @@ function InboxContent() {
     });
 
     return result;
-  }, [threads, activeTab, selectedFilterIds, searchQuery, sortBy]);
+  }, [threads, activeTab, selectedFilterIds, sortBy]);
 
   // Keyboard navigation: j / k across filtered list, c for compose
   useEffect(() => {
@@ -695,6 +676,16 @@ function InboxContent() {
   }, [filteredAndSortedThreads, selectedThreadId, handleSelectThread]);
 
   const activeThread = findMatchingThread(threads, selectedThreadId) || null;
+  const unreadOpenId = activeThread && activeThread.isRead === false && threadParam ? activeThread.id : "";
+  const readOnOpenRef = useRef("");
+  useEffect(() => {
+    // Once per opening, so "Mark unread" on the open thread stays unread.
+    if (!unreadOpenId || readOnOpenRef.current === unreadOpenId || !freshRef.current) return;
+    readOnOpenRef.current = unreadOpenId;
+    setThreads((prev) => prev.map((t) => (t.id === unreadOpenId ? { ...t, isRead: true } : t)));
+    void markThreadRead(unreadOpenId.replace(/^case-/, ""), true);
+    // `threads` re-runs this once this visit's fetch lands, for a row that was already cached.
+  }, [unreadOpenId, threads, setThreads]);
   const isSinglePaneMode = isMobile || layoutMode === "list";
   const isConversationOpen = Boolean(selectedThreadId && isSinglePaneMode);
 
@@ -902,6 +893,7 @@ function InboxContent() {
               loadState={threads.length > 0 && loadState === "error" ? "ready" : loadState}
               isFiltered={Boolean(searchQuery.trim()) || selectedFilterIds.length > 0}
               groupByUrgency={sortBy === "urgency"}
+              oldestFirst={sortBy === "oldest"}
               selectedThreadId={activeThread?.id || ""}
               checkedIds={checkedIds}
               onToggleCheck={toggleCheckRow}

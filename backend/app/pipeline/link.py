@@ -30,6 +30,7 @@ from app.db.models import (
     Person,
     PersonProfile,
     UnderstandingRow,
+    WaitRow,
 )
 from app.llm.agents.case_summary import CASE_SUMMARY, case_summary_prompt
 from app.llm.agents.link_check import LINK_CHECK, CandidateCase, accept_link, link_check_prompt
@@ -287,6 +288,54 @@ def _resolve_deadline(
     return f.sent_at + timedelta(days=2), False
 
 
+def _drop_chaser(session: Session, company_id: UUID, wait: WaitRow) -> None:
+    if wait.chaser_action_id is not None:
+        case_repo.expire_card(session, company_id, wait.chaser_action_id)
+        wait.chaser_action_id = None
+        session.flush()
+
+
+def _close_answered_waits(session: Session, f: _Facts, person_id: UUID, case: Case) -> None:
+    """The party wrote: their waits are answered, an unsent chaser is out of date, and the ball is no longer theirs."""
+    received = work_repo.mark_received(session, f.company_id, case.id, person_id, sent_at=f.sent_at)
+    for wait_id in received:
+        _drop_chaser(session, f.company_id, work_repo.get_wait(session, f.company_id, wait_id))
+    if case.state is not CaseState.waiting_on_third_party:
+        return
+    asks_us = f.requires_reply and work_repo.active_case_wait(session, f.company_id, case.id) is None
+    if received or asks_us:
+        case_repo.transition(session, f.company_id, case.id, CaseState.open, actor="system")
+
+
+def _newer_inbound_linked(session: Session, f: _Facts, case_id: UUID) -> bool:
+    return (
+        session.scalar(
+            select(MessageRow.id)
+            .join(CaseLink, CaseLink.message_id == MessageRow.id)
+            .where(
+                CaseLink.company_id == f.company_id,
+                CaseLink.case_id == case_id,
+                MessageRow.company_id == f.company_id,
+                MessageRow.direction == Direction.inbound,
+                MessageRow.sent_at > f.sent_at,
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def _follow_category(session: Session, f: _Facts, case: Case) -> None:
+    """The case takes the business area of newer mail: always out of the catch-all, otherwise only when that mail asks
+    for something. A "thank you" never moves a case, and a BRIXX-linked case keeps its own."""
+    if f.direction is not Direction.inbound or f.category in (Category.spam, Category.administration):
+        return
+    if f.suspicious or _newer_inbound_linked(session, f, case.id):
+        return  # flagged mail never steers a case, and older mail processed late never moves it back
+    if case.category is Category.administration or (f.requires_reply and case.brixx_ref is None):
+        case.category = f.category
+
+
 def _after_link(session: Session, f: _Facts, person_id: UUID, case_id: UUID) -> None:
     """An awaited answer arrived (#5) or an outbound/inbound obligation updated: track waits semantically."""
     case = case_repo.get_case(session, f.company_id, case_id)
@@ -303,13 +352,12 @@ def _after_link(session: Session, f: _Facts, person_id: UUID, case_id: UUID) -> 
             about = f.open_obligation or "Counterparty promised follow-up"
             _transition_via_open(session, f.company_id, case, CaseState.waiting_on_third_party)
             if existing is not None:
+                _drop_chaser(session, f.company_id, existing)  # "we heard nothing" is no longer true
                 work_repo.reschedule_wait(session, f.company_id, existing.id, expected_by=due_at, about=about)
             else:
                 work_repo.open_wait(session, f.company_id, case_id, person_id, about=about, expected_by=due_at)
         else:
-            received = work_repo.mark_received(session, f.company_id, case_id, person_id, sent_at=f.sent_at)
-            if received and case.state is CaseState.waiting_on_third_party:
-                case_repo.transition(session, f.company_id, case_id, CaseState.open, actor="system")
+            _close_answered_waits(session, f, person_id, case)
             if f.waiting_side is WaitingSide.third_party and not f.requires_reply and case.state is CaseState.open:
                 due_at, _ = _resolve_deadline(session, f, case_id=case_id, tz=tz)
                 case_repo.transition(session, f.company_id, case_id, CaseState.waiting_on_third_party, actor="system")
@@ -358,6 +406,7 @@ def _after_link(session: Session, f: _Facts, person_id: UUID, case_id: UUID) -> 
         and work_repo.active_case_wait(session, f.company_id, case_id) is None
     ):
         case.urgency = f.urgency
+    _follow_category(session, f, case)
     mark_stale(session, f.company_id, person_id, f.sent_at)
 
 

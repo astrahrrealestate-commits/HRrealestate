@@ -255,7 +255,12 @@ def get_attention(
 ) -> AttentionResponse:
     with Session(engine) as session:
         items = attention_items(session, principal.company_id, _today(), _viewer(principal))
-    return AttentionResponse(items=items[:limit], total=len(items), urgentCount=sum(i.urgent for i in items))
+    return AttentionResponse(
+        items=items[:limit],
+        total=len(items),
+        urgentCount=sum(i.urgent for i in items),
+        urgentExcludingRent=sum(i.urgent and i.kind != "rent" for i in items),
+    )
 
 
 @router.get(
@@ -441,7 +446,7 @@ def get_executive_briefing(
             select(Case, Person.display_name)
             .outerjoin(Person, Person.id == Case.primary_person_id)
             .where(Case.company_id == cid, Case.urgency.in_(["emergency", "high"]), Case.state.in_(OPEN_CASE_STATES))
-            .order_by(Case.opened_at.desc())
+            .order_by((Case.urgency == "emergency").desc(), Case.opened_at.desc())
         )
         urgent_rows = session.execute(urgent_query).all()
 

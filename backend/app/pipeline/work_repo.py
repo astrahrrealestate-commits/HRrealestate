@@ -225,7 +225,7 @@ def mark_received(
         WaitRow.company_id == company_id,
         WaitRow.case_id == case_id,
         WaitRow.party_person_id == party_person_id,
-        WaitRow.status == WaitStatus.waiting,
+        WaitRow.status.in_([WaitStatus.waiting, WaitStatus.escalated]),
     )
     if sent_at is not None:
         query = query.where(WaitRow.created_at <= sent_at)

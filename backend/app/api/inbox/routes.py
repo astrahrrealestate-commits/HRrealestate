@@ -4,12 +4,10 @@ Feeds communications triage threads (Gmail & WhatsApp), AI multi-draft proposals
 audience filtering, and 1-click owner approval execution to the Next.js frontend.
 """
 
-import contextlib
 import hashlib
 import re
 import threading
 import urllib.parse
-from calendar import monthrange
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -21,17 +19,17 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import Engine, exists, func, or_, select
-from sqlalchemy import case as sql_case
+from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import WorkflowClient, get_engine, get_ingest_deps, get_storage, get_workflow_client
 from app.api.inbox import decide as inbox_decide
+from app.api.inbox.listing import GROUPS, ThreadQuery, list_threads, options, stats_counts
+from app.api.inbox.sender_of import thread_label
 from app.api.inbox.summary import headline_only
 from app.api.inbox.thread_batch import (
     ThreadDetailsBatch,
     ThreadMessagesBatch,
-    inbox_stats_counts,
     load_details_batch,
     load_messages_batch,
 )
@@ -49,9 +47,10 @@ from app.channels.gmail.html_sanitize import (
     normalize_message_whitespace,
     sanitize_email_html,
 )
-from app.context.sender_label import UNASSIGNED_UNIT, resolve_sender_label, role_hint_of, unit_display
+from app.context.sender_label import UNASSIGNED_UNIT, unit_display
 from app.context.shown_sender import sender_person_ids, shown_sender_name
-from app.contracts import ActionType, ButtonChoice, CaseState, Category, Channel, Direction, OutboundMode, Urgency
+from app.context.thread_state import StatusFacts, is_read, newest_decision, thread_status
+from app.contracts import ActionType, ButtonChoice, CaseState, Category, Channel, Direction, OutboundMode
 from app.core.errors import NotFoundError
 from app.core.ids import case_ref, new_id
 from app.core.language import detect_language
@@ -113,14 +112,6 @@ class ApprovalDecideRequest(BaseModel):
 
 # Rich default seeds so the frontend displays complete live data even before first email webhook arrives
 DEFAULT_SEEDED_THREADS: list[dict[str, Any]] = []
-
-
-def _is_contractor_case(case: Case, person: Any, sender_email: str, messages: list[MessageRow]) -> bool:
-    return (
-        (person is not None and person.kind == PersonKind.contractor)
-        or any(c_kw in sender_email.lower() for c_kw in ("chahalbouw.nl", "contractor", "loodgieter"))
-        or any("chahalbouw.nl" in (m.sender_identity or "").lower() for m in messages)
-    )
 
 
 def _resolve_unit_label(
@@ -215,6 +206,18 @@ def _offered_reply(actions: list[ActionRow], messages: list[MessageRow], shown: 
     return action
 
 
+def _card_waiting(actions: list[ActionRow], approvals_by_action: dict[UUID, list[Approval]]) -> bool:
+    """Whether the newest reply draft waits for his decision (the same test as the list's `thread_facts`). A draft
+    whose text the composer withholds (repaired mail) still waits for him."""
+    action = next((a for a in actions if a.type == ActionType.reply_draft), None)
+    if action is None or action.status in _NEVER_OFFERED:
+        return False
+    payload = action.payload or {}
+    if not (payload.get("body_variants") or payload.get("text") or payload.get("body")):
+        return False
+    return any(ap.status == ApprovalStatus.pending for ap in approvals_by_action.get(action.id, ()))
+
+
 _VARIANT_TAG_RE = re.compile(r"\s*\((?:Variant|Draft)\s+([12])\)\.?\s*$", re.IGNORECASE)
 
 
@@ -297,18 +300,9 @@ class _PreparedCase:
     channel_str: str
 
 
-def _prepare_cases(
-    cases: list[Case],
-    msg_batch: ThreadMessagesBatch,
-    *,
-    has_filters: bool,
-    channel: str,
-    audience: str,
-    category: str,
-    limit: int,
-    offset: int,
-) -> list[_PreparedCase]:
-    kept: list[_PreparedCase] = []
+def _prepare_cases(cases: list[Case], msg_batch: ThreadMessagesBatch) -> list[_PreparedCase]:
+    """What each thread card is named and labelled after, in the order the cases were given."""
+    prepared: list[_PreparedCase] = []
     for case in cases:
         messages = msg_batch.msgs_by_case.get(case.id)
         if not messages:
@@ -324,26 +318,16 @@ def _prepare_cases(
         writer = msg_batch.people_by_id.get(writer_id) if writer_id else None
         # An unknown writer stays unknown: only a thread nobody has written in takes the contact's label.
         person = writer if tenant_msg in inbound_msgs else contact
-        is_contractor = _is_contractor_case(case, person, sender_email, messages)
         sender_und = msg_batch.und_by_msg_id.get(tenant_msg.id)
-        und_body_hint = sender_und.body if sender_und and isinstance(sender_und.body, dict) else {}
-        is_lp = person is not None and person.id in msg_batch.lease_party_ids
-        sender_label = resolve_sender_label(
+        sender_label = thread_label(
             person_kind=person.kind if person else None,
             trade=person.trade if person else None,
-            is_lease_party=is_lp,
-            contractor_hint=is_contractor,
-            role_hint=role_hint_of(und_body_hint, tenant_msg.meta),
+            is_lease_party=person is not None and person.id in msg_batch.lease_party_ids,
+            sender=sender_email,
+            all_senders=[m.sender_identity for m in messages],
+            understanding=sender_und.body if sender_und and isinstance(sender_und.body, dict) else {},
+            meta=tenant_msg.meta,
         )
-        channel_str = latest_msg.channel.value if latest_msg.channel else "gmail"
-        case_cat = case.category.value if case.category else "maintenance"
-        if has_filters and (
-            (channel != "all" and channel_str != channel)
-            or (audience != "all" and sender_label.audience != audience)
-            or (category != "all" and case_cat != category)
-        ):
-            continue
-
         if tenant_msg.direction != Direction.outbound:
             sender_name = shown_sender_name(tenant_msg, msg_batch.saved_names.get(tenant_msg.id))
         else:  # nobody has written in yet: the thread is named after the case's contact
@@ -351,7 +335,7 @@ def _prepare_cases(
         # The flat a case is about stays; the writer's own flat only fills a case that has none.
         own_flat = msg_batch.unit_by_person.get(person.id) if person is not None and not case.unit_id else None
         raw_unit = own_flat or _resolve_unit_label(case, messages, msg_batch.units_by_id, msg_batch.company_units)
-        kept.append(
+        prepared.append(
             _PreparedCase(
                 case=case,
                 messages=messages,
@@ -362,12 +346,10 @@ def _prepare_cases(
                 person=person,
                 sender_label=sender_label,
                 raw_unit_label=raw_unit,
-                channel_str=channel_str,
+                channel_str=latest_msg.channel.value if latest_msg.channel else "gmail",
             )
         )
-        if not has_filters and len(kept) >= limit:
-            break
-    return kept[offset : offset + limit] if has_filters else kept
+    return prepared
 
 
 @lru_cache(maxsize=512)
@@ -596,27 +578,35 @@ def _assemble_thread(
 
     msgs_data.sort(key=lambda x: x.get("sentAt", ""))
     last_msg_is_owner = bool(msgs_data) and msgs_data[-1].get("sender") == "owner"
-    has_pending_reply = (
-        approval is not None and approval.status == ApprovalStatus.pending and bool(gmail_drafts or whatsapp_drafts)
-    )
+    has_pending_reply = _card_waiting(actions, details.approvals_by_action)
     has_pending_action = any(a.status in (ActionStatus.pending_approval, ActionStatus.exception) for a in actions)
     requires_reply = und_body.get("requires_reply") if isinstance(und_body, dict) else None
-    status_str = "needs_approval"
-    if case.state in (CaseState.closed, CaseState.resolved):
-        status_str = "closed"
-    elif has_pending_reply and not last_msg_is_owner:
-        status_str = "needs_approval"
-    elif (approval and approval.status == ApprovalStatus.approved) or last_msg_is_owner:
-        status_str = "approved"
-    elif approval and approval.status == ApprovalStatus.rejected:
-        status_str = "rejected"
-    elif approval is None and not has_pending_action and requires_reply is False:
-        status_str = "fyi"
+    inbound_at = [m.sent_at for m in messages if m.direction != Direction.outbound and m.sent_at is not None]
+    decisions = [
+        (ap.status, ap.created_at)
+        for act in actions
+        if act.type == ActionType.reply_draft
+        for ap in details.approvals_by_action.get(act.id, ())
+        if ap.status in (ApprovalStatus.approved, ApprovalStatus.rejected)
+    ]
+    status_str = thread_status(
+        StatusFacts(
+            state=case.state,
+            pending_reply=has_pending_reply,
+            decided=newest_decision(decisions),
+            pending_action=has_pending_action,
+            requires_reply=requires_reply if isinstance(requires_reply, bool) else None,
+            last_from_owner=last_msg_is_owner,
+            last_inbound_at=max(inbound_at, default=None),
+        )
+    )
 
-    last_read = getattr(case, "last_read_at", None)
-    if last_read is not None and last_read.tzinfo is None:
-        last_read = last_read.replace(tzinfo=UTC)
-    is_read = bool(last_msg_is_owner or (last_read is not None and last_read >= sent_dt) or status_str == "closed")
+    read = is_read(
+        last_read_at=getattr(case, "last_read_at", None),
+        last_activity_at=sent_dt,
+        last_from_owner=last_msg_is_owner,
+        closed=status_str == "closed",
+    )
     snoozed_until = getattr(case, "snoozed_until", None)
     subject_str = (
         prep.latest_msg.meta.get("subject") if isinstance(prep.latest_msg.meta, dict) else None
@@ -672,7 +662,7 @@ def _assemble_thread(
         },
         "activeChannel": prep.channel_str,
         "status": status_str,
-        "isRead": is_read,
+        "isRead": read,
         "snoozedUntil": snoozed_until.isoformat() if snoozed_until else None,
         "gmailDrafts": [] if hide_drafts else gmail_drafts,
         "whatsappDrafts": [] if hide_drafts else whatsapp_drafts,
@@ -683,34 +673,15 @@ def _assemble_thread(
 
 
 def _assemble_cases(
-    session: Session,
-    company_id: UUID,
-    cases: list[Case],
-    *,
-    has_filters: bool = False,
-    channel: str = "all",
-    audience: str = "all",
-    category: str = "all",
-    limit: int = 20,
-    offset: int = 0,
-    include_html: bool = True,
+    session: Session, company_id: UUID, cases: list[Case], *, include_html: bool = True
 ) -> list[dict[str, Any]]:
-    """Hydrates a list of Case rows into frontend thread dicts."""
+    """Hydrates a list of Case rows into frontend thread dicts, keeping their order."""
     if not cases:
         return []
     now_dt = datetime.now(UTC)
     msg_batch = load_messages_batch(session, company_id, cases)
     company_tz = ZoneInfo(msg_batch.company.timezone if msg_batch.company else "Europe/Amsterdam")
-    prepared = _prepare_cases(
-        cases,
-        msg_batch,
-        has_filters=has_filters,
-        channel=channel,
-        audience=audience,
-        category=category,
-        limit=limit,
-        offset=offset,
-    )
+    prepared = _prepare_cases(cases, msg_batch)
     if not prepared:
         return []
 
@@ -729,223 +700,23 @@ def _assemble_cases(
     return live_threads
 
 
-def _period_bounds(
-    period: str, now_dt: datetime, tz_name: str = "Europe/Amsterdam"
-) -> tuple[datetime, datetime] | None:
-    """UTC `[start, end)` bounds for `this_week`, `YYYY-MM`, or `YYYY`; None for `all` or invalid."""
-    p = (period or "all").strip().lower()
-    if not p or p == "all":
-        return None
-    tz = ZoneInfo(tz_name)
-    if p == "this_week":
-        return (now_dt - timedelta(days=7), now_dt + timedelta(days=1))
-    if len(p) == 7 and p[4] == "-":
-        try:
-            year_s, month_s = p.split("-", 1)
-            y, m = int(year_s), int(month_s)
-            _, last_day = monthrange(y, m)
-            start = datetime(y, m, 1, tzinfo=tz).astimezone(UTC)
-            end = (datetime(y, m, last_day, tzinfo=tz) + timedelta(days=1)).astimezone(UTC)
-            return (start, end)
-        except ValueError:
-            return None
-    if len(p) == 4 and p.isdigit():
-        y = int(p)
-        start = datetime(y, 1, 1, tzinfo=tz).astimezone(UTC)
-        end = datetime(y + 1, 1, 1, tzinfo=tz).astimezone(UTC)
-        return (start, end)
-    return None
-
-
-def _inbox_base_query(
-    session: Session,
-    company_id: UUID,
-    *,
-    category: str = "all",
-    tab: str = "all",
-    urgency: str = "all",
-    period: str = "all",
-    search: str = "",
-    sort: str = "recent",
-    now_dt: datetime,
-) -> Any:
-    base_q = session.query(Case).filter(Case.company_id == company_id)
-    if category not in ("all", "contractor_repairs", "contractor_money"):
-        with contextlib.suppress(ValueError):
-            base_q = base_q.filter(Case.category == Category(category))
-    if urgency == "emergency":
-        base_q = base_q.filter(Case.urgency == Urgency.emergency)
-    elif urgency == "high":
-        base_q = base_q.filter(Case.urgency == Urgency.high)
-    elif urgency == "low":
-        base_q = base_q.filter(Case.urgency.in_((Urgency.normal, Urgency.low)))
-    elif urgency == "urgent":
-        base_q = base_q.filter(Case.urgency.in_((Urgency.emergency, Urgency.high)))
-    if tab == "done":
-        base_q = base_q.filter(Case.state.in_((CaseState.closed, CaseState.resolved)))
-    elif tab == "snoozed":
-        base_q = base_q.filter(Case.snoozed_until.is_not(None), Case.snoozed_until > now_dt)
-    elif tab == "unread":
-        base_q = base_q.filter(
-            Case.last_read_at.is_(None),
-            ~Case.state.in_((CaseState.closed, CaseState.resolved)),
-        )
-    elif tab == "needs_you":
-        base_q = base_q.filter(
-            ~Case.state.in_((CaseState.closed, CaseState.resolved)),
-            or_(Case.snoozed_until.is_(None), Case.snoozed_until <= now_dt),
-        )
-    q_text = search.strip()
-    if q_text:
-        pat = f"%{q_text}%"
-        msg_match = exists(
-            select(1)
-            .select_from(CaseLink)
-            .join(MessageRow, MessageRow.id == CaseLink.message_id)
-            .where(
-                CaseLink.case_id == Case.id,
-                MessageRow.company_id == company_id,
-                or_(
-                    MessageRow.sender_identity.ilike(pat),
-                    MessageRow.text.ilike(pat),
-                    MessageRow.meta["subject"].astext.ilike(pat),
-                ),
-            )
-        )
-        person_match = exists(
-            select(1)
-            .select_from(Person)
-            .where(
-                Person.id == Case.primary_person_id,
-                Person.company_id == company_id,
-                Person.display_name.ilike(pat),
-            )
-        )
-        base_q = base_q.filter(or_(Case.summary.ilike(pat), msg_match, person_match))
-    latest_msg_at = (
-        select(func.max(MessageRow.sent_at))
-        .select_from(CaseLink)
-        .join(MessageRow, MessageRow.id == CaseLink.message_id)
-        .where(CaseLink.case_id == Case.id, MessageRow.company_id == company_id)
-        .correlate(Case)
-        .scalar_subquery()
-    )
-    activity_at = func.coalesce(latest_msg_at, Case.opened_at)
-    bounds = _period_bounds(period, now_dt)
-    if bounds is not None:
-        base_q = base_q.filter(activity_at >= bounds[0], activity_at < bounds[1])
-    if sort == "priority":
-        closed_rank = sql_case((Case.state.in_((CaseState.closed, CaseState.resolved)), 1), else_=0)
-        urgency_rank = sql_case(
-            (Case.urgency == Urgency.emergency, 0),
-            (Case.urgency == Urgency.high, 1),
-            (Case.urgency == Urgency.normal, 2),
-            else_=3,
-        )
-        base_q = base_q.order_by(closed_rank.asc(), urgency_rank.asc(), activity_at.desc())
-    elif sort == "oldest":
-        base_q = base_q.order_by(activity_at.asc())
-    else:
-        base_q = base_q.order_by(activity_at.desc())
-    return base_q
+def _hydrate(session: Session, company_id: UUID, case_ids: list[UUID], include_html: bool) -> list[dict[str, Any]]:
+    if not case_ids:
+        return []
+    found = {
+        c.id: c for c in session.scalars(select(Case).where(Case.company_id == company_id, Case.id.in_(case_ids))).all()
+    }
+    ordered = [found[i] for i in case_ids if i in found]
+    return _assemble_cases(session, company_id, ordered, include_html=include_html)
 
 
 def _build_live_threads(
-    session: Session,
-    company_id: UUID,
-    limit: int = 20,
-    offset: int = 0,
-    *,
-    channel: str = "all",
-    audience: str = "all",
-    category: str = "all",
-    tab: str = "all",
-    urgency: str = "all",
-    period: str = "all",
-    search: str = "",
-    sort: str = "recent",
-    include_html: bool = True,
+    session: Session, company_id: UUID, *, include_html: bool = True, **filters: Any
 ) -> list[dict[str, Any]]:
-    """Builds frontend-compatible thread structures from PostgreSQL via batched read-only queries."""
-    has_python_filters = channel != "all" or audience != "all" or category in ("contractor_repairs", "contractor_money")
-    now_dt = datetime.now(UTC)
-    base_q = _inbox_base_query(
-        session,
-        company_id,
-        category=category,
-        tab=tab,
-        urgency=urgency,
-        period=period,
-        search=search,
-        sort=sort,
-        now_dt=now_dt,
-    )
-
-    if not has_python_filters:
-        cases = base_q.offset(offset).limit(limit).all()
-        return _assemble_cases(
-            session,
-            company_id,
-            cases,
-            has_filters=False,
-            channel=channel,
-            audience=audience,
-            category=category,
-            limit=limit,
-            offset=0,
-            include_html=include_html,
-        )
-
-    # Scan in bounded SQL chunks rather than loading every case for the company into Python memory.
-    needed = offset + limit
-    batch_size = min(max(needed * 2, 100), 200)
-    sql_offset = 0
-    kept_prepared: list[_PreparedCase] = []
-    last_msg_batch: ThreadMessagesBatch | None = None
-    now_dt = datetime.now(UTC)
-
-    while len(kept_prepared) < needed:
-        chunk = base_q.offset(sql_offset).limit(batch_size).all()
-        if not chunk:
-            break
-        sql_offset += len(chunk)
-        msg_batch = load_messages_batch(session, company_id, chunk)
-        last_msg_batch = msg_batch
-        matched = _prepare_cases(
-            chunk,
-            msg_batch,
-            has_filters=True,
-            channel=channel,
-            audience=audience,
-            category=category,
-            limit=needed - len(kept_prepared),
-            offset=0,
-        )
-        kept_prepared.extend(matched)
-        if len(chunk) < batch_size:
-            break
-
-    page_prepared = kept_prepared[offset:needed]
-    if not page_prepared or last_msg_batch is None:
-        return []
-
-    # Re-load message batch only for the final page so ThreadMessagesBatch maps match all kept cases across chunks.
-    page_cases = [p.case for p in page_prepared]
-    final_msg_batch = load_messages_batch(session, company_id, page_cases)
-    company_tz = ZoneInfo(final_msg_batch.company.timezone if final_msg_batch.company else "Europe/Amsterdam")
-    kept_case_ids = [p.case.id for p in page_prepared]
-    kept_msg_ids = [m.id for p in page_prepared for m in p.messages]
-    unit_labels = {p.raw_unit_label for p in page_prepared if p.raw_unit_label != UNASSIGNED_UNIT}
-    details = load_details_batch(session, company_id, kept_case_ids, kept_msg_ids, unit_labels, now_dt.date())
-
-    live_threads = [
-        _assemble_thread(p, final_msg_batch, details, company_tz=company_tz, now_dt=now_dt, include_html=include_html)
-        for p in page_prepared
-    ]
-    all_msgs = [m for t in live_threads for m in t["messages"]]
-    all_drafts = [d for t in live_threads for d in (*t["gmailDrafts"], *t["whatsappDrafts"])]
-    annotate_translations(session, company_id, all_msgs, all_drafts)
-    return live_threads
+    """The threads of one page; `filters` are the fields of `ThreadQuery`, a filter group also as a comma string."""
+    parsed: dict[str, Any] = {k: options(v) if k in GROUPS and isinstance(v, str) else v for k, v in filters.items()}
+    page = list_threads(session, company_id, ThreadQuery(**parsed))
+    return _hydrate(session, company_id, page.case_ids, include_html)
 
 
 @router.get(
@@ -955,13 +726,20 @@ def _build_live_threads(
 )
 def get_inbox_threads(
     engine: Annotated[Engine, Depends(get_engine)],
-    channel: str = Query(default="all", description="all, gmail, whatsapp"),
-    audience: str = Query(default="all", description="all, tenants, contractors"),
-    category: str = Query(default="all", description="all, maintenance, finance, legal, or contractor_*"),
+    channel: str = Query(default="all", max_length=500, description="all or a comma list of gmail, whatsapp"),
+    audience: str = Query(
+        default="all", max_length=500, description="all or a comma list of tenants, contractors, inquiries, others"
+    ),
+    who: str = Query(
+        default="all", max_length=500, description="all or a comma list of sender kinds (tenant, contractor, legal, …)"
+    ),
+    category: str = Query(default="all", max_length=500, description="all or a comma list of business categories"),
     tab: str = Query(default="all", description="all, needs_you, unread, done, snoozed"),
-    urgency: str = Query(default="all", description="all, emergency, high, low"),
-    period: str = Query(default="all", description="all, this_week, YYYY-MM, or YYYY"),
-    search: str = Query(default="", description="Filter by sender, subject, or summary"),
+    urgency: str = Query(
+        default="all", max_length=500, description="all or a comma list of emergency, high, low, urgent"
+    ),
+    period: str = Query(default="all", max_length=500, description="all or a comma list of this_week, YYYY-MM, YYYY"),
+    search: str = Query(default="", max_length=200, description="Filter by sender, subject, message text or summary"),
     sort: str = Query(default="recent", description="recent, oldest, or priority"),
     limit: int = Query(default=20, ge=1, le=100, description="Max threads to return"),
     offset: int = Query(default=0, ge=0, description="Pagination offset"),
@@ -969,69 +747,39 @@ def get_inbox_threads(
     *,
     principal: Annotated[Principal, Depends(require_session)],
 ) -> dict[str, Any]:
-    """Retrieves inbox threads enriched with agent-drafted proposals."""
-    # Safe parameter normalization (handles both FastAPI dependency injection and direct calls)
-    chan = channel if isinstance(channel, str) else getattr(channel, "default", "all")
-    aud = audience if isinstance(audience, str) else getattr(audience, "default", "all")
-    cat = category if isinstance(category, str) else getattr(category, "default", "all")
-    tab_val = tab if isinstance(tab, str) else getattr(tab, "default", "all")
-    urg_val = urgency if isinstance(urgency, str) else getattr(urgency, "default", "all")
-    period_val = period if isinstance(period, str) else getattr(period, "default", "all")
-    search_val = search if isinstance(search, str) else getattr(search, "default", "")
-    sort_mode = sort if isinstance(sort, str) else getattr(sort, "default", "recent")
-    lim = limit if isinstance(limit, int) else getattr(limit, "default", 20)
-    off = offset if isinstance(offset, int) else getattr(offset, "default", 0)
-    inc_html = include_html if isinstance(include_html, bool) else getattr(include_html, "default", True)
+    """Filters, tabs and counts run over every thread; only the requested page is hydrated."""
 
+    def plain(value: Any) -> Any:  # handles both FastAPI dependency injection and direct calls
+        return getattr(value, "default", value)
+
+    query = ThreadQuery(
+        tab=plain(tab),
+        category=options(plain(category)),
+        urgency=options(plain(urgency)),
+        who=options(plain(who)),
+        audience=options(plain(audience)),
+        channel=options(plain(channel)),
+        period=options(plain(period)),
+        # Which threads match would reveal message text and addresses to a profile that may not read them.
+        search=plain(search) if principal.access.can("inbox") else "",
+        sort=plain(sort),
+        limit=plain(limit),
+        offset=plain(offset),
+    )
     with Session(engine) as session:
-        live_threads = _build_live_threads(
-            session,
-            principal.company_id,
-            limit=lim,
-            offset=off,
-            channel=chan,
-            audience=aud,
-            category=cat,
-            tab=tab_val,
-            urgency=urg_val,
-            period=period_val,
-            search=search_val,
-            sort=sort_mode,
-            include_html=inc_html,
-        )
-        raw_total = _inbox_base_query(
-            session,
-            principal.company_id,
-            category=cat,
-            tab=tab_val,
-            urgency=urg_val,
-            period=period_val,
-            search=search_val,
-            sort=sort_mode,
-            now_dt=datetime.now(UTC),
-        ).count()
-        total_cases = raw_total if isinstance(raw_total, int) else 0
-        month_col = func.to_char(func.timezone("Europe/Amsterdam", MessageRow.sent_at), "YYYY-MM")
-        month_rows = session.scalars(
-            select(month_col).where(MessageRow.company_id == principal.company_id).group_by(month_col)
-        ).all()
-        available_periods = (
-            sorted([r for r in month_rows if isinstance(r, str)], reverse=True) if isinstance(month_rows, list) else []
-        )
+        page = list_threads(session, principal.company_id, query)
+        threads = _hydrate(session, principal.company_id, page.case_ids, plain(include_html))
     if not principal.access.can("inbox"):
-        live_threads = [headline_only(t) for t in live_threads]
-
-    threads = list(live_threads)
-
-    has_python_filters = chan != "all" or aud != "all" or cat in ("contractor_repairs", "contractor_money")
-    has_more = (off + len(live_threads)) < total_cases if not has_python_filters else len(live_threads) == lim
+        threads = [headline_only(t) for t in threads]
     return {
         "threads": threads,
-        "total": total_cases,
-        "has_more": has_more,
-        "offset": off,
-        "limit": lim,
-        "availablePeriods": available_periods,
+        "total": page.total,
+        "has_more": page.has_more,
+        "offset": query.offset,
+        "limit": query.limit,
+        "facets": page.facets,
+        "tabCounts": page.tab_counts,
+        "availablePeriods": page.available_periods,
         "syncedAt": datetime.now(UTC).isoformat(),
     }
 
@@ -1045,9 +793,9 @@ def get_inbox_stats(
     engine: Annotated[Engine, Depends(get_engine)],
     principal: Annotated[Principal, Depends(require_session)],
 ) -> dict[str, int]:
-    """Returns metric counters for inbox triage badges computed via lightweight SQL counts."""
+    """Badge counters, from the same rows and rules as the list."""
     with Session(engine) as session:
-        return inbox_stats_counts(session, principal.company_id)
+        return stats_counts(session, principal.company_id)
 
 
 @router.get(
@@ -1071,7 +819,7 @@ def get_inbox_thread(
         case = session.scalar(select(Case).where(Case.company_id == principal.company_id, Case.id == c_uuid))
         if not case:
             raise HTTPException(status_code=404, detail="Case not found")
-        built = _assemble_cases(session, principal.company_id, [case], limit=1)
+        built = _assemble_cases(session, principal.company_id, [case])
     if not built:
         raise HTTPException(status_code=404, detail="Thread not available")
     thread = built[0]

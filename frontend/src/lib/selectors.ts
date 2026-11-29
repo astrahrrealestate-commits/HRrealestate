@@ -34,7 +34,8 @@ function isActivelySnoozedTarget(t: ThreadCountTarget): boolean {
  * Check if a single thread requires Harjot's attention.
  */
 export function isNeedsYou(t: ThreadCountTarget): boolean {
-  return t?.status === "needs_you" || t?.status === "needs_approval";
+  // A dismissed draft ("rejected") leaves the message unanswered, so it stays in the queue.
+  return t?.status === "needs_you" || t?.status === "needs_approval" || t?.status === "rejected";
 }
 
 /**

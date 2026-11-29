@@ -203,6 +203,11 @@ def _detach(session: Session, s: PurgeScope) -> None:
         .values(source_action_id=None)
     )
     session.execute(
+        update(WaitRow)
+        .where(WaitRow.company_id == cid, one_of(WaitRow.chaser_action_id, s.actions))
+        .values(chaser_action_id=None)
+    )
+    session.execute(
         update(CalendarEventRow)
         .where(CalendarEventRow.company_id == cid, one_of(CalendarEventRow.case_id, s.cases))
         .values(case_id=None)

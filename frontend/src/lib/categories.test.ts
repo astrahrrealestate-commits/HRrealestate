@@ -6,8 +6,7 @@ import {
   extractPeriodYears,
   formatPeriodLabel,
   pickInitialCategory,
-  tabDisplay,
-} from "@/lib/categories";
+  tabDisplay, fallbackCategorySummaries } from "@/lib/categories";
 import { CategoryTabs } from "@/components/today/CategoryTabs";
 import { CategoryDeskView } from "@/components/today/CategoryDesk";
 import { DraftCommitments } from "@/components/inbox/DraftCommitments";
@@ -310,5 +309,22 @@ describe("Unresponsive radar offline behavior", () => {
     expect(html).toContain("Offline");
     expect(html).not.toContain("FastFix Loodgieters");
     expect(html).not.toContain("Anouk de Jong");
+  });
+});
+
+describe("category desk load failure", () => {
+  it("says it could not load instead of claiming nothing is waiting", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(CategoryDeskView, {
+        summaries: fallbackCategorySummaries(),
+        activeCategory: "finance",
+        desk: null,
+        failed: true,
+        onSelectCategory: () => {},
+      })
+    );
+    expect(html).toContain("Could not load");
+    expect(html).not.toContain("Nothing waiting");
+    expect(html).not.toContain("No open finance messages");
   });
 });
