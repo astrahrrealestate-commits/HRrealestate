@@ -581,10 +581,12 @@ def get_executive_briefing(
     sections.extend(_brixx_sections(brixx))
 
     weekly = kind == "weekly"
+    brixx_urgent = [item for item in brixx if item.urgent]
     top_urgent_n = len(urgent_rows)
+    total_urgent_n = top_urgent_n + len(brixx_urgent)
     if weekly:
         headline_text = (
-            f"Weekly review: {_plural(open_cases_total, 'open case')}, {_plural(top_urgent_n, 'urgent matter')}."
+            f"Weekly review: {_plural(open_cases_total, 'open case')}, {_plural(total_urgent_n, 'urgent matter')}."
         )
         resolved_phrase = f"{resolved_7d} cases resolved and {decisions_7d} decisions executed"
         stale_phrase = (
@@ -592,7 +594,7 @@ def get_executive_briefing(
         )
         waits_phrase = f"{len(overdue_waits)} overdue third-party responses" if overdue_waits else "no overdue waits"
         emergency_phrase = (
-            f"{top_urgent_n} high-urgency matter(s) remain open" if top_urgent_n else "all urgent issues cleared"
+            f"{total_urgent_n} high-urgency matter(s) remain open" if total_urgent_n else "all urgent issues cleared"
         )
 
         executive_summary = (
@@ -601,7 +603,8 @@ def get_executive_briefing(
         )
     else:
         headline_text = (
-            f"Morning pulse: {_plural(pending_n, 'decision')} need your call; {_plural(top_urgent_n, 'urgent matter')}."
+            f"Morning pulse: {_plural(total_urgent_n, 'matter')} need attention; "
+            f"{_plural(pending_n, 'draft')} awaiting your review."
         )
         if pending_n > 0:
             top_decisions = [
@@ -611,10 +614,16 @@ def get_executive_briefing(
         else:
             action_phrase = "All draft approvals are cleared."
 
-        if top_urgent_n > 0:
-            top_u = urgent_rows[0]
-            summary_snippet = top_u[0].summary[:60] if top_u[0].summary else "needs triage"
-            urgent_phrase = f"{top_urgent_n} priority issue(s) active, notably {top_u[1] or 'case'}: {summary_snippet}."
+        if total_urgent_n > 0:
+            top_u = urgent_rows[0] if urgent_rows else None
+            if top_u and top_u[0].summary:
+                summary_snippet = top_u[0].summary[:60]
+            elif brixx_urgent:
+                summary_snippet = brixx_urgent[0].title
+            else:
+                summary_snippet = "needs triage"
+            top_name = top_u[1] if top_u and top_u[1] else "case"
+            urgent_phrase = f"{total_urgent_n} priority issue(s) active, notably {top_name}: {summary_snippet}."
         else:
             urgent_phrase = "No emergency or high-urgency incidents reported."
 

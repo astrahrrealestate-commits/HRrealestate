@@ -22,9 +22,7 @@ x-app: &app
     # Concierge planner model override (e.g. google-gla:gemini-2.5-flash); empty = LLM_MODEL
     CONCIERGE_MODEL: ${CONCIERGE_MODEL:-}
     LLM_TIMEOUT_SEC: ${LLM_TIMEOUT_SEC:-60}
-    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-    GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-    GROQ_API_KEY: ${GROQ_API_KEY:-}
+
     LANGFUSE_HOST: ${LANGFUSE_HOST:-}
     LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
     LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
