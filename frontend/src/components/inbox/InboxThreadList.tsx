@@ -161,8 +161,8 @@ export function InboxThreadList({
     >
       {groupedThreads.map((group) => (
         <div key={group.id} className="relative">
-          {/* Sticky Group Header (Section 5.2) */}
-          <div className="sticky top-0 z-10 px-4 py-1.5 bg-[var(--bg)]/90 backdrop-blur-xs border-b border-[var(--line)] text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-3)] flex items-center justify-between">
+          {/* Sticky Group Header */}
+          <div className="sticky top-0 z-10 px-4 py-1.5 bg-white/95 backdrop-blur-xs border-b border-[var(--line)]/50 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-3)] flex items-center justify-between">
             <span className={group.id === "urgent" ? "text-[var(--accent-ink)]" : ""}>
               {group.label}
             </span>
@@ -170,7 +170,7 @@ export function InboxThreadList({
           </div>
 
           {/* Grouped Thread Rows */}
-          <div className="divide-y divide-[var(--line)]">
+          <div className="divide-y divide-[var(--line)]/50">
             {group.threads.map((t) => {
               const needsAttention = isNeedsYou(t);
               const rowItem: ThreadRowItem = {

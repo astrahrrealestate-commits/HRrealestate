@@ -197,12 +197,12 @@ export function CalendarApprovalsCard({
       id="section-calendar-approvals"
       data-testid="calendar-approvals-card"
       className={cn(
-        "bg-[var(--pane)] border border-[var(--line)] rounded-[var(--radius-pane)] overflow-hidden transition-all",
+        "bg-white border border-[var(--line)]/70 rounded-xl shadow-2xs overflow-hidden transition-all",
         className
       )}
     >
       {/* Header */}
-      <div className="px-4 sm:px-5 py-3 border-b border-[var(--line)] bg-[var(--pane)] flex items-center justify-between gap-3">
+      <div className="px-4 sm:px-5 py-3 border-b border-[var(--line)]/50 bg-white flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <SectionHeader
             title={t("Visits & Calendar Approvals")}
@@ -211,14 +211,14 @@ export function CalendarApprovalsCard({
         </div>
 
         {/* View mode toggle */}
-        <div className="flex items-center gap-1 bg-[var(--bg)]/80 p-0.5 rounded-lg border border-[var(--line)] text-xs">
+        <div className="flex items-center gap-0.5 bg-[var(--selected)]/70 p-0.5 rounded-lg text-xs">
           <button
             type="button"
             onClick={() => setFilterMode("pending")}
             className={cn(
-              "px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer",
+              "px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer",
               filterMode === "pending"
-                ? "bg-[var(--pane)] text-[var(--ink)] shadow-xs"
+                ? "bg-white text-[var(--ink)] font-semibold shadow-2xs"
                 : "text-[var(--ink-3)] hover:text-[var(--ink)]"
             )}
           >
@@ -228,9 +228,9 @@ export function CalendarApprovalsCard({
             type="button"
             onClick={() => setFilterMode("all")}
             className={cn(
-              "px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer",
+              "px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer",
               filterMode === "all"
-                ? "bg-[var(--pane)] text-[var(--ink)] shadow-xs"
+                ? "bg-white text-[var(--ink)] font-semibold shadow-2xs"
                 : "text-[var(--ink-3)] hover:text-[var(--ink)]"
             )}
           >

@@ -141,9 +141,9 @@ export function FilterBar({
           </div>
         )}
 
-        {/* Row 1: View Tabs (wrap cleanly on narrow sidebars so nothing clips like "Sno...") */}
+        {/* Row 1: View Tabs */}
         <div className="flex items-center justify-between gap-2 min-w-0">
-          <div className="flex flex-wrap items-center gap-1 flex-1 min-w-0 bg-[var(--bg)] p-1 rounded-[var(--radius-ctl)] border border-[var(--line)]">
+          <div className="flex flex-wrap items-center gap-1 flex-1 min-w-0">
             {leadingControl && <div className="shrink-0 pl-0.5">{leadingControl}</div>}
             {tabs.map((tab) => {
               const isActive = tab.id === activeTab;
@@ -153,24 +153,22 @@ export function FilterBar({
                   type="button"
                   onClick={() => onTabChange(tab.id)}
                   className={cn(
-                    "shrink-0 inline-flex items-center justify-center gap-1 px-2 py-0.5 rounded-[5px] text-[11.5px] transition-all cursor-pointer select-none whitespace-nowrap",
+                    "shrink-0 inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg text-[12px] transition-all cursor-pointer select-none whitespace-nowrap",
                     isActive
-                      ? "bg-[#0A1B2F] text-white font-semibold shadow-sm"
-                      : "text-[var(--ink-2)] font-medium hover:text-[var(--ink)] hover:bg-black/5"
+                      ? "bg-[#0A1B2F] text-white font-semibold shadow-2xs"
+                      : "text-[var(--ink-2)] font-medium hover:text-[var(--ink)] hover:bg-[var(--selected)]"
                   )}
                 >
                   <span>{t(tab.label)}</span>
                   {tab.count !== undefined && (
                     <span
                       className={cn(
-                        "text-[10.5px] px-1.5 py-0.2 rounded-full tabular-nums shrink-0",
+                        "text-[10.5px] px-1.5 py-0.2 rounded-full tabular-nums shrink-0 font-medium",
                         isActive
-                          ? tab.id === "needs_you" || tab.id === "needs_action"
-                            ? "bg-[var(--accent)] text-[#0A0A0A] font-bold"
-                            : "bg-white/20 text-white font-semibold"
+                          ? "bg-white/20 text-white"
                           : tab.id === "needs_you" || tab.id === "needs_action"
                             ? "bg-[var(--accent)] text-[#0A0A0A] font-bold"
-                            : "bg-[var(--line)] text-[var(--ink-2)]"
+                            : "bg-[var(--selected)] text-[var(--ink-3)]"
                       )}
                     >
                       {tab.count}
@@ -199,7 +197,7 @@ export function FilterBar({
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder={t(searchPlaceholder)}
-              className="w-full h-8 pl-8 pr-6 text-[12.5px] @[420px]/filter:text-[13px] bg-[var(--bg)] border border-[var(--line)] rounded-[var(--radius-ctl)] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none focus:bg-[var(--pane)] focus:border-[var(--ink)] transition-colors"
+              className="w-full h-8 pl-8 pr-6 text-[12px] @[420px]/filter:text-[12.5px] bg-[var(--bg)]/70 border border-[var(--line)]/70 rounded-lg text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none focus:bg-white focus:border-[var(--ink)] transition-colors"
             />
             {searchQuery ? (
               <button
@@ -224,7 +222,7 @@ export function FilterBar({
                 type="button"
                 onClick={() => setIsSortOpen((prev) => !prev)}
                 title={currentSortLabel ? `Sort: ${currentSortLabel}` : "Sort"}
-                className="inline-flex items-center gap-1 h-8 px-2 @[380px]/filter:px-2.5 text-[12px] rounded-[var(--radius-ctl)] border border-[var(--line)] bg-[var(--pane)] text-[var(--ink-2)] hover:bg-[var(--selected)] transition-colors cursor-pointer select-none shrink-0"
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 text-[12px] rounded-lg border border-[var(--line)]/70 bg-transparent text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)] transition-colors cursor-pointer select-none shrink-0"
               >
                 <ArrowUpDown className="w-3.5 h-3.5 text-[var(--ink-3)] shrink-0" />
                 <span className="hidden @[440px]/filter:inline whitespace-nowrap">
@@ -232,7 +230,7 @@ export function FilterBar({
                 </span>
               </button>
               {isSortOpen && (
-                <div className="absolute right-0 top-full mt-1.5 w-40 p-1 bg-[var(--pane)] border border-[var(--line)] rounded-[var(--radius-ctl)] shadow-lg z-50 text-[12.5px]">
+                <div className="absolute right-0 top-full mt-1.5 w-40 p-1 bg-[var(--pane)] border border-[var(--line)] rounded-lg shadow-lg z-50 text-[12.5px]">
                   {sortOptions.map((opt) => (
                     <button
                       key={opt.id}
@@ -264,10 +262,10 @@ export function FilterBar({
                 onClick={() => setIsPopoverOpen((prev) => !prev)}
                 title={t("Filter")}
                 className={cn(
-                  "inline-flex items-center gap-1 h-8 px-2 @[380px]/filter:px-2.5 text-[12.5px] rounded-[var(--radius-ctl)] border border-[var(--line)] transition-colors cursor-pointer select-none shrink-0",
+                  "inline-flex items-center gap-1.5 h-8 px-2.5 text-[12px] rounded-lg border border-[var(--line)]/70 transition-colors cursor-pointer select-none shrink-0",
                   activeFilterCount > 0
                     ? "bg-[var(--selected)] text-[var(--ink)] font-semibold border-[var(--ink-2)]"
-                    : "bg-[var(--pane)] text-[var(--ink-2)] hover:bg-[var(--selected)]"
+                    : "bg-transparent text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)]"
                 )}
                 aria-expanded={isPopoverOpen}
               >

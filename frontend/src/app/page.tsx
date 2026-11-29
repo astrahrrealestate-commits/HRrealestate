@@ -32,6 +32,7 @@ import { useCachedState } from "@/hooks/useCachedState";
 interface BriefingPayload {
   headline: string;
   summarySentence: string;
+  executiveSummary?: string;
   sections: Array<{
     category: string;
     headline: string;
@@ -238,14 +239,14 @@ export default function TodayPage() {
               </h1>
             </div>
 
-            <div className="inline-flex rounded-lg border border-[var(--line)] p-0.5 bg-[var(--pane)] text-xs font-medium shrink-0 self-start sm:self-auto">
+            <div className="inline-flex rounded-lg bg-[var(--selected)]/70 p-0.5 text-xs font-medium shrink-0 self-start sm:self-auto">
               <button
                 type="button"
                 onClick={() => setBriefingKind("daily")}
                 className={cn(
-                  "px-2.5 py-1 rounded-md transition-colors cursor-pointer",
+                  "px-2.5 py-1 rounded-md transition-all cursor-pointer",
                   briefingKind === "daily"
-                    ? "bg-[var(--ink)] text-white font-semibold"
+                    ? "bg-white text-[var(--ink)] font-semibold shadow-2xs"
                     : "text-[var(--ink-2)] hover:text-[var(--ink)]"
                 )}
               >
@@ -255,9 +256,9 @@ export default function TodayPage() {
                 type="button"
                 onClick={() => setBriefingKind("weekly")}
                 className={cn(
-                  "px-2.5 py-1 rounded-md transition-colors cursor-pointer",
+                  "px-2.5 py-1 rounded-md transition-all cursor-pointer",
                   briefingKind === "weekly"
-                    ? "bg-[var(--ink)] text-white font-semibold"
+                    ? "bg-white text-[var(--ink)] font-semibold shadow-2xs"
                     : "text-[var(--ink-2)] hover:text-[var(--ink)]"
                 )}
               >
@@ -299,7 +300,7 @@ export default function TodayPage() {
               <button
                 type="button"
                 onClick={() => setIsBriefingExpanded((prev) => !prev)}
-                className="text-xs font-medium text-[var(--ink-2)] hover:text-[var(--ink)] inline-flex items-center gap-1 cursor-pointer shrink-0 self-start py-1 px-2 rounded-md border border-[var(--line)] hover:bg-[var(--selected)]"
+                className="text-xs font-medium text-[var(--ink-2)] hover:text-[var(--ink)] inline-flex items-center gap-1 cursor-pointer shrink-0 self-start py-1 px-2 rounded-md hover:bg-[var(--selected)] transition-colors"
               >
                 <span>{isBriefingExpanded ? "Hide breakdown" : "Breakdown"}</span>
                 <ChevronDown
@@ -309,10 +310,22 @@ export default function TodayPage() {
             )}
           </div>
 
-          {isBriefingExpanded && briefingData?.sections && (
-            <div className="p-4 sm:p-5 bg-[var(--pane)] border border-[var(--line)] rounded-[var(--radius-pane)] shadow-2xs divide-y divide-[var(--line)] text-xs">
+          {isBriefingExpanded && briefingData && (
+            <div className="p-4 sm:p-5 bg-white border border-[var(--line)]/70 rounded-xl shadow-2xs divide-y divide-[var(--line)]/50 text-xs space-y-3.5">
+              {/* Executive Summary Memo */}
+              {briefingData.executiveSummary && (
+                <div className="pb-3.5 space-y-1">
+                  <span className="font-semibold uppercase tracking-wider text-[10px] text-[var(--accent)] font-mono">
+                    {briefingKind === "daily" ? "Morning Executive Memo" : "Weekly Executive Memo"}
+                  </span>
+                  <p className="text-[13px] text-[var(--ink)] leading-relaxed font-normal">
+                    {briefingData.executiveSummary}
+                  </p>
+                </div>
+              )}
+
               {/* Categorized grouping inside clean single surface */}
-              {Array.from(new Set(briefingData.sections.map((s) => s.category))).map((catName) => {
+              {briefingData.sections && briefingData.sections.length > 0 && Array.from(new Set(briefingData.sections.map((s) => s.category))).map((catName) => {
                 const groupSections = briefingData.sections.filter((s) => s.category === catName);
                 return (
                   <div key={catName} className="py-3.5 first:pt-0 last:pb-0 space-y-2">

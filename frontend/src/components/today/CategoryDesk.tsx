@@ -166,7 +166,7 @@ export function CategoryDeskView({
   return (
     <section
       aria-label="Category desk"
-      className="bg-[var(--pane)] border border-[var(--line)] rounded-[var(--radius-pane)] p-4 sm:p-5 space-y-4"
+      className="space-y-4 pt-1"
     >
       <CategoryTabs
         summaries={summaries}
@@ -187,7 +187,7 @@ export function CategoryDeskView({
         </div>
       ) : (
         <>
-          <div className="space-y-2.5 pt-0.5">
+          <div className="space-y-2 pt-0.5">
             <div className="flex items-center gap-2 min-w-0">
               <p className="text-[13px] text-[var(--ink-2)] leading-snug">
                 <span className="font-semibold text-[var(--ink)]">{label}</span>
@@ -207,73 +207,13 @@ export function CategoryDeskView({
             </div>
 
             {!offline && (
-              <div className="flex flex-wrap items-center gap-2">
-                {(waitingForUsTotal > 0 || waitingForOtherTotal > 0) && (
-                  <button
-                    type="button"
-                    onClick={() => radarRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--line)] bg-[var(--bg)] hover:bg-[var(--selected)] text-[11.5px] font-medium text-[var(--ink-2)] cursor-pointer whitespace-nowrap"
-                  >
-                    <Clock className="w-3.5 h-3.5 text-[var(--accent-ink)]" />
-                    <span>
-                      {waitingForUsTotal} Owed by Us · {waitingForOtherTotal} Owed by Others
-                    </span>
-                  </button>
-                )}
-                {onSelectPeriod && (availablePeriods.length > 0 || periodFilter !== "all") && (
-                  <select
-                    aria-label="Filter by period"
-                    value={periodFilter}
-                    onChange={(e) => onSelectPeriod(e.target.value)}
-                    className="rounded-lg border border-[var(--line)] px-2.5 py-1 bg-[var(--bg)] text-[11.5px] font-medium text-[var(--ink)] cursor-pointer"
-                  >
-                    <option value="all">All time</option>
-                    <option value="this_week">This week</option>
-                    {availablePeriods.map((p) => (
-                      <option key={p} value={p}>
-                        {formatPeriodLabel(p)}
-                      </option>
-                    ))}
-                    {availableYears.map((y) => (
-                      <option key={y} value={y}>
-                        Year {y}
-                      </option>
-                    ))}
-                  </select>
-                )}
-                {onSelectSort && (
-                  <div
-                    role="group"
-                    aria-label="Sort order"
-                    className="inline-flex items-center rounded-lg border border-[var(--line)] p-0.5 bg-[var(--bg)] text-[11.5px] font-medium shrink-0"
-                  >
-                    {(
-                      [
-                        { id: "priority", text: "Urgent + Latest" },
-                        { id: "latest", text: "Latest" },
-                      ] as const
-                    ).map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => onSelectSort(s.id)}
-                        className={cn(
-                          "px-2.5 py-1 rounded-md transition-colors cursor-pointer whitespace-nowrap",
-                          sortOrder === s.id
-                            ? "bg-[var(--ink)] text-white font-semibold shadow-2xs"
-                            : "text-[var(--ink-2)] hover:text-[var(--ink)]"
-                        )}
-                      >
-                        {s.text}
-                      </button>
-                    ))}
-                  </div>
-                )}
+              <div className="flex flex-wrap items-center justify-between gap-y-2 gap-x-3 pt-1">
+                {/* Clean Urgency Filter Tabs */}
                 {onSelectUrgency && (
                   <div
                     role="group"
                     aria-label="Urgency filter"
-                    className="inline-flex items-center rounded-lg border border-[var(--line)] p-0.5 bg-[var(--bg)] text-[11.5px] font-medium shrink-0"
+                    className="inline-flex items-center gap-1"
                   >
                     {(
                       [
@@ -297,10 +237,10 @@ export function CategoryDeskView({
                           type="button"
                           onClick={() => onSelectUrgency(opt.id)}
                           className={cn(
-                            "inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition-colors cursor-pointer whitespace-nowrap",
+                            "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] transition-all cursor-pointer whitespace-nowrap",
                             selected
                               ? "bg-[var(--ink)] text-white font-semibold shadow-2xs"
-                              : "text-[var(--ink-2)] hover:text-[var(--ink)]"
+                              : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)] font-medium"
                           )}
                         >
                           <span>{opt.text}</span>
@@ -312,7 +252,7 @@ export function CategoryDeskView({
                                   ? "text-white/85"
                                   : opt.id === "emergency"
                                     ? "text-[#E14D12] font-semibold"
-                                    : "text-[var(--ink-3)]"
+                                    : "text-[var(--ink-3)] font-medium"
                               )}
                             >
                               {opt.count}
@@ -323,12 +263,80 @@ export function CategoryDeskView({
                     })}
                   </div>
                 )}
+
+                {/* Minimalist Controls: Sort, Period & Commitments */}
+                <div className="flex items-center gap-2 text-xs">
+                  {onSelectSort && (
+                    <div
+                      role="group"
+                      aria-label="Sort order"
+                      className="inline-flex items-center gap-0.5 bg-[var(--selected)]/60 rounded-md p-0.5"
+                    >
+                      {(
+                        [
+                          { id: "priority", text: "Urgent + Latest" },
+                          { id: "latest", text: "Latest" },
+                        ] as const
+                      ).map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => onSelectSort(s.id)}
+                          className={cn(
+                            "px-2 py-0.5 rounded text-[11px] transition-all cursor-pointer whitespace-nowrap",
+                            sortOrder === s.id
+                              ? "bg-white text-[var(--ink)] font-semibold shadow-2xs"
+                              : "text-[var(--ink-3)] hover:text-[var(--ink)] font-medium"
+                          )}
+                        >
+                          {s.text}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {onSelectPeriod && (availablePeriods.length > 0 || periodFilter !== "all") && (
+                    <select
+                      aria-label="Filter by period"
+                      value={periodFilter}
+                      onChange={(e) => onSelectPeriod(e.target.value)}
+                      className="bg-transparent text-[11px] font-medium text-[var(--ink-2)] hover:text-[var(--ink)] py-1 px-1.5 rounded-md hover:bg-[var(--selected)] cursor-pointer focus:outline-none border-0"
+                    >
+                      <option value="all">All time</option>
+                      <option value="this_week">This week</option>
+                      {availablePeriods.map((p) => (
+                        <option key={p} value={p}>
+                          {formatPeriodLabel(p)}
+                        </option>
+                      ))}
+                      {availableYears.map((y) => (
+                        <option key={y} value={y}>
+                          Year {y}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  {(waitingForUsTotal > 0 || waitingForOtherTotal > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => radarRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                      className="inline-flex items-center gap-1.5 py-1 px-2 rounded-md hover:bg-[var(--selected)] text-[11.5px] font-medium text-[var(--ink-3)] hover:text-[var(--ink)] cursor-pointer whitespace-nowrap transition-colors"
+                      title="Jump to commitments & chasing radar"
+                    >
+                      <Clock className="w-3 h-3 text-[var(--accent-ink)]" />
+                      <span>
+                        {waitingForUsTotal} Owed by Us · {waitingForOtherTotal} Owed by Others
+                      </span>
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
 
           {!offline && filteredActions.length > 0 ? (
-            <div className="rounded-[var(--radius-pane)] border border-[var(--line)] overflow-hidden bg-[var(--pane)]">
+            <div className="rounded-xl border border-[var(--line)]/70 overflow-hidden bg-white shadow-2xs divide-y divide-[var(--line)]/50">
               {visibleActions.map((action) => {
                 const isDraftReady = Boolean(
                   action.has_draft || action.kind === "approve_draft" || action.approval_id !== null
@@ -394,8 +402,8 @@ export function CategoryDeskView({
 
               <div className="space-y-3">
                 {/* Subsection 1: Owed by Us (full width) */}
-                <div className="rounded-[var(--radius-pane)] border border-[var(--line)] bg-[var(--bg)]/40 overflow-hidden">
-                  <div className="px-3.5 py-2.5 border-b border-[var(--line)] bg-[var(--pane)] flex items-center justify-between gap-2">
+                <div className="rounded-xl border border-[var(--line)]/70 bg-white overflow-hidden shadow-2xs">
+                  <div className="px-3.5 py-2 border-b border-[var(--line)]/50 bg-[var(--bg)]/30 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <Inbox className="w-3.5 h-3.5 text-[var(--accent-ink)] shrink-0" />
                       <span className="text-[12.5px] font-semibold text-[var(--ink)] truncate">
@@ -409,7 +417,7 @@ export function CategoryDeskView({
                     </span>
                   </div>
                   {waitingForUs.length > 0 ? (
-                    <div className="divide-y divide-[var(--line)]">
+                    <div className="divide-y divide-[var(--line)]/50">
                       {waitingForUs.map((item) => {
                         const isDraftReady = Boolean(item.has_draft || item.approval_id !== null);
                         return (
@@ -432,8 +440,8 @@ export function CategoryDeskView({
                 </div>
 
                 {/* Subsection 2: Owed by Others (full width) */}
-                <div className="rounded-[var(--radius-pane)] border border-[var(--line)] bg-[var(--bg)]/40 overflow-hidden">
-                  <div className="px-3.5 py-2.5 border-b border-[var(--line)] bg-[var(--pane)] flex items-center justify-between gap-2">
+                <div className="rounded-xl border border-[var(--line)]/70 bg-white overflow-hidden shadow-2xs">
+                  <div className="px-3.5 py-2 border-b border-[var(--line)]/50 bg-[var(--bg)]/30 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
                       {waitingForOther.length > 0 ? (
                         <Clock className="w-3.5 h-3.5 text-[var(--ink-2)] shrink-0" />
@@ -451,7 +459,7 @@ export function CategoryDeskView({
                     </span>
                   </div>
                   {waitingForOther.length > 0 ? (
-                    <div className="divide-y divide-[var(--line)]">
+                    <div className="divide-y divide-[var(--line)]/50">
                       {waitingForOther.map((item) => {
                         const hasDraft = Boolean(item.has_draft || item.approval_id !== null);
                         const canChase =

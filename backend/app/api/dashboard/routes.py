@@ -384,6 +384,7 @@ class BriefingSection(BaseModel):
 class BriefingResponse(BaseModel):
     headline: str
     summarySentence: str
+    executiveSummary: str = ""
     sections: list[BriefingSection]
     generatedAt: str
 
@@ -477,6 +478,23 @@ def get_executive_briefing(
         ).all()
         open_cases_total = sum(c for _, c in category_counts)
 
+        # 5. Weekly stats (resolved cases & decisions over past 7 days)
+        week_ago = now - timedelta(days=7)
+        resolved_7d = (
+            session.scalar(
+                select(func.count(Case.id)).where(
+                    Case.company_id == cid, Case.state == CaseState.resolved, Case.resolved_at >= week_ago
+                )
+            )
+            or 0
+        )
+        decisions_7d = (
+            session.scalar(
+                select(func.count(Approval.id)).where(Approval.company_id == cid, Approval.decided_at >= week_ago)
+            )
+            or 0
+        )
+
         brixx = attention_items(session, cid, _today(), _viewer(principal))
 
     sections: list[BriefingSection] = []
@@ -566,13 +584,47 @@ def get_executive_briefing(
     top_urgent_n = len(urgent_rows)
     if weekly:
         headline_text = (
-            f"Weekly review: {_plural(open_cases_total, 'open case')}, "
-            f"{_plural(top_urgent_n, 'urgent matter')}."
+            f"Weekly review: {_plural(open_cases_total, 'open case')}, {_plural(top_urgent_n, 'urgent matter')}."
+        )
+        resolved_phrase = f"{resolved_7d} cases resolved and {decisions_7d} decisions executed"
+        stale_phrase = (
+            f"{len(stale_approvals)} draft approvals pending review" if stale_approvals else "no stale drafts"
+        )
+        waits_phrase = f"{len(overdue_waits)} overdue third-party responses" if overdue_waits else "no overdue waits"
+        emergency_phrase = (
+            f"{top_urgent_n} high-urgency matter(s) remain open" if top_urgent_n else "all urgent issues cleared"
+        )
+
+        executive_summary = (
+            f"Weekly operational health is steady: across your portfolio, {resolved_phrase} over the past 7 days. "
+            f"Heading into the coming week, {emergency_phrase}, with {stale_phrase} and {waits_phrase}."
         )
     else:
         headline_text = (
-            f"Morning pulse: {_plural(pending_n, 'decision')} need your call; "
-            f"{_plural(top_urgent_n, 'urgent matter')}."
+            f"Morning pulse: {_plural(pending_n, 'decision')} need your call; {_plural(top_urgent_n, 'urgent matter')}."
+        )
+        if pending_n > 0:
+            top_decisions = [
+                f"{act.type.value.replace('_', ' ')} for {name or 'contact'}" for act, _, name in pending_rows[:2]
+            ]
+            action_phrase = f"You have {pending_n} decision(s) waiting for review ({', '.join(top_decisions)})."
+        else:
+            action_phrase = "All draft approvals are cleared."
+
+        if top_urgent_n > 0:
+            top_u = urgent_rows[0]
+            summary_snippet = top_u[0].summary[:60] if top_u[0].summary else "needs triage"
+            urgent_phrase = f"{top_urgent_n} priority issue(s) active, notably {top_u[1] or 'case'}: {summary_snippet}."
+        else:
+            urgent_phrase = "No emergency or high-urgency incidents reported."
+
+        carried_phrase = (
+            f" {len(stale_approvals)} unapproved draft(s) carried over from yesterday." if stale_approvals else ""
+        )
+
+        executive_summary = (
+            f"Daily operational overview: {action_phrase} {urgent_phrase}{carried_phrase} "
+            f"Clearing pending decisions will keep tenant and contractor workflows moving smoothly."
         )
 
     if pending_n > 0:
@@ -585,6 +637,7 @@ def get_executive_briefing(
     return BriefingResponse(
         headline=headline_text,
         summarySentence=summary_sentence,
+        executiveSummary=executive_summary,
         sections=sections,
         generatedAt=now.isoformat(),
     )

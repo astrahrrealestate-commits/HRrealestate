@@ -26,7 +26,7 @@ export function CategoryTabs({
     <div
       role="tablist"
       aria-label="Business categories"
-      className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1"
+      className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5"
     >
       {showAllTab && (() => {
         const isAllActive = activeCategory === "all";
@@ -39,10 +39,10 @@ export function CategoryTabs({
             data-category="all"
             onClick={() => onSelect("all")}
             className={cn(
-              "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border cursor-pointer",
+              "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer",
               isAllActive
-                ? "bg-[var(--ink)] text-white border-[var(--ink)] font-semibold shadow-2xs"
-                : "bg-[var(--bg)]/70 text-[var(--ink-2)] border-[var(--line)] hover:text-[var(--ink)] hover:bg-[var(--pane)]"
+                ? "bg-[var(--ink)] text-white font-semibold shadow-2xs"
+                : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)]"
             )}
           >
             <span>All</span>
@@ -81,10 +81,10 @@ export function CategoryTabs({
             data-category={summary.category}
             onClick={() => onSelect(summary.category as BusinessCategory)}
             className={cn(
-              "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 border cursor-pointer",
+              "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer",
               isActive
-                ? "bg-[var(--ink)] text-white border-[var(--ink)] font-semibold shadow-2xs"
-                : "bg-[var(--bg)]/70 text-[var(--ink-2)] border-[var(--line)] hover:text-[var(--ink)] hover:bg-[var(--pane)]"
+                ? "bg-[var(--ink)] text-white font-semibold shadow-2xs"
+                : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)]"
             )}
           >
             <span>{label}</span>
