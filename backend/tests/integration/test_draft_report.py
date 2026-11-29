@@ -23,7 +23,7 @@ from app.db.models import (
     RawEvent,
 )
 from app.outcomes.draft_report import DraftReport, draft_report, render_report
-from app.pipeline.propose import NO_USABLE_DRAFT
+from app.pipeline.propose import NO_REPLY_RATIONALE, NO_USABLE_DRAFT
 
 pytestmark = pytest.mark.integration
 START = datetime(2026, 11, 1, 9, tzinfo=UTC)
@@ -84,6 +84,13 @@ class Seed:
         self.s.add(ActionRow(
             company_id=self.cid, case_id=case, type=ActionType.notify_owner,
             payload={"kind": "notify_owner", "text": NO_USABLE_DRAFT}, rationale="Draft rejected as generic",
+            context_ref=[self.message(1)], prompt_version=version, created_at=START,
+        ))  # fmt: skip
+
+    def no_reply(self, case: UUID, version: str) -> None:
+        self.s.add(ActionRow(
+            company_id=self.cid, case_id=case, type=ActionType.notify_owner,
+            payload={"kind": "notify_owner", "text": "n"}, rationale=NO_REPLY_RATIONALE,
             context_ref=[self.message(1)], prompt_version=version, created_at=START,
         ))  # fmt: skip
 
@@ -219,3 +226,11 @@ def test_the_latest_approval_decides(migrated_engine: Engine, committed_company:
                        status=ApprovalStatus.approved, created_at=START + timedelta(hours=1)))  # fmt: skip
     [row] = _report(migrated_engine, committed_company.id).rows
     assert (row.approved_unedited, row.pending) == (1, 0)
+
+
+def test_a_notice_for_a_missing_reply_counts_as_no_usable(migrated_engine: Engine, committed_company: Company) -> None:
+    cid = committed_company.id
+    with Session(migrated_engine) as s, s.begin():
+        seed = Seed(s, cid)
+        seed.no_reply(seed.case(Category.maintenance), "v15")
+    assert _row(_report(migrated_engine, cid), "maintenance", "v15").no_usable == 1  # type: ignore[attr-defined]

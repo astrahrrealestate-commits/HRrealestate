@@ -544,3 +544,11 @@ bidirectional translation controls onto the new unified Composer, and fixed what
 - [x] `proposer/v15` published and pinned: fuller, crisper replies. Real-model eval holds `v14` (ADR 0019). `make check` 4115 unit, 1578 integration, 86 frontend; estateos-reviewer verdict ship, estateos-security 0 blockers
 - [ ] Saving measured on stage from `model_calls` (per `prompt_name`, before and after the deploy)
 - [ ] Concierge and research eval at the new levels
+
+## A needed reply is never silently left out (2026-11-29)
+- [x] A message that needs an answer and gets a proposal with no reply draft is asked for again once; if still none, a notice says so and the draft report counts it (was accepted silently). The retry never loses the first escalation, also when it fails, and no case-state change is offered without a reply
+- [ ] Not checked on a real model
+- [ ] Astra reports a missing reply as "other proposals waiting", not as a failed draft
+- [ ] Reloaded mail is still drafted only by `scripts/mail_reload.sh <env> draft-open`, 14 days unless a number is given
+- [ ] A case with an older waiting draft is skipped by `draft-open`, so its newest mail stays undrafted
+- [ ] Mail triaged "no reply needed" is not reviewed for wrong verdicts

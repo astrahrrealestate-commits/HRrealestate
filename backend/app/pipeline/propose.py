@@ -2,6 +2,7 @@
 
 Replay-safe: actions carry `context_ref = [message_id]`, and a message that already has actions is not proposed
 again. A failed proposer never drops the message: Harjot gets a "could not draft" notice to approve or dismiss.
+A message that needs an answer and comes back without a reply draft is asked for again, then gets a notice saying so.
 Since M13 every proposal and owner redraft reads the message's dossier (`proposer/v11`). A reply that only
 acknowledges or promises to come back is redrafted once with feedback; if it still is, no reply is offered and the
 card says to draft with Astra. An owner-requested draft passes the owner's sanitised guidance and a key; its reply
@@ -30,8 +31,9 @@ from app.pipeline.propose_persist import ProposeResult, existing, lock_message, 
 from app.pipeline.rules import RuleContext, RuleDecision, apply_rules
 
 __all__ = [
-    "FALLBACK_RATIONALE", "NO_USABLE_DRAFT", "Loaded", "ProposeResult", "guided_reply", "load_message",
-    "lock_message", "propose_for_message", "record_draft", "rule_context", "with_defaults",
+    "FALLBACK_RATIONALE", "NO_REPLY_DRAFTED", "NO_REPLY_FEEDBACK", "NO_REPLY_RATIONALE", "NO_USABLE_DRAFT",
+    "Loaded", "ProposeResult", "guided_reply", "load_message", "lock_message", "propose_for_message", "record_draft",
+    "rule_context", "with_defaults",
 ]  # fmt: skip
 
 log = get_logger(__name__)
@@ -41,6 +43,16 @@ QUALITY_FEEDBACK = (
     "Every variant only thanked the sender, confirmed receipt or promised to come back. Answer the message on "
     "substance from the data; ask only for what the data, the attachments and the law do not settle."
 )
+
+
+NO_REPLY_RATIONALE = "No reply drafted"  # app.outcomes.draft_report counts it with the generic ones
+NO_REPLY_DRAFTED = "No reply was drafted, though triage says this one needs it. Check the notes; Astra can draft one."
+NO_REPLY_FEEDBACK = (
+    "This message needs an answer but there was no reply_draft. Include exactly one reply_draft to the person who"
+    " wrote. Leave it out only when the rules above or Harjot's standing rules forbid replying, or the writer is an"
+    " automated or answering-service address, and say why in a notify_owner."
+)
+_CARRIED = (ActionType.escalate, ActionType.notify_owner)  # what Harjot must see first, in this order
 
 
 def _notice(case_id: UUID, text: str, why: str) -> Action:
@@ -75,21 +87,78 @@ def _keep_usable(actions: list[Action]) -> list[Action] | None:
     return out
 
 
+def _has_reply(actions: list[Action]) -> bool:
+    return any(a.type is ActionType.reply_draft for a in actions)
+
+
+def _acceptable(actions: list[Action], needs_reply: bool) -> list[Action] | None:
+    """The usable proposal; None when a reply is generic, or missing although the message needs one."""
+    kept = _keep_usable(actions)
+    return None if kept is None or (needs_reply and not _has_reply(kept)) else kept
+
+
+def _rank(action: Action) -> int:
+    return _CARRIED.index(action.type) if action.type in _CARRIED else len(_CARRIED)
+
+
+def _owed(first: list[Action], retry: list[Action]) -> list[Action]:
+    """What the retry dropped and Harjot must still see: the first escalation, and the notes of an attempt that gave
+    no reply (they may say why replying is wrong)."""
+    out: list[Action] = []
+    if not any(a.type is ActionType.escalate for a in retry):
+        out += [a for a in first if a.type is ActionType.escalate][:1]
+    if not _has_reply(first):
+        said = [a.payload for a in retry]
+        out += [a for a in first if a.type is ActionType.notify_owner and a.payload not in said]
+    return out
+
+
+def _carrying(kept: list[Action], first: list[Action]) -> list[Action]:
+    """A good retry plus what it dropped; the reply is never cut to make room."""
+    owed = _owed(first, kept)
+    if not owed:
+        return kept
+    return sorted([*owed, *kept], key=lambda a: (a.type is not ActionType.reply_draft, _rank(a)))[:4]
+
+
+def _without_reply(loaded: Loaded, first: list[Action], retry: list[Action]) -> list[Action]:
+    """Both attempts failed: what else was proposed, plus a notice saying why there is no draft. With nothing sent,
+    no change of case state is offered."""
+    generic = _has_reply(first) or _has_reply(retry)
+    log.info("pipeline.proposer_generic" if generic else "pipeline.proposer_no_reply", case_id=str(loaded.ctx.case_id))
+    others = [a for a in retry if a.type not in (ActionType.reply_draft, ActionType.update_case_state)]
+    others += _owed(first, others)
+    text, why = (NO_USABLE_DRAFT, "Draft rejected as generic") if generic else (NO_REPLY_DRAFTED, NO_REPLY_RATIONALE)
+    return [*sorted(others, key=_rank)[:3], _notice(loaded.ctx.case_id, text, why)]
+
+
+def _retried(engine: Engine, settings: Settings, loaded: Loaded, first: list[Action]) -> list[Action]:
+    """One more attempt, told what was wrong with the first."""
+    feedback = QUALITY_FEEDBACK if _has_reply(first) else NO_REPLY_FEEDBACK
+    return _run_proposer(engine, settings, loaded.retry(feedback))
+
+
 def _drafted(engine: Engine, settings: Settings, loaded: Loaded) -> list[Action]:
-    """The proposal, held to the drafting standard: one retry with feedback, then no reply at all."""
+    """The proposal, held to the drafting standard: one retry with feedback, then no reply at all. A message that
+    needs an answer is not done until it has a reply draft."""
     actions = _run_proposer(engine, settings, loaded)
     if loaded.ctx.mode != "reply":
         return actions
-    if (kept := _keep_usable(actions)) is not None:
+    und = loaded.ctx.understanding
+    needs_reply = und.requires_reply and not und.suspicious.flag
+    if (kept := _acceptable(actions, needs_reply)) is not None:
         return kept
-    retry = _run_proposer(engine, settings, loaded.retry(QUALITY_FEEDBACK))
-    if (kept := _keep_usable(retry)) is not None:
-        return kept
-    log.info("pipeline.proposer_generic", case_id=str(loaded.ctx.case_id))
-    others = [a for a in retry if a.type is not ActionType.reply_draft]
-    if not any(a.type is ActionType.escalate for a in others):  # an emergency never loses its escalation
-        others += [a for a in actions if a.type is ActionType.escalate][:1]
-    return [*others, _notice(loaded.ctx.case_id, NO_USABLE_DRAFT, "Draft rejected as generic")][:4]
+    try:
+        retry = _retried(engine, settings, loaded, actions)
+    except AgentFailedError:
+        carried = sorted((a for a in actions if a.type in _CARRIED), key=_rank)
+        if not carried:
+            raise
+        log.warning("pipeline.proposer_failed", case_id=str(loaded.ctx.case_id))
+        return [*carried[:3], *_fallback(loaded.ctx.case_id)]
+    if (kept := _acceptable(retry, needs_reply)) is not None:
+        return _carrying(kept, actions)
+    return _without_reply(loaded, actions, retry)
 
 
 def _propose(engine: Engine, settings: Settings, loaded: Loaded) -> list[Action]:
@@ -110,7 +179,8 @@ def rule_context(loaded: Loaded) -> RuleContext:
 
 def guided_reply(engine: Engine, settings: Settings, loaded: Loaded) -> RuleDecision | None:
     """The proposer's first reply draft for an owner-requested redraft, with the rules' verdict (paused, suspicious,
-    unverified link/account/phone); None when it proposed no usable reply. AgentFailedError propagates (no notice)."""
+    unverified link/account/phone); None when it proposed no usable reply, never a notice. A failed call raises
+    AgentFailedError, or yields None when a first attempt had already raised something."""
     replies = [a for a in _drafted(engine, settings, loaded) if isinstance(a.payload, ReplyDraftPayload)]
     return apply_rules(replies[:1], rule_context(loaded))[0] if replies else None
 

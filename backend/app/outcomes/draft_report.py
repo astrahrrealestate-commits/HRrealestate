@@ -2,8 +2,9 @@
 
 Counts and ratios only, never message text. It reuses what exists: approvals (approved, rejected, expired, pending),
 owner edits (`action_revisions`), the sent-folder labels of `outcomes` (unchanged, edited, rewritten), proposer cost in
-`model_calls`, and the owner notice the proposer leaves when every draft was generic. Latency is minutes from the
-message being stored to the draft; reloaded history mail is left out of it (`draft-open` drafts it days later).
+`model_calls`, and the owner notice the proposer leaves when every draft was generic or none came back. Latency is
+minutes from the message being stored to the draft; reloaded history mail is left out of it (`draft-open` drafts it
+days later).
 """
 
 import statistics
@@ -23,6 +24,7 @@ from app.db.models import ActionRevision, ActionRow, Approval, Case, MessageRow,
 
 BEFORE_M13 = "before M13"  # actions stored before `actions.prompt_version` existed
 NO_USABLE_RATIONALE = "Draft rejected as generic"  # app.pipeline.propose: the notice left instead of a draft
+_NO_DRAFT_RATIONALES = (NO_USABLE_RATIONALE, "No reply drafted")  # generic drafts, or none at all
 
 
 @dataclass
@@ -152,7 +154,7 @@ def draft_report(session: Session, company_id: UUID, *, since: datetime, until: 
         key = (str(getattr(category, "value", category)), action.prompt_version or BEFORE_M13)
         row = rows.setdefault(key, DraftRow(*key))
         if action.type is ActionType.notify_owner:
-            row.no_usable += action.rationale == NO_USABLE_RATIONALE
+            row.no_usable += action.rationale in _NO_DRAFT_RATIONALES
             continue
         _count_reply(row, approvals.get(action.id), action.id in edited)  # an Astra redraft he asked for is not
         if action.id in labels:

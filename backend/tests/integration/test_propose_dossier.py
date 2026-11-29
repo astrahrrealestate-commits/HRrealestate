@@ -17,7 +17,14 @@ from app.db.enums import PersonKind
 from app.db.models import ActionRow, Company, ModelCall, UnderstandingRow
 from app.llm import fakes
 from app.llm.agents.proposer import proposer_spec
-from app.pipeline.propose import NO_USABLE_DRAFT, load_message, propose_for_message
+from app.pipeline.propose import (
+    FALLBACK_RATIONALE,
+    NO_REPLY_DRAFTED,
+    NO_REPLY_FEEDBACK,
+    NO_USABLE_DRAFT,
+    load_message,
+    propose_for_message,
+)
 from tests.integration.conversation_support import add_case, add_mail, add_person
 
 pytestmark = pytest.mark.integration
@@ -188,13 +195,105 @@ def test_commitments_are_stored_on_the_payload(
     assert reply.payload["commitments"] == ["Plumber on Thursday"]
 
 
-def test_an_emergency_without_a_model_draft_offers_none(
+def test_a_needed_reply_the_model_left_out_is_asked_for_again(
     migrated_engine: Engine, committed_company: Company, settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cid = committed_company.id
-    _answers(monkeypatch, None)
+    prompts = _answers(monkeypatch, None, [GOOD, GOOD + " "])
+    propose_for_message(migrated_engine, settings, _mail(migrated_engine, cid))
+    assert len(prompts) == 2
+    assert NO_REPLY_FEEDBACK in prompts[1]
+    [reply] = [a for a in _actions(migrated_engine, cid) if a.type is ActionType.reply_draft]
+    assert reply.payload["body_variants"][0] == GOOD
+
+
+def test_a_reply_missing_twice_tells_harjot_and_keeps_the_escalation(
+    migrated_engine: Engine, committed_company: Company, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cid = committed_company.id
+    prompts = _answers(monkeypatch, None)
     propose_for_message(migrated_engine, settings, _mail(migrated_engine, cid, urgency=Urgency.emergency))
-    assert [a.type for a in _actions(migrated_engine, cid)] == [ActionType.escalate]
+    assert len(prompts) == 2
+    actions = _actions(migrated_engine, cid)
+    assert sorted(a.type for a in actions) == sorted([ActionType.escalate, ActionType.notify_owner])
+    [note] = [a for a in actions if a.type is ActionType.notify_owner]
+    assert note.payload["text"] == NO_REPLY_DRAFTED
+
+
+def _scripted(monkeypatch: pytest.MonkeyPatch, *calls: list[str] | None) -> list[str]:
+    """The fake proposer answers call n with exactly these action types (None: the call fails)."""
+    prompts: list[str] = []
+    payloads: dict[str, dict[str, Any]] = {
+        "reply_draft": {"channel": "gmail", "subject": None, "body_variants": [GOOD, GOOD + " "], "commitments": []},
+        "escalate": {"reason": "Lek"},
+        "notify_owner": {"text": "Answering service: call them back."},
+        "update_case_state": {"new_state": "resolved"},
+        "create_reminder": {"due_at": "2026-12-01T09:00:00+01:00", "note": "Check"},
+    }
+
+    def fake(prompt: str) -> dict[str, object]:
+        kinds = calls[min(len(prompts), len(calls) - 1)]
+        prompts.append(prompt)
+        if kinds is None:
+            return {"actions": []}
+        case_id = prompt.split("case_id: ", 1)[1].split("\n", 1)[0]
+        return {"actions": [
+            {"type": k, "case_id": case_id, "payload": {"kind": k, **payloads[k]}, "rationale": "r",
+             "context_ref": [], "draft_version": 1} for k in kinds
+        ]}  # fmt: skip
+
+    monkeypatch.setattr(fakes, "fake_proposer", fake)
+    return prompts
+
+
+def _types(engine: Engine, cid: UUID) -> list[ActionType]:
+    return sorted(a.type for a in _actions(engine, cid))
+
+
+def test_a_retry_that_only_replies_keeps_the_first_escalation(
+    migrated_engine: Engine, committed_company: Company, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cid = committed_company.id
+    _scripted(monkeypatch, ["escalate"], ["reply_draft"])
+    propose_for_message(migrated_engine, settings, _mail(migrated_engine, cid, urgency=Urgency.emergency))
+    assert _types(migrated_engine, cid) == sorted([ActionType.escalate, ActionType.reply_draft])
+
+
+def test_a_failing_retry_keeps_the_first_escalation(
+    migrated_engine: Engine, committed_company: Company, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cid = committed_company.id
+    _scripted(monkeypatch, ["escalate"], None)
+    propose_for_message(migrated_engine, settings, _mail(migrated_engine, cid, urgency=Urgency.emergency))
+    assert _types(migrated_engine, cid) == sorted([ActionType.escalate, ActionType.notify_owner])
+    [note] = [a for a in _actions(migrated_engine, cid) if a.type is ActionType.notify_owner]
+    assert note.rationale == FALLBACK_RATIONALE
+
+
+def test_without_a_reply_the_models_explanation_stays_and_the_case_state_is_not_changed(
+    migrated_engine: Engine, committed_company: Company, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cid = committed_company.id
+    first = ["notify_owner", "update_case_state"]
+    _scripted(monkeypatch, first, ["update_case_state", "create_reminder", "create_reminder", "create_reminder"])
+    propose_for_message(migrated_engine, settings, _mail(migrated_engine, cid))
+    actions = _actions(migrated_engine, cid)
+    assert ActionType.update_case_state not in {a.type for a in actions}
+    assert len(actions) == 4
+    texts = {a.payload["text"] for a in actions if a.type is ActionType.notify_owner}
+    assert texts == {"Answering service: call them back.", NO_REPLY_DRAFTED}
+
+
+def test_a_retry_that_drafts_anyway_keeps_the_models_warning(
+    migrated_engine: Engine, committed_company: Company, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cid = committed_company.id
+    full = ["reply_draft", "update_case_state", "create_reminder", "create_reminder"]
+    _scripted(monkeypatch, ["notify_owner", "escalate"], full)
+    propose_for_message(migrated_engine, settings, _mail(migrated_engine, cid))
+    kinds = _types(migrated_engine, cid)
+    assert len(kinds) == 4
+    assert {ActionType.reply_draft, ActionType.escalate, ActionType.notify_owner} <= set(kinds)
 
 
 def test_the_fake_proposer_writes_drafts_that_pass_the_standard(
