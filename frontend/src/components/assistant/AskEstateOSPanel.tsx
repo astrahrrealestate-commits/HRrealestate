@@ -223,6 +223,7 @@ export function AskEstateOSPanel({
   const [approvingMemoryId, setApprovingMemoryId] = useState<string | null>(null);
   const [approvedMemoryIds, setApprovedMemoryIds] = useState<Set<string>>(new Set());
   const [sentCardIds, setSentCardIds] = useState<Set<string>>(new Set());
+  const [draftSavedCardIds, setDraftSavedCardIds] = useState<Set<string>>(new Set());
   const [sendErrorCardIds, setSendErrorCardIds] = useState<Set<string>>(new Set());
   const [selectedDraftVariants, setSelectedDraftVariants] = useState<Record<string, number>>({});
   const [pendingDraftConfirm, setPendingDraftConfirm] = useState<{
@@ -509,7 +510,12 @@ export function AskEstateOSPanel({
       if (res && res.status === "rejected") {
         throw new Error(res.message || "Approval was rejected by server.");
       }
-      setSentCardIds((prev) => new Set([...prev, cardId]));
+      const isDraftSaved = sendMode === "draft" || res?.status === "draft_saved" || res?.deliveryMode === "draft";
+      if (isDraftSaved) {
+        setDraftSavedCardIds((prev) => new Set([...prev, cardId]));
+      } else {
+        setSentCardIds((prev) => new Set([...prev, cardId]));
+      }
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("estateos:draft-updated", { detail: { caseId: cleanId } }));
       }
@@ -1490,6 +1496,11 @@ export function AskEstateOSPanel({
                             <div className={cn("flex items-center gap-1.5 text-[11.5px] font-medium py-1", cardDark ? "text-emerald-400" : "text-emerald-700")}>
                               <Check className="w-4 h-4 stroke-[2.5]" />
                               <span>Dispatched to {pCard.channel || "WhatsApp"}</span>
+                            </div>
+                          ) : draftSavedCardIds.has(cardStateKey) ? (
+                            <div className={cn("flex items-center gap-1.5 text-[11.5px] font-medium py-1", cardDark ? "text-slate-300" : "text-slate-700")}>
+                              <Check className="w-4 h-4 stroke-[2]" />
+                              <span>Draft saved in Gmail (not sent)</span>
                             </div>
                           ) : sendErrorCardIds.has(cardStateKey) ? (
                             <div className="flex items-center gap-2">

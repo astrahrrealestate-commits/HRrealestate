@@ -1252,16 +1252,37 @@ def send_thread_reply(
                 decided_at=now,
             )
         )
-        inbox_decide.record_dispatch(session, case, action, now)
+        is_live_send = (
+            req.send_mode == "send"
+            or (
+                req.send_mode != "draft"
+                and company is not None
+                and company.outbound_mode is OutboundMode.send
+            )
+        )
+        is_draft_only = chosen_channel is Channel.gmail and not is_live_send
+        if not is_draft_only:
+            inbox_decide.record_dispatch(session, case, action, now)
         action_id = action.id
 
     enqueue.enqueue_execute(client, action_id, 1, False)
-    log.info("inbox.manual_reply_queued", case_id=str(c_uuid), action_id=str(action_id), channel=chosen_channel.value)
+    log.info(
+        "inbox.manual_reply_queued",
+        case_id=str(c_uuid),
+        action_id=str(action_id),
+        channel=chosen_channel.value,
+        delivery_mode="draft" if is_draft_only else "send",
+    )
     return {
-        "status": "approved",
+        "status": "draft_saved" if is_draft_only else "approved",
+        "deliveryMode": "draft" if is_draft_only else "send",
         "actionId": str(action_id),
         "decision": "execute",
-        "message": f"Reply queued for sending via {chosen_channel.value}.",
+        "message": (
+            "Draft saved to Gmail."
+            if is_draft_only
+            else f"Reply queued for sending via {chosen_channel.value}."
+        ),
         "executedAt": now.isoformat(),
     }
 
@@ -1364,9 +1385,25 @@ def decide_approval(
                     target.action.payload = {**target.action.payload, **patch_payload}
             outcome = inbox_decide.decide(session, target, choice, req.edited_text, now)
             approved = outcome.decision is None or outcome.decision.kind == "execute"
+            company = session.get(Company, principal.company_id)
+            action_channel = (target.action.payload or {}).get("channel") if target.action else None
+            is_gmail_reply = (
+                target.action is not None
+                and target.action.type is ActionType.reply_draft
+                and action_channel == Channel.gmail.value
+            )
+            is_live_send = (
+                req.send_mode == "send"
+                or (
+                    req.send_mode != "draft"
+                    and company is not None
+                    and company.outbound_mode is OutboundMode.send
+                )
+            )
+            is_draft_only = is_gmail_reply and not is_live_send and choice is not ButtonChoice.rej
             if target.action is not None and approved:
                 inbox_decide.remember_quote(session, target.action, req.reply_to_message_id)
-            if target.case is not None and approved and choice is not ButtonChoice.rej:
+            if target.case is not None and approved and choice is not ButtonChoice.rej and not is_draft_only:
                 inbox_decide.record_dispatch(session, target.case, target.action, now)
     except dashboard_decisions.SuspiciousNeedsConfirmError:
         raise HTTPException(status_code=409, detail="confirm_suspicious_required") from None
@@ -1377,9 +1414,17 @@ def decide_approval(
     decision = outcome.decision
     if decision is not None and decision.kind == "execute":  # after commit; DBOS dedupes a repeated id
         enqueue.enqueue_execute(client, decision.action_id, decision.draft_version, outcome.local)
-    log.info("approval.decided", approval_id=approval_id, choice=req.choice, queued=decision is not None)
+    log.info(
+        "approval.decided",
+        approval_id=approval_id,
+        choice=req.choice,
+        queued=decision is not None,
+        delivery_mode="draft" if is_draft_only else "send",
+    )
+    status_out = "rejected" if choice is ButtonChoice.rej else ("draft_saved" if is_draft_only else "approved")
     return {
-        "status": "rejected" if choice is ButtonChoice.rej else "approved",
+        "status": status_out,
+        "deliveryMode": "draft" if is_draft_only else "send",
         "approvalId": approval_id,
         "gmailDraftId": None,
         "gmailMessageId": None,
@@ -1387,9 +1432,13 @@ def decide_approval(
         "decision": decision.kind if decision is not None else "execute",
         "choice": req.choice,
         "message": (
-            f"Successfully approved draft ({req.choice}); the reply is queued for sending."
-            if decision is not None and decision.kind == "execute"
-            else f"Recorded decision ({req.choice})."
+            "Draft saved to Gmail."
+            if is_draft_only
+            else (
+                f"Successfully approved draft ({req.choice}); the reply is queued for sending."
+                if decision is not None and decision.kind == "execute"
+                else f"Recorded decision ({req.choice})."
+            )
         ),
         "executedAt": now.isoformat(),
     }

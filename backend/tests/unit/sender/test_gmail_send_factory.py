@@ -85,14 +85,19 @@ def test_gmail_drafts_falls_back_to_connected_owner_credentials(
     assert isinstance(drafts, GoogleDrafts)
     assert Path(str(seen["filename"])).resolve() == creds_path.resolve()
     assert seen["scopes"] is None
-    assert not gmail_send_configured(_s(gmail_provider="google"), _sender())
+    assert gmail_send_configured(_s(gmail_provider="google"), _sender())
+    live_sender = build_gmail_sender(_s(gmail_provider="google"), _sender(), "beheer@example.test")
+    assert isinstance(live_sender, GoogleDrafts)
 
     with pytest.raises(UnsafeConfigurationError):
         build_gmail_drafts(_s(gmail_provider="google"), _sender(), "other@example.test")
+    with pytest.raises(UnsafeConfigurationError):
+        build_gmail_sender(_s(gmail_provider="google"), _sender(), "other@example.test")
 
     creds_path.write_text(
         json.dumps({"email": "beheer@example.test", "scopes": ["https://www.googleapis.com/auth/gmail.readonly"]}),
         encoding="utf-8",
     )
+    assert not gmail_send_configured(_s(gmail_provider="google"), _sender())
     with pytest.raises(UnsafeConfigurationError):
         build_gmail_drafts(_s(gmail_provider="google"), _sender(), "beheer@example.test")

@@ -429,7 +429,7 @@ function InboxContent() {
     forceManualReply = false,
     attachmentIds?: string[],
     sendMode?: "send" | "draft"
-  ): Promise<boolean> => {
+  ): Promise<boolean | "draft_saved"> => {
     if (notYetFresh()) return false;
     const targetThread = threads.find((t) => t.id === threadId);
     const caseId = targetThread?.caseId || targetThread?.id || threadId;
@@ -459,9 +459,17 @@ function InboxContent() {
       return false;
     }
 
-    if (sendMode === "draft") {
-      showToast("Draft saved to Gmail.");
-    } else if (outboundChannel === "gmail") {
+    const isDraftSaved =
+      sendMode === "draft" ||
+      result.status === "draft_saved" ||
+      result.deliveryMode === "draft";
+
+    if (isDraftSaved) {
+      showToast("Draft saved to Gmail. Not sent yet.");
+      return "draft_saved";
+    }
+
+    if (outboundChannel === "gmail") {
       showToast("Email dispatched live to recipient.");
     }
 

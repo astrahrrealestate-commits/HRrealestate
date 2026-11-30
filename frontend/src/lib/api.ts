@@ -37,7 +37,8 @@ export interface FetchThreadsParams {
 }
 
 export interface ApprovalDecideResponse {
-  status: "approved" | "rejected" | "stale";
+  status: "approved" | "rejected" | "stale" | "draft_saved" | "held";
+  deliveryMode?: "send" | "draft";
   approvalId: string;
   decision: string;
   choice: string;
@@ -373,7 +374,7 @@ export async function sendThreadReply(
   replyToMessageId?: string,
   attachmentIds?: string[],
   sendMode?: "send" | "draft"
-): Promise<{ ok: boolean; status: string; message: string }> {
+): Promise<{ ok: boolean; status: string; deliveryMode?: "send" | "draft"; message: string }> {
   try {
     const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/threads/${encodeURIComponent(caseId)}/reply`, {
       method: "POST",
@@ -392,7 +393,12 @@ export async function sendThreadReply(
     });
     if (res.ok) {
       const data = await res.json();
-      return { ok: true, status: data.status || "approved", message: data.message || "Reply queued for sending." };
+      return {
+        ok: true,
+        status: data.status || "approved",
+        deliveryMode: data.deliveryMode || (sendMode === "draft" ? "draft" : "send"),
+        message: data.message || "Reply queued for sending.",
+      };
     }
     const errData = await res.json().catch(() => null);
     const errDetail = (errData && typeof errData.detail === "string" ? errData.detail : null) || `HTTP ${res.status}`;

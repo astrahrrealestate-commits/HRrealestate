@@ -50,7 +50,7 @@ interface InboxConversationViewProps {
     replyToMessageId?: string,
     attachmentIds?: string[],
     sendMode?: "send" | "draft"
-  ) => void | Promise<boolean>;
+  ) => void | Promise<boolean | "draft_saved">;
   onRejectDraft?: (threadId: string) => void;
   /** Asked before the composer sends or rejects, and before it clears anything; false keeps the text. */
   canSend?: () => boolean;
@@ -60,7 +60,7 @@ interface InboxConversationViewProps {
     replyToMessageId?: string,
     attachmentIds?: string[],
     sendMode?: "send" | "draft"
-  ) => void | Promise<boolean>;
+  ) => void | Promise<boolean | "draft_saved">;
   onMarkDone?: (threadId: string) => void;
   onSnooze?: (threadId: string) => void;
   onMarkUnread?: (threadId: string) => void;
@@ -317,9 +317,10 @@ export function InboxConversationView({
     isManual = false,
     attachmentIds?: string[],
     sendMode?: "send" | "draft"
-  ) => {
-    if (!text.trim()) return;
+  ): Promise<boolean | "draft_saved"> => {
+    if (!text.trim()) return false;
     const outboundChannel = (channel === "gmail" ? "gmail" : "whatsapp") as "whatsapp" | "gmail";
+    const isDraftSave = sendMode === "draft";
 
     const targetReply = replyingTo || null;
     const effectiveReplyId = replyToMessageId || targetReply?.id;
@@ -343,9 +344,12 @@ export function InboxConversationView({
           }
         : undefined,
     };
-    setLocalMessages((prev) => [...prev, newOutgoingMsg]);
-    setIsSent(true);
-    setReplyingTo(null);
+
+    if (!isDraftSave) {
+      setLocalMessages((prev) => [...prev, newOutgoingMsg]);
+      setIsSent(true);
+      setReplyingTo(null);
+    }
 
     const callback = isManual && onSendManualReply
       ? () => onSendManualReply(thread.id, text, effectiveReplyId, attachmentIds, sendMode)
@@ -355,11 +359,15 @@ export function InboxConversationView({
 
     if (callback) {
       const ok = await callback();
-      if (ok === false) {
-        setLocalMessages((prev) => prev.filter((m) => m.id !== tempId));
-        setIsSent(false);
+      if (ok === false || ok === "draft_saved") {
+        if (!isDraftSave) {
+          setLocalMessages((prev) => prev.filter((m) => m.id !== tempId));
+          setIsSent(false);
+        }
+        return ok;
       }
     }
+    return isDraftSave ? "draft_saved" : true;
   };
 
   const handleReject = () => {
@@ -1132,13 +1140,13 @@ export function InboxConversationView({
         isReply={Boolean(replyingTo || (thread.messages && thread.messages.length > 0))}
         replyingTo={replyingTo}
         onClearReplyingTo={() => setReplyingTo(null)}
-        onAcceptAndSend={(text, channel, replyId, attachmentIds, sendMode) => {
-          void handleAcceptAndSend(text, channel, replyId, false, attachmentIds, sendMode);
-        }}
+        onAcceptAndSend={(text, channel, replyId, attachmentIds, sendMode) =>
+          handleAcceptAndSend(text, channel, replyId, false, attachmentIds, sendMode)
+        }
         onReject={handleReject}
-        onSendManualReply={(text, channel, replyId, attachmentIds, sendMode) => {
-          void handleAcceptAndSend(text, channel, replyId, true, attachmentIds, sendMode);
-        }}
+        onSendManualReply={(text, channel, replyId, attachmentIds, sendMode) =>
+          handleAcceptAndSend(text, channel, replyId, true, attachmentIds, sendMode)
+        }
         onUndo={handleUndo}
         isSent={isSent}
       />

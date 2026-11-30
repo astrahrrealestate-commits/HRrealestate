@@ -26,9 +26,19 @@ _DRAFT_CAPABLE_SCOPES = frozenset(
     }
 )
 
+_SEND_CAPABLE_SCOPES = frozenset(
+    {
+        "https://www.googleapis.com/auth/gmail.send",
+        "https://www.googleapis.com/auth/gmail.modify",
+        "https://mail.google.com/",
+    }
+)
 
-def _connected_draft_credentials(settings: Settings, address: str) -> Path | None:
-    """Unified owner Google credentials (Connections modal / S3 store) when they cover this mailbox and composing."""
+
+def _connected_credentials(
+    settings: Settings, required_scopes: frozenset[str], address: str | None = None
+) -> Path | None:
+    """Unified owner Google credentials (Connections modal / S3 store) when they cover the mailbox and scopes."""
     path = google_store.refresh(settings)
     if not path.exists():
         return None
@@ -37,12 +47,22 @@ def _connected_draft_credentials(settings: Settings, address: str) -> Path | Non
     except (OSError, ValueError):
         return None
     email = str(data.get("email") or "").strip().lower()
-    if not email or email != address.strip().lower():
+    if not email or (address is not None and email != address.strip().lower()):
         return None
     scopes = set(data.get("scopes") or ())
-    if not (_DRAFT_CAPABLE_SCOPES & scopes):
+    if not (required_scopes & scopes):
         return None
     return path
+
+
+def _connected_draft_credentials(settings: Settings, address: str) -> Path | None:
+    """Unified owner Google credentials (Connections modal / S3 store) when they cover this mailbox and composing."""
+    return _connected_credentials(settings, _DRAFT_CAPABLE_SCOPES, address)
+
+
+def _connected_send_credentials(settings: Settings, address: str | None = None) -> Path | None:
+    """Unified owner Google credentials when they cover sending (gmail.send or gmail.modify)."""
+    return _connected_credentials(settings, _SEND_CAPABLE_SCOPES, address)
 
 
 def build_gmail_drafts(
@@ -64,19 +84,26 @@ def build_gmail_drafts(
 
 
 def gmail_send_configured(settings: Settings, sender: SenderSettings) -> bool:
-    """Tenant Gmail replies need their own `gmail.send` token; the drafts token is never used to send to tenants."""
-    return settings.gmail_provider == "fake" or sender.gmail_reply_send_credentials_file is not None
+    """Tenant Gmail replies need `GMAIL_REPLY_SEND_CREDENTIALS_FILE` or a connected owner Google token."""
+    return (
+        settings.gmail_provider == "fake"
+        or sender.gmail_reply_send_credentials_file is not None
+        or _connected_send_credentials(settings) is not None
+    )
 
 
 def build_gmail_sender(
     settings: Settings, sender: SenderSettings, address: str, fake_mailbox: FakeMailbox | None = None
 ) -> GmailDrafts:
-    """The adapter used only for `send_reply` (send mode), built from GMAIL_REPLY_SEND_CREDENTIALS_FILE."""
+    """Adapter for `send_reply` (live send), using GMAIL_REPLY_SEND_CREDENTIALS_FILE or connected owner token."""
     if settings.gmail_provider == "fake":
         if fake_mailbox is None:
             raise UnsafeConfigurationError("fake gmail sending needs the fake mailbox it writes into")
         return FakeDrafts(fake_mailbox)
-    if not sender.gmail_reply_send_credentials_file:
+    if sender.gmail_reply_send_credentials_file:
+        creds = Credentials.from_authorized_user_file(str(sender.gmail_reply_send_credentials_file), SEND_SCOPES)
+    elif owner_file := _connected_send_credentials(settings, address):
+        creds = Credentials.from_authorized_user_file(str(owner_file), None)
+    else:
         raise UnsafeConfigurationError("tenant replies need GMAIL_REPLY_SEND_CREDENTIALS_FILE (gmail.send scope)")
-    creds = Credentials.from_authorized_user_file(str(sender.gmail_reply_send_credentials_file), SEND_SCOPES)
     return GoogleDrafts(build("gmail", "v1", credentials=creds, cache_discovery=False), address)

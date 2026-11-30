@@ -67,11 +67,11 @@ export interface ComposerProps {
   isReply?: boolean;
   replyingTo?: { id: string; text: string; sender: string } | null;
   onClearReplyingTo?: () => void;
-  onAcceptAndSend?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[], sendMode?: "send" | "draft") => void;
+  onAcceptAndSend?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[], sendMode?: "send" | "draft") => void | Promise<boolean | "draft_saved" | void>;
   onReject?: () => void;
   /** False (e.g. the thread is still refreshing) stops a send or reject before any text is cleared. */
   canSend?: () => boolean;
-  onSendManualReply?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[], sendMode?: "send" | "draft") => void;
+  onSendManualReply?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[], sendMode?: "send" | "draft") => void | Promise<boolean | "draft_saved" | void>;
   onEnhanced?: () => void;
   onUndo?: () => void;
   isSent?: boolean;
@@ -613,20 +613,27 @@ export function Composer({
     });
   };
 
-  const handleConfirmSend = (sendMode: "send" | "draft" = "send") => {
+  const handleConfirmSend = async (sendMode: "send" | "draft" = "send") => {
     if (!pendingConfirm) return;
     const { mode, text, channel: targetChannel, replyId, attachmentIds } = pendingConfirm;
     setPendingConfirm(null);
+    const isDraftSave = sendMode === "draft";
     if (mode === "accept" && onAcceptAndSend) {
+      const result = await onAcceptAndSend(text, targetChannel, replyId, attachmentIds, sendMode);
+      if (isDraftSave || result === "draft_saved" || result === false) {
+        return;
+      }
       forgetTyped();
       setExpandedDraftThreadKey(null);
       setIsMobileEnOpen(false);
-      onAcceptAndSend(text, targetChannel, replyId, attachmentIds, sendMode);
       setAttachments([]);
       setIsSent(true);
       setUndoSeconds(30);
     } else if (mode === "manual" && onSendManualReply) {
-      onSendManualReply(text, targetChannel, replyId, attachmentIds, sendMode);
+      const result = await onSendManualReply(text, targetChannel, replyId, attachmentIds, sendMode);
+      if (isDraftSave || result === "draft_saved" || result === false) {
+        return;
+      }
       forgetTyped();
       setAttachments([]);
       setContent("");
