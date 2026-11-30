@@ -81,7 +81,13 @@ def _prepare(
         if done is not None:  # a replay after a real send: no re-checks, no false "not sent" alert
             return ExecOutcome("already", provider_ref=done.provider_ref), None
         company = session.get(Company, action.company_id)  # locked above
-        send_mode = company is not None and company.outbound_mode is OutboundMode.send
+        explicit_mode = (action.payload or {}).get("send_mode")
+        if explicit_mode == "send":
+            send_mode = True
+        elif explicit_mode == "draft":
+            send_mode = False
+        else:
+            send_mode = company is not None and company.outbound_mode is OutboundMode.send
         tell = action.company_id if send_mode and action.type is ActionType.reply_draft else None
         checked = _plan_checked(deps, session, action, draft_version, send_mode, now)
         try:

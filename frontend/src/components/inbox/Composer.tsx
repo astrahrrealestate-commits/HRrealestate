@@ -67,11 +67,11 @@ export interface ComposerProps {
   isReply?: boolean;
   replyingTo?: { id: string; text: string; sender: string } | null;
   onClearReplyingTo?: () => void;
-  onAcceptAndSend?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[]) => void;
+  onAcceptAndSend?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[], sendMode?: "send" | "draft") => void;
   onReject?: () => void;
   /** False (e.g. the thread is still refreshing) stops a send or reject before any text is cleared. */
   canSend?: () => boolean;
-  onSendManualReply?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[]) => void;
+  onSendManualReply?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[], sendMode?: "send" | "draft") => void;
   onEnhanced?: () => void;
   onUndo?: () => void;
   isSent?: boolean;
@@ -613,7 +613,7 @@ export function Composer({
     });
   };
 
-  const handleConfirmSend = () => {
+  const handleConfirmSend = (sendMode: "send" | "draft" = "send") => {
     if (!pendingConfirm) return;
     const { mode, text, channel: targetChannel, replyId, attachmentIds } = pendingConfirm;
     setPendingConfirm(null);
@@ -621,12 +621,12 @@ export function Composer({
       forgetTyped();
       setExpandedDraftThreadKey(null);
       setIsMobileEnOpen(false);
-      onAcceptAndSend(text, targetChannel, replyId, attachmentIds);
+      onAcceptAndSend(text, targetChannel, replyId, attachmentIds, sendMode);
       setAttachments([]);
       setIsSent(true);
       setUndoSeconds(30);
     } else if (mode === "manual" && onSendManualReply) {
-      onSendManualReply(text, targetChannel, replyId, attachmentIds);
+      onSendManualReply(text, targetChannel, replyId, attachmentIds, sendMode);
       forgetTyped();
       setAttachments([]);
       setContent("");
@@ -1828,7 +1828,8 @@ export function Composer({
         subject={subject}
         body={pendingConfirm?.text ?? ""}
         attachmentCount={pendingConfirm?.attachmentIds.length ?? 0}
-        onConfirm={handleConfirmSend}
+        onConfirm={() => handleConfirmSend("send")}
+        onSaveDraft={() => handleConfirmSend("draft")}
         onCancel={() => setPendingConfirm(null)}
       />
       <PersonaKnowledgeModal

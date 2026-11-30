@@ -108,6 +108,7 @@ class ApprovalDecideRequest(BaseModel):
         default=None, description="Optional message ID to quote in contextual reply"
     )
     attachment_ids: list[str] = Field(default_factory=list, description="Optional uploaded attachment UUIDs")
+    send_mode: str | None = Field(default=None, description="Optional explicit send mode: 'send' or 'draft'")
 
 
 # Rich default seeds so the frontend displays complete live data even before first email webhook arrives
@@ -1148,6 +1149,7 @@ class ThreadReplyRequest(BaseModel):
     reply_to_message_id: str | None = None
     confirm_suspicious: bool = False
     attachment_ids: list[str] = Field(default_factory=list)
+    send_mode: str | None = Field(default=None, description="Optional explicit send mode: 'send' or 'draft'")
 
 
 @router.post(
@@ -1213,6 +1215,7 @@ def send_thread_reply(
             "channel": chosen_channel.value,
             "body_variants": [body_text],
             **({"attachment_ids": owned_atts} if owned_atts else {}),
+            **({"send_mode": req.send_mode} if req.send_mode in ("send", "draft") else {}),
         }
         action = ActionRow(
             company_id=company_id,
@@ -1351,8 +1354,14 @@ def decide_approval(
             if early is not None:
                 return early
             owned_atts = _owned_attachment_ids(session, principal.company_id, req.attachment_ids)
-            if owned_atts and target.action is not None:
-                target.action.payload = {**target.action.payload, "attachment_ids": owned_atts}
+            if target.action is not None:
+                patch_payload: dict[str, Any] = {}
+                if owned_atts:
+                    patch_payload["attachment_ids"] = owned_atts
+                if req.send_mode in ("send", "draft"):
+                    patch_payload["send_mode"] = req.send_mode
+                if patch_payload:
+                    target.action.payload = {**target.action.payload, **patch_payload}
             outcome = inbox_decide.decide(session, target, choice, req.edited_text, now)
             approved = outcome.decision is None or outcome.decision.kind == "execute"
             if target.action is not None and approved:

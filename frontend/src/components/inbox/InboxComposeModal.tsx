@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { X, Mail, MessageSquare, ExternalLink, Loader2, Languages } from "lucide-react";
+import { X, Mail, MessageSquare, ExternalLink, Loader2, Languages, FileText } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { createGmailDraft, getContactsList, translateText } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -92,6 +92,25 @@ export function InboxComposeModal({ isOpen, onClose, onToast }: InboxComposeModa
         );
         onToast?.("Opened WhatsApp chat.");
       }
+      setTo("");
+      setSubject("");
+      setBody("");
+      onClose();
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const handleSaveDraft = async () => {
+    if (!to.trim() || !body.trim() || isSending) return;
+    setIsSending(true);
+    try {
+      await createGmailDraft({
+        to_email: to.trim(),
+        subject: subject.trim() || "Message from HR Real Estate",
+        body: body.trim(),
+      });
+      onToast?.("Draft saved to Gmail.");
       setTo("");
       setSubject("");
       setBody("");
@@ -220,10 +239,22 @@ export function InboxComposeModal({ isOpen, onClose, onToast }: InboxComposeModa
             <span>Translate to Dutch</span>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={onClose}>
               Cancel
             </Button>
+            {channel === "gmail" && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={handleSaveDraft}
+                disabled={!to.trim() || !body.trim() || isSending}
+                icon={<FileText className="w-3.5 h-3.5 text-[var(--ink-2)]" />}
+              >
+                Save as Draft
+              </Button>
+            )}
             <Button
               type="submit"
               variant="primary"

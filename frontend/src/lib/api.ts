@@ -316,7 +316,8 @@ export async function approveInboxDraft(
   choice: "d1" | "d2" | "d3" | "ok" | "edit" | "rej" = "d1",
   editedText?: string,
   replyToMessageId?: string,
-  attachmentIds?: string[]
+  attachmentIds?: string[],
+  sendMode?: "send" | "draft"
 ): Promise<ApprovalDecideResponse & { ok?: boolean }> {
   try {
     const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/approvals/${approvalId}/decide`, {
@@ -330,6 +331,7 @@ export async function approveInboxDraft(
         edited_text: editedText || null,
         reply_to_message_id: replyToMessageId || null,
         attachment_ids: attachmentIds ?? [],
+        send_mode: sendMode || null,
       }),
       signal: AbortSignal.timeout(25000), // Real Gmail API dispatch takes 5-8s
     });
@@ -369,7 +371,8 @@ export async function sendThreadReply(
   body: string,
   channel: "gmail" | "whatsapp",
   replyToMessageId?: string,
-  attachmentIds?: string[]
+  attachmentIds?: string[],
+  sendMode?: "send" | "draft"
 ): Promise<{ ok: boolean; status: string; message: string }> {
   try {
     const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/threads/${encodeURIComponent(caseId)}/reply`, {
@@ -383,6 +386,7 @@ export async function sendThreadReply(
         channel,
         reply_to_message_id: replyToMessageId || null,
         attachment_ids: attachmentIds ?? [],
+        send_mode: sendMode || null,
       }),
       signal: AbortSignal.timeout(25000),
     });

@@ -18,6 +18,7 @@ class Plan:
     google_chat: dict[str, Any] | None = None
     mailbox: str | None = None
     tenant_send: bool = False  # a message that reaches the tenant (send mode); `assert_allowed` re-derives the target
+    force_send: bool = False  # explicitly approved by owner for live send regardless of default company outbound_mode
     case_id: UUID | None = None  # the case whose contact a tenant plan goes to
     owner_message: OwnerMessage | None = None  # dashboard plans: the feed row's message
     company_id: UUID | None = None  # dashboard plans: whose owner feed (re-checked by `assert_allowed`)

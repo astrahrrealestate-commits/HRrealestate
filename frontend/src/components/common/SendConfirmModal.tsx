@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect } from "react";
-import { Mail, MessageSquare, Paperclip, SendHorizontal, X } from "lucide-react";
+import { FileText, Mail, MessageSquare, Paperclip, SendHorizontal, X } from "lucide-react";
 
 export interface SendConfirmModalProps {
   isOpen: boolean;
@@ -12,6 +12,7 @@ export interface SendConfirmModalProps {
   attachmentCount?: number;
   isSending?: boolean;
   onConfirm: () => void;
+  onSaveDraft?: () => void;
   onCancel: () => void;
 }
 
@@ -25,6 +26,7 @@ export function SendConfirmModal({
   attachmentCount = 0,
   isSending = false,
   onConfirm,
+  onSaveDraft,
   onCancel,
 }: SendConfirmModalProps) {
   useEffect(() => {
@@ -115,7 +117,7 @@ export function SendConfirmModal({
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-[var(--line)] bg-[var(--bg)]/50">
+        <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3 border-t border-[var(--line)] bg-[var(--bg)]/50">
           <button
             type="button"
             onClick={onCancel}
@@ -124,15 +126,42 @@ export function SendConfirmModal({
           >
             Cancel
           </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={isSending}
-            className="px-3.5 py-1.5 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            <SendHorizontal className="w-3.5 h-3.5" />
-            <span>{isSending ? "Sending..." : "Confirm & Send"}</span>
-          </button>
+          {isGmail ? (
+            <>
+              {onSaveDraft && (
+                <button
+                  type="button"
+                  onClick={onSaveDraft}
+                  disabled={isSending}
+                  className="px-3.5 py-1.5 rounded-lg border border-[var(--line)] bg-[var(--pane)] hover:bg-[var(--selected)] text-[var(--ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  title="Save draft directly into Gmail without sending live"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[var(--ink-2)]" />
+                  <span>Save as Draft</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onConfirm}
+                disabled={isSending}
+                className="px-3.5 py-1.5 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                title="Send live email directly to recipient"
+              >
+                <SendHorizontal className="w-3.5 h-3.5" />
+                <span>{isSending ? "Sending..." : "Send Live"}</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={onConfirm}
+              disabled={isSending}
+              className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <SendHorizontal className="w-3.5 h-3.5" />
+              <span>{isSending ? "Sending..." : "Confirm & Send"}</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

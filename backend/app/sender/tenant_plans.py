@@ -68,9 +68,11 @@ def tenant_gmail(session: Session, action: ActionRow, body: str, key: str) -> Pl
     assert_addressee(session, action, msg)
     subject = thread_subject(msg.meta.get("subject"))
     plan = reply_plan(session, msg, to, subject, _checked_body(body, Channel.gmail), key)
+    force_send = (action.payload or {}).get("send_mode") == "send"
     return replace(
         plan,
         tenant_send=True,
+        force_send=force_send,
         case_id=action.case_id,
         company_id=action.company_id,
         attachment_ids=_attachment_ids(action),
@@ -83,11 +85,13 @@ def tenant_whatsapp(session: Session, action: ActionRow, body: str, now: datetim
     if not whatsapp_window_open(msg, now):
         raise SendBlockedError(WINDOW_CLOSED)
     payload = payloads.text(to, _checked_body(body, Channel.whatsapp))
+    force_send = (action.payload or {}).get("send_mode") == "send"
     return Plan(
         Channel.whatsapp,
         to,
         whatsapp=payload,
         tenant_send=True,
+        force_send=force_send,
         case_id=action.case_id,
         company_id=action.company_id,
         attachment_ids=_attachment_ids(action),
@@ -116,7 +120,7 @@ def tenant_refusal(plan: Plan, mode: OutboundMode | None, expected: str | None) 
     """Pure allowlist decision for a tenant plan: the mode re-read now and the recipient re-derived now."""
     if not plan.tenant_send:
         return "not a tenant send"
-    if mode is not OutboundMode.send:
+    if not plan.force_send and mode is not OutboundMode.send:
         return "outbound mode is not send: tenant replies are drafts only"
     if expected is None or plan.target != expected:
         return "recipient is not the case contact"
@@ -127,7 +131,7 @@ def assert_tenant(session: Session, company_id: UUID, plan: Plan) -> None:
     """Raise unless the company is in send mode *now* and the target is the contact re-derived from the DB *now*."""
     mode = session.scalar(select(Company.outbound_mode).where(Company.id == company_id))
     expected: str | None = None
-    if plan.tenant_send and mode is OutboundMode.send and plan.case_id is not None:
+    if plan.tenant_send and (plan.force_send or mode is OutboundMode.send) and plan.case_id is not None:
         _, expected = tenant_recipient(session, company_id, plan.case_id, plan.channel)
     reason = tenant_refusal(plan, mode, expected)
     if reason is not None:

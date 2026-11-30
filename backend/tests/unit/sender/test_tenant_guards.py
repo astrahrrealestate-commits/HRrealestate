@@ -41,6 +41,12 @@ def test_tenant_plan_outside_send_mode_is_refused(mode: OutboundMode | None) -> 
     assert tenant_refusal(GMAIL, mode, TENANT_MAIL) == "outbound mode is not send: tenant replies are drafts only"
 
 
+@pytest.mark.parametrize("mode", [OutboundMode.draft, None])
+def test_tenant_plan_with_force_send_bypasses_draft_mode(mode: OutboundMode | None) -> None:
+    forced = replace(GMAIL, force_send=True)
+    assert tenant_refusal(forced, mode, TENANT_MAIL) is None
+
+
 @pytest.mark.parametrize("expected", [None, "other@example.test", TENANT_MAIL.upper()])
 def test_target_must_equal_the_rederived_recipient(expected: str | None) -> None:
     assert tenant_refusal(GMAIL, OutboundMode.send, expected) == "recipient is not the case contact"

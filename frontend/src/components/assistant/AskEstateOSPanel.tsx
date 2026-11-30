@@ -490,7 +490,8 @@ export function AskEstateOSPanel({
     actionId?: string | null,
     caseId?: string | null,
     customChoice: "d1" | "d2" | "d3" | "ok" | "edit" | "rej" = "d1",
-    editedText?: string
+    editedText?: string,
+    sendMode?: "send" | "draft"
   ) => {
     setSendingCardId(cardId);
     setSendErrorCardIds((prev) => {
@@ -504,7 +505,7 @@ export function AskEstateOSPanel({
         throw new Error("No approval action or ticket ID available for this draft.");
       }
       const cleanId = targetId.startsWith("case-") ? targetId.replace("case-", "") : targetId;
-      const res = await approveInboxDraft(cleanId, customChoice, editedText);
+      const res = await approveInboxDraft(cleanId, customChoice, editedText, undefined, undefined, sendMode);
       if (res && res.status === "rejected") {
         throw new Error(res.message || "Approval was rejected by server.");
       }
@@ -2925,7 +2926,13 @@ export function AskEstateOSPanel({
           if (!pendingDraftConfirm) return;
           const target = pendingDraftConfirm;
           setPendingDraftConfirm(null);
-          await handleApproveDraft(target.cardStateKey, target.actionId, target.caseId, target.choiceKey, target.body);
+          await handleApproveDraft(target.cardStateKey, target.actionId, target.caseId, target.choiceKey, target.body, "send");
+        }}
+        onSaveDraft={async () => {
+          if (!pendingDraftConfirm) return;
+          const target = pendingDraftConfirm;
+          setPendingDraftConfirm(null);
+          await handleApproveDraft(target.cardStateKey, target.actionId, target.caseId, target.choiceKey, target.body, "draft");
         }}
         onCancel={() => setPendingDraftConfirm(null)}
       />

@@ -427,7 +427,8 @@ function InboxContent() {
     outboundChannel: "whatsapp" | "gmail",
     replyToMessageId?: string,
     forceManualReply = false,
-    attachmentIds?: string[]
+    attachmentIds?: string[],
+    sendMode?: "send" | "draft"
   ): Promise<boolean> => {
     if (notYetFresh()) return false;
     const targetThread = threads.find((t) => t.id === threadId);
@@ -448,14 +449,20 @@ function InboxContent() {
     const result = await approveOrReply({
       approve:
         hasPendingApproval && approvalId
-          ? () => approveInboxDraft(approvalId, "d1", draftText, effectiveMsg?.id, attachmentIds)
+          ? () => approveInboxDraft(approvalId, "d1", draftText, effectiveMsg?.id, attachmentIds, sendMode)
           : undefined,
-      reply: () => sendThreadReply(caseId, draftText, outboundChannel, effectiveMsg?.id, attachmentIds),
+      reply: () => sendThreadReply(caseId, draftText, outboundChannel, effectiveMsg?.id, attachmentIds, sendMode),
     });
 
     if (!result.ok || result.status === "rejected" || result.status === "held") {
       showToast(result.message || "Could not send reply.");
       return false;
+    }
+
+    if (sendMode === "draft") {
+      showToast("Draft saved to Gmail.");
+    } else if (outboundChannel === "gmail") {
+      showToast("Email dispatched live to recipient.");
     }
 
     const replyToObj = effectiveMsg
@@ -950,13 +957,13 @@ function InboxContent() {
             threadCount={filteredAndSortedThreads.length}
             isThreadsDrawerOpen={showThreadsDrawer}
             onToggleThreadsDrawer={() => setShowThreadsDrawer((v) => !v)}
-            onApproveDraft={(threadId, text, chan, replyToId, attachmentIds) =>
-              handleApproveDraft(threadId, text, chan, replyToId, false, attachmentIds)
+            onApproveDraft={(threadId, text, chan, replyToId, attachmentIds, sendMode) =>
+              handleApproveDraft(threadId, text, chan, replyToId, false, attachmentIds, sendMode)
             }
             onRejectDraft={handleRejectDraft}
-            onSendManualReply={(threadId, text, replyToId, attachmentIds) => {
+            onSendManualReply={(threadId, text, replyToId, attachmentIds, sendMode) => {
               const chan = activeThread?.channel === "gmail" ? "gmail" : "whatsapp";
-              return handleApproveDraft(threadId, text, chan, replyToId, true, attachmentIds);
+              return handleApproveDraft(threadId, text, chan, replyToId, true, attachmentIds, sendMode);
             }}
             onMarkDone={handleMarkDone}
             onSnooze={handleSnooze}
