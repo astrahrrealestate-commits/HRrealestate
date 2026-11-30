@@ -40,6 +40,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 
 interface InboxConversationViewProps {
   thread: InboxThread | null;
+  isLoading?: boolean;
   initialDraft?: string;
   onBack?: () => void;
   onApproveDraft?: (
@@ -72,6 +73,7 @@ interface InboxConversationViewProps {
 
 export function InboxConversationView({
   thread,
+  isLoading = false,
   initialDraft,
   onBack,
   onApproveDraft,
@@ -218,6 +220,59 @@ export function InboxConversationView({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onBack]);
 
+  if (isLoading) {
+    return (
+      <div className={cn("h-full flex flex-col bg-[var(--pane)] overflow-hidden", className)}>
+        {/* Loading Header */}
+        <div className="h-14 px-3 sm:px-4 border-b border-[var(--line)] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                aria-label="Back to inbox"
+                className="p-1.5 rounded-lg text-[var(--ink-2)] hover:bg-[var(--selected)] cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            )}
+            <div className="w-8 h-8 rounded-full bg-[var(--selected)]/60 animate-pulse shrink-0" />
+            <div className="space-y-1.5 min-w-0">
+              <div className="h-3.5 w-32 sm:w-44 bg-[var(--selected)]/70 rounded animate-pulse" />
+              <div className="h-2.5 w-48 sm:w-64 bg-[var(--selected)]/40 rounded animate-pulse" />
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="h-7 w-16 bg-[var(--selected)]/50 rounded-md animate-pulse hidden sm:block" />
+            <div className="h-7 w-7 bg-[var(--selected)]/50 rounded-md animate-pulse" />
+          </div>
+        </div>
+
+        {/* Loading Message Area */}
+        <div className="flex-1 p-4 sm:p-6 space-y-5 overflow-hidden">
+          <div className="flex items-start gap-3 max-w-xl">
+            <div className="w-8 h-8 rounded-full bg-[var(--selected)]/60 animate-pulse shrink-0" />
+            <div className="flex-1 space-y-2">
+              <div className="h-3 w-28 bg-[var(--selected)]/60 rounded animate-pulse" />
+              <div className="p-4 rounded-xl border border-[var(--line)] bg-[var(--bg)]/50 space-y-2.5">
+                <div className="h-3 w-full bg-[var(--selected)]/60 rounded animate-pulse" />
+                <div className="h-3 w-4/5 bg-[var(--selected)]/60 rounded animate-pulse" />
+                <div className="h-3 w-3/5 bg-[var(--selected)]/40 rounded animate-pulse" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Loading Bottom Composer placeholder */}
+        <div className="p-3 sm:p-4 border-t border-[var(--line)] shrink-0">
+          <div className="h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg)]/40 animate-pulse flex items-center px-4">
+            <span className="text-[12px] text-[var(--ink-3)] font-medium">Loading conversation...</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!thread) {
     return (
       <div
@@ -231,13 +286,23 @@ export function InboxConversationView({
         </div>
         <div className="space-y-1">
           <p className="text-[14px] font-semibold text-[var(--ink-2)]">No conversation selected</p>
-          <p className="text-[12px] text-[var(--ink-3)]">
+          <p className="text-[12px] text-[var(--ink-3)] hidden lg:block">
             Click a message on the left to open it, or press{" "}
             <kbd className="px-1.5 py-0.5 text-[10.5px] font-mono bg-[var(--pane)] border border-[var(--line)] rounded">j</kbd>{" "}
             /{" "}
             <kbd className="px-1.5 py-0.5 text-[10.5px] font-mono bg-[var(--pane)] border border-[var(--line)] rounded">k</kbd>{" "}
             to browse
           </p>
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="lg:hidden mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12.5px] font-medium text-[var(--ink)] bg-[var(--selected)]/70 hover:bg-[var(--selected)] cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to messages</span>
+            </button>
+          )}
         </div>
       </div>
     );

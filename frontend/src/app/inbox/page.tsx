@@ -942,6 +942,7 @@ function InboxContent() {
           <InboxConversationView
             canSend={() => !notYetFresh()}
             thread={activeThread}
+            isLoading={Boolean(selectedThreadId && !activeThread)}
             initialDraft={draftParam}
             onBack={() => handleSelectThread("")}
             showBackOnDesktop={layoutMode === "list"}
