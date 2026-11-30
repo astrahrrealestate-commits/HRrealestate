@@ -9,8 +9,9 @@ Tier = Literal["quality", "fast"]
 QUALITY_AGENTS: frozenset[str] = frozenset({"proposer", "super_agent_research"})
 # Astra's answers Harjot reads: the fast model and caps, but the same reasoning level as his drafts (ADR 0019).
 READ_BY_OWNER: frozenset[str] = frozenset({"concierge", "owner_qa", "doc_qa"})
-# Long inputs on the fast tier: they keep the long timeout (a deployment sets the short one to 30 s).
-SLOW_AGENTS: frozenset[str] = frozenset({"person_memory"})
+# Long inputs on the fast tier: they keep the long timeout (a deployment sets the short one to 30 s, and Gemini then
+# answers a scanned or long document with 504 Deadline expired).
+SLOW_AGENTS: frozenset[str] = frozenset({"person_memory", "doc_reader", "doc_ocr", "doc_classifier", "quote_reader"})
 
 
 def tier_of(agent_name: str) -> Tier:

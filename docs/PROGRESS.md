@@ -570,3 +570,8 @@ bidirectional translation controls onto the new unified Composer, and fixed what
 - [ ] Not checked against real data or in a browser
 - [ ] `make smoke` not run (port 5433 held by another project)
 - [ ] `next build` stops on Next.js's own security check for the pinned version (compile succeeds)
+- [x] Document readers (`doc_reader`, `doc_ocr`, `doc_classifier`, `quote_reader`) get the long timeout: stage allows 30 s and 337 reads in 7 days failed with 504
+- [x] `proposer/v16` published: closes routine matters, looks closer at large or risky ones, names what the files show and what differs; three golden cases
+- [x] `proposer/v16` pinned after a real-model eval above `v15` on every metric (ADR 0019); one run, drafts not yet judged by Harjot
+- [ ] Attachments that failed to read are not re-read yet
+- [x] Security audit of the draft changes: no blockers; fixed (a draft to another person is never replaced; only official legal pages vouch for a link, number or account; Harjot's own copies are not researched). Open ones are in `docs/standards/security.md`

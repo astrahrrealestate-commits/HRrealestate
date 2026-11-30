@@ -64,3 +64,19 @@ new minimum lengths, which favour `v15`. Earlier `v15` wordings failed more: pad
 deposit rules and a start day for a notice period; the last prompt rules target those. Still seen in `v15` and `v14`
 alike: the legal-letter case states the date of an earlier report (it is in the thread, which the judge cannot see) or
 assumes a planned inspection took place. Rollback: return `PROPOSER_V14` in `proposer_spec`.
+
+## `proposer/v16` pinned (2026-11-30)
+v16 closes routine matters at once, asks for the one thing missing, does not close large or risky ones, and names what
+the files show. Real `gemini-3.8-flash`, 22 dossier cases (three new; the large quote and the differing invoice now
+fail when closed or left without a note for Harjot), one run each of the final prompt:
+
+| metric | v15 | v16 |
+|---|---|---|
+| hard pass | 0.86 | 0.95 |
+| judge pass | 0.86 | 0.91 |
+| generic rate / escalation | 0.00 / 1.00 | 0.00 / 1.00 |
+| median words | 96.5 | 96 |
+
+One run per version and runs vary by a few cases, so read it as "no worse", not as proof. v16's misses: a lease
+question that ends without a next step, a works request that does not mention the residents, and a legal letter citing
+10 November (the thread line's date, which the judge does not see). Rollback: return `PROPOSER_V15` in `proposer_spec`.

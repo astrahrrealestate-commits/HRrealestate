@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from sqlalchemy import select
@@ -18,6 +19,7 @@ from app.llm.agents.proposer import Contractor, Persona, ProposerContext
 from app.llm.embeddings import TextEmbedder
 from app.pipeline.dossier import Dossier, build_dossier
 from app.pipeline.dossier_render import render_dossier
+from app.pipeline.draft_research import LEGAL_DOMAINS
 
 
 @dataclass(frozen=True)
@@ -80,13 +82,19 @@ def _message_ids(d: Dossier) -> tuple[UUID, ...]:
     return tuple(dict.fromkeys([*(line.message_id for line in lines), *d.extra_message_ids]))
 
 
+def _official(url: str) -> bool:
+    """A page on the official legal sources: only those may vouch for a link, number or account in a draft."""
+    host = urlsplit(url).hostname or ""
+    return any(host == domain or host.endswith(f".{domain}") for domain in LEGAL_DOMAINS)
+
+
 def _dossier_source(d: Dossier) -> str:
     """Verified dossier content for the output guard; flagged, owner-copy and memory text are left out."""
     thread_lines = (*d.thread, *d.sender_history, *d.older_mail)
     lines = [line.text for line in thread_lines if not line.flagged and not line.owner_copy]
     atts = [a.text for a in d.attachments if not a.flagged]
     docs = [p.text for p in (*d.documents, *d.references)]
-    research = [part for f in d.research for part in (f.url, f.answer)]
+    research = [part for f in d.research if _official(f.url) for part in (f.url, f.answer)]
     quote = [d.quote] if d.quote else []
     return "\n".join([*lines, *atts, *docs, *research, *quote, *d.tenancy, *d.owner_rules])
 

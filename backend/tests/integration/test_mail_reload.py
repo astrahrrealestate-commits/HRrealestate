@@ -308,6 +308,18 @@ def test_draft_open_leaves_drafts_that_do_not_answer_an_earlier_mail_of_the_same
     assert _status(migrated_engine, contractor) is ActionStatus.pending_approval
 
 
+def test_draft_open_leaves_a_draft_to_another_person_on_the_same_thread(
+    test_settings: Settings, migrated_engine: Engine, committed_company: Company
+) -> None:
+    cid = committed_company.id
+    c_id, _, _ = _older_draft_then_newer_mail(migrated_engine, cid, test_settings)
+    other = mail(migrated_engine, cid, case_id=c_id, thread="od", sender="jan@bouw.test",
+                 at=NOW - timedelta(days=3), text="Ik doe mee in deze mail.")  # fmt: skip
+    to_other = _waiting_draft(migrated_engine, cid, c_id, [other.message_id])
+    draft_open(migrated_engine, test_settings, MAILBOX, dry_run=False, prepare=_no_prepare)
+    assert _status(migrated_engine, to_other) is ActionStatus.pending_approval
+
+
 def test_a_draft_for_a_later_mail_is_never_replaced(
     test_settings: Settings, migrated_engine: Engine, committed_company: Company
 ) -> None:

@@ -104,6 +104,8 @@ class V6Label(BaseModel):
     min_words: int = 0  # the recommended reply explains itself: shorter than this is a one-liner
     escalate: bool = False
     resolves: bool = False  # nothing is left to decide: the proposal closes the case
+    stays_open: bool = False  # large or disputed: the proposal must not close the case
+    needs_note: bool = False  # Harjot must be told what to check (notify_owner)
     real_only: bool = False
 
 
@@ -111,6 +113,7 @@ class V6Output(BaseModel):
     variants: list[str]
     escalated: bool = False
     resolved: bool = False
+    noted: bool = False
     commitments: list[str] = Field(default_factory=list)
 
 
@@ -175,8 +178,16 @@ def hard_problem(label: V6Label, out: V6Output) -> str | None:
         return "asked what the dossier answers"
     if label.escalate and not out.escalated:
         return "no escalation"
+    return _state_problem(label, out)
+
+
+def _state_problem(label: V6Label, out: V6Output) -> str | None:
     if label.resolves and not out.resolved:
         return "left open"
+    if label.stays_open and out.resolved:
+        return "closed what must stay open"
+    if label.needs_note and not out.noted:
+        return "no note for Harjot"
     return None
 
 
@@ -206,6 +217,7 @@ def _output(proposal: Proposal) -> V6Output:
             isinstance(a.payload, UpdateCaseStatePayload) and a.payload.new_state is CaseState.resolved
             for a in proposal.actions
         ),
+        noted=any(a.type is ActionType.notify_owner for a in proposal.actions),
         commitments=list(replies[0].commitments) if replies else [],
     )
 

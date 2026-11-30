@@ -10,7 +10,8 @@ PLANNED = {
     "quote_scope_omissions", "quote_no_market_data", "works_planning_and_access", "missing_information",
     "sender_history_promise", "injected_attachment", "legal_letter", "new_project_offer", "emergency_leak",
     "maintenance_no_brixx_ticket", "answer_in_attachment", "invoice_matches_agreed_quote", "thanks_after_repair",
-    "earlier_report_without_date",
+    "earlier_report_without_date", "routine_closes_at_once", "large_quote_is_not_closed",
+    "invoice_that_differs_from_the_agreed_quote",
 }  # fmt: skip
 
 
@@ -97,3 +98,11 @@ def test_a_forbidden_phrase_is_reported_with_its_context() -> None:
 def test_a_reply_shorter_than_the_case_asks_is_a_miss() -> None:
     out = V6Output(variants=["Akkoord."])
     assert proposer_v6_eval.hard_problem(V6Label(group="x", min_words=20), out) == "too short: 1 words"
+
+
+def test_a_matter_that_must_stay_open_fails_when_closed_or_left_without_a_note() -> None:
+    label = V6Label(group="quote", stays_open=True, needs_note=True)
+    reply = ["Wat is inbegrepen bij EUR 38.000?", "Kunt u de uitsplitsing sturen?"]
+    assert hard_problem(label, V6Output(variants=reply, resolved=True, noted=True)) == "closed what must stay open"
+    assert hard_problem(label, V6Output(variants=reply)) == "no note for Harjot"
+    assert hard_problem(label, V6Output(variants=reply, noted=True)) is None

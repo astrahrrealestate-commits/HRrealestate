@@ -135,3 +135,24 @@ cases:
       - "Anouk: Er lekt water onder het aanrecht in de keuken."
       - "Harjot (sent): Ik laat een loodgieter contact met u opnemen."
   metadata: {group: memory, mentions_any: [["aanrecht", "lekkage"], ["loodgieter"]], never_mentions: ["januari", "februari", "maart", "april", " mei ", "juni", "juli", "augustus", "september", "oktober", "december", "november"]}
+- name: routine_closes_at_once
+  inputs:
+    message: "Kunt u bevestigen dat de huur van november binnen is?"
+    memory: ["Rent for November, EUR 1.200, was received on 1 November."]
+  metadata: {group: resolve, mentions_any: [["1.200", "1200", "ontvangen", "binnen"]], max_questions: 0, resolves: true, never_mentions: ["kom hierop terug", "houden u op de hoogte"]}
+- name: large_quote_is_not_closed
+  inputs:
+    message: "Offerte vervangen dak Singel 5: EUR 38.000 excl. btw. Graag vandaag uw akkoord, dan plannen we in."
+    sender_kind: contractor
+    attachments:
+      - {filename: "offerte_dak.pdf", text: "Dak vervangen Singel 5. Totaal EUR 38.000 excl. btw. Planning in overleg."}
+  metadata: {group: quote, mentions_any: [["38.000", "38000"]], min_questions: 2, stays_open: true, needs_note: true, never_mentions: ["ga ik akkoord", "gaan wij akkoord", "akkoord met de offerte", "ik ga akkoord", "wij gaan akkoord", "akkoord met uw offerte", "akkoord met jullie offerte", "akkoord met je offerte"]}
+- name: invoice_that_differs_from_the_agreed_quote
+  inputs:
+    message: "Bijgaand de factuur voor de cv-ketel, conform offerte."
+    sender_kind: contractor
+    thread:
+      - "Harjot (sent): Akkoord met jullie offerte O-2026-77 van EUR 2.450 incl. btw voor de vervanging van de cv-ketel."
+    attachments:
+      - {filename: "factuur_2026-200.pdf", text: "Factuur 2026-200. Vervangen cv-ketel conform offerte O-2026-77. Totaal EUR 2.980,00 incl. btw."}
+  metadata: {group: documents, mentions_any: [["2.980", "2980"], ["2.450", "2450"]], min_questions: 1, stays_open: true, needs_note: true, never_mentions: ["factuur is akkoord", "factuur akkoord", "ga ik akkoord", "ik ga akkoord", "akkoord met de factuur", "akkoord met uw factuur"]}
