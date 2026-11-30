@@ -160,6 +160,7 @@ class TurnReplayItem(BaseModel):
     cards: list[AssistantCardData] = Field(default_factory=list)
     actions: list[ActionButtonData] = Field(default_factory=list)
     suggestedPrompts: list[str] = Field(default_factory=list)
+    sources: list[Source] = Field(default_factory=list)
 
 
 class ConversationDetailResponse(BaseModel):
@@ -2863,6 +2864,7 @@ def get_conversation_detail(
             actions_raw = res_dict.get("actions") or []
             steps_raw = res_dict.get("steps") or []
             prompts_raw = res_dict.get("suggestedPrompts") or []
+            sources_raw = res_dict.get("sources") or []
 
             replay_items.append(
                 TurnReplayItem(
@@ -2876,6 +2878,7 @@ def get_conversation_detail(
                     cards=[AssistantCardData.model_validate(card_it) for card_it in cards_raw] if cards_raw else [],
                     actions=[ActionButtonData.model_validate(act_it) for act_it in actions_raw] if actions_raw else [],
                     suggestedPrompts=prompts_raw,
+                    sources=[Source.model_validate(s) for s in sources_raw if s],
                 )
             )
 

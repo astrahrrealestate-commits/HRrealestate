@@ -89,9 +89,12 @@ def persist(
         if decision.verdict is Verdict.drop:
             continue
         a = decision.action
+        payload = a.payload.model_dump(mode="json")
+        if loaded.sources:
+            payload["sources"] = list(loaded.sources)
         row = ActionRow(
             company_id=loaded.company_id, case_id=loaded.ctx.case_id, type=a.type,
-            payload=a.payload.model_dump(mode="json"), rationale=rationale(a, loaded), context_ref=[message_id],
+            payload=payload, rationale=rationale(a, loaded), context_ref=[message_id],
             draft_version=1, status=_STATUS[decision.verdict], prompt_version=proposer_spec(loaded.ctx).prompt.version,
         )  # fmt: skip
         stamp_persona(row, a.payload, loaded.ctx.persona)

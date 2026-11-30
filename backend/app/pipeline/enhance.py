@@ -398,12 +398,13 @@ def enhance_draft(
     )
     saved = redraft.persist_decision(engine, req, guided_loaded, decision)
     commitments = tuple(getattr(decision.action.payload, "commitments", ()) or ())
+    all_sources = tuple(dict.fromkeys([*sources_used, *base_loaded.sources]))
     if saved.revision is None:
         return EnhanceResult(
             ok=False,
             variants=saved.variants,
             commitments=commitments,
-            sources_used=sources_used,
+            sources_used=all_sources,
             problem=saved.problem or redraft.NO_DRAFT,
         )
     return EnhanceResult(
@@ -412,5 +413,5 @@ def enhance_draft(
         commitments=commitments,
         approval_id=saved.revision.approval_id,
         draft_version=saved.revision.draft_version,
-        sources_used=sources_used,
+        sources_used=all_sources,
     )

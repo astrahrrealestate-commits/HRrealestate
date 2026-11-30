@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowRight, Loader2, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { DraftSourcesToggle } from "@/components/inbox/DraftSourcesToggle";
 
 function syncTextareaHeight(
   el: HTMLTextAreaElement | null,
@@ -172,18 +173,7 @@ export function EnhancePromptBar({
           )}
           {enhanceError && <span className="text-[11px] text-red-600 font-medium">{enhanceError}</span>}
           {!enhanceError && enhanceSources.length > 0 && (
-            <div className="flex items-center gap-1 flex-wrap">
-              <span className="text-[10.5px] text-[var(--ink-3,#94a3b8)] font-medium">Sources:</span>
-              {enhanceSources.slice(0, 3).map((src) => (
-                <span
-                  key={src}
-                  className="px-2 py-0.5 rounded-full bg-white dark:bg-[var(--pane,#ffffff)] border border-[var(--line,#e2e8f0)] text-[10px] text-[var(--ink-2,#475569)] truncate max-w-[150px]"
-                  title={src}
-                >
-                  {src}
-                </span>
-              ))}
-            </div>
+            <DraftSourcesToggle sources={enhanceSources} className="shrink-0" />
           )}
           {lastEnhance && currentText === lastEnhance.to && (
             <button

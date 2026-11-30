@@ -251,7 +251,11 @@ def _commitments_for_variant(raw_commitments: list[str], variant_idx: int) -> li
 
 
 def _build_drafts(
-    reply_action: ActionRow | None, sender_name: str
+    reply_action: ActionRow | None,
+    sender_name: str,
+    attachments: list[dict[str, Any]] | None = None,
+    case_brixx_ref: str | None = None,
+    msg_count: int = 0,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
     gmail_drafts: list[dict[str, Any]] = []
     whatsapp_drafts: list[dict[str, Any]] = []
@@ -266,6 +270,19 @@ def _build_drafts(
             }
         variants = (reply_action.payload.get("body_variants") or [])[:2]
         raw_commitments = [str(c) for c in reply_action.payload.get("commitments") or []]
+        raw_sources = [str(s) for s in reply_action.payload.get("sources") or []]
+        if not raw_sources:
+            inferred: list[str] = []
+            if attachments:
+                for att in attachments:
+                    fn = att.get("filename") or att.get("name")
+                    if fn:
+                        inferred.append(f"Document: {fn}")
+            if msg_count > 1:
+                inferred.append(f"Email thread: {msg_count - 1} prior messages")
+            if case_brixx_ref:
+                inferred.append(f"Linked ticket: BRIXX-{case_brixx_ref}")
+            raw_sources = inferred
         if not variants and reply_action.payload.get("text"):
             variants = [reply_action.payload["text"]]
         elif not variants and reply_action.payload.get("body"):
@@ -280,6 +297,7 @@ def _build_drafts(
                     "channel": "gmail",
                     "text": text,
                     "commitments": commitments,  # every promise the draft makes, shown next to Approve (M13)
+                    "sources": raw_sources,
                 }
             )
             whatsapp_drafts.append(
@@ -289,6 +307,7 @@ def _build_drafts(
                     "channel": "whatsapp",
                     "text": text,
                     "commitments": commitments,  # every promise the draft makes, shown next to Approve (M13)
+                    "sources": raw_sources,
                 }
             )
 
@@ -443,7 +462,6 @@ def _assemble_thread(
     # A draft's text is offered only while an approval waits for it. One without (paused before the rules checked its
     # links and account numbers, or already decided) would be sent as a typed reply by one click.
     waiting = reply_action if approval is not None and approval.status is ApprovalStatus.pending else None
-    gmail_drafts, whatsapp_drafts, draft_persona = _build_drafts(waiting, prep.sender_name)
 
     sent_dt = prep.latest_msg.sent_at or now_dt
     if sent_dt.tzinfo is None:
@@ -475,6 +493,14 @@ def _assemble_thread(
             }
             attachments_map[att.message_id].append(att_item)
             all_thread_attachments.append(att_item)
+
+    gmail_drafts, whatsapp_drafts, draft_persona = _build_drafts(
+        waiting,
+        prep.sender_name,
+        attachments=all_thread_attachments,
+        case_brixx_ref=case.brixx_ref,
+        msg_count=len(messages),
+    )
 
     owner_email = get_settings().owner_email or "owner@estateos.com"
     msgs_data: list[dict[str, Any]] = []

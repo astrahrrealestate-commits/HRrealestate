@@ -12,6 +12,7 @@ import { DraftPersona } from "@/types/inbox";
 import { createGmailDraft, enhanceThreadDraft, translateText, uploadThreadAttachment, UploadedThreadAttachment } from "@/lib/api";
 import { TranslationToggle } from "@/components/inbox/TranslationToggle";
 import { DraftCommitments } from "@/components/inbox/DraftCommitments";
+import { DraftSourcesToggle } from "@/components/inbox/DraftSourcesToggle";
 import { SendConfirmModal } from "@/components/common/SendConfirmModal";
 import { formatClock } from "@/lib/clock";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
@@ -372,19 +373,8 @@ export function Composer({
               </>
             )}
             {enhanceError && <span className="text-[11px] text-red-600 font-medium">{enhanceError}</span>}
-            {!enhanceError && enhanceSources.length > 0 && (
-              <div className="flex items-center gap-1 flex-wrap">
-                <span className="text-[10.5px] text-[var(--ink-3)] font-medium">Sources:</span>
-                {enhanceSources.slice(0, 3).map((src) => (
-                  <span
-                    key={src}
-                    className="px-2 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--line)] text-[10px] text-[var(--ink-2)] truncate max-w-[150px]"
-                    title={src}
-                  >
-                    {src}
-                  </span>
-                ))}
-              </div>
+            {!enhanceError && currentSources.length > 0 && (
+              <DraftSourcesToggle sources={currentSources} />
             )}
             {lastEnhance && content === lastEnhance.to && (
               <button
@@ -650,6 +640,18 @@ export function Composer({
   const isMobileDraftsOpen = hasDraft && expandedDraftThreadKey === key;
   const activeDraft = effectiveDrafts.find((d, idx) => getDraftKey(d, idx) === selectedDraftId) ?? effectiveDrafts[0];
   const activeCommitments = hasDraft ? (activeDraft?.commitments ?? []) : [];
+  const currentSources = React.useMemo(() => {
+    if (enhanceSources && enhanceSources.length > 0) {
+      return enhanceSources;
+    }
+    if (activeDraft?.sources && activeDraft.sources.length > 0) {
+      return activeDraft.sources;
+    }
+    for (const d of effectiveDrafts) {
+      if (d.sources && d.sources.length > 0) return d.sources;
+    }
+    return [];
+  }, [enhanceSources, activeDraft, effectiveDrafts]);
 
   // Auto-grow and auto-shrink all inline reply boxes smoothly with content (Gmail-style inline sizing).
   useEffect(() => {
@@ -838,6 +840,9 @@ export function Composer({
                   </div>
                 )}
                 <DraftCommitments commitments={activeCommitments} />
+                {hasDraft && (
+                  <DraftSourcesToggle sources={currentSources} />
+                )}
               </div>
             )}
 
@@ -1344,6 +1349,11 @@ export function Composer({
 
               {/* Click-to-open floating Commitments pill */}
               <DraftCommitments commitments={activeCommitments} />
+
+              {/* Single unified See sources button for latest drafted message */}
+              {hasDraft && (
+                <DraftSourcesToggle sources={currentSources} />
+              )}
             </div>
 
             <div className="flex items-center gap-1 shrink-0">

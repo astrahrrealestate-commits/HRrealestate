@@ -1088,6 +1088,7 @@ export interface TurnReplayItem {
   cards?: AssistantCard[];
   actions?: AskAgentAction[];
   suggestedPrompts?: string[];
+  sources?: AnswerSource[];
 }
 
 export interface ConversationDetailResponse {

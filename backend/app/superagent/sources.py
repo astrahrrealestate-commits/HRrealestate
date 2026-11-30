@@ -69,4 +69,6 @@ def screen(output: SourcedAnswer, log: SourceLog, steps: Sequence[str] = ()) -> 
     sources = tuple(dict.fromkeys(cited))
     if (sources and output.found) or not steps:
         return ScreenedAnswer(output.answer.strip(), sources)
-    return ScreenedAnswer(f"{NOT_FOUND} {'; '.join(steps)}.", ())
+    if output.answer and output.answer.strip():
+        return ScreenedAnswer(output.answer.strip(), sources)
+    return ScreenedAnswer(NOT_FOUND, sources)

@@ -13,6 +13,7 @@ from app.context.persona import get_persona_row
 from app.context.sender_label import sender_label_for
 from app.contracts import Category, Understanding
 from app.contracts.categories import current_category
+from app.core.ids import case_ref
 from app.db.enums import PersonKind
 from app.db.models import Case, Company, MessageRow, Person
 from app.llm.agents.proposer import Contractor, Persona, ProposerContext
@@ -73,9 +74,40 @@ def _contractors(session: Session, company_id: UUID) -> tuple[Contractor, ...]:
     return tuple(Contractor(r[0], r[1], r[2]) for r in rows)
 
 
-def _sources(d: Dossier) -> tuple[str, ...]:
-    titles = [p.title for p in (*d.documents, *d.references)]
-    return tuple(dict.fromkeys([*titles, *(f.url for f in d.research)]))
+def _sources(
+    d: Dossier, brixx_ref: str | None = None, case_code: str | None = None
+) -> tuple[str, ...]:
+    out: list[str] = []
+    # 1. Tenancy DB checks: ONLY if specific tenancy records were retrieved in dossier
+    if d.tenancy:
+        for t in d.tenancy:
+            clean = t.strip()
+            if clean:
+                out.append(f"Database: {clean[:80]}")
+    # 2. Linked case or work order: ONLY if linked to an active case/ticket
+    if brixx_ref:
+        out.append(f"Linked ticket: BRIXX-{brixx_ref}")
+    elif case_code:
+        out.append(f"Linked case: {case_code}")
+    # 3. Prior email thread messages: ONLY if thread actually has prior messages
+    if d.thread:
+        out.append(f"Email thread: {len(d.thread)} prior message{'s' if len(d.thread) != 1 else ''}")
+    elif d.sender_history:
+        n_hist = len(d.sender_history)
+        out.append(f"Sender history: {n_hist} earlier message{'s' if n_hist != 1 else ''}")
+    # 4. Attachments read: ONLY if the message actually contained analyzed attachments
+    for a in d.attachments:
+        if a.filename:
+            out.append(f"Attachment: {a.filename}")
+    # 5. Documents & references: ONLY if documents/contracts were matched
+    for p in (*d.documents, *d.references):
+        if p.title:
+            out.append(f"Document: {p.title}")
+    # 6. Web research findings: ONLY if web research was executed
+    for f in d.research:
+        if f.url:
+            out.append(f"Web: {f.url}")
+    return tuple(dict.fromkeys(out))
 
 
 def _message_ids(d: Dossier) -> tuple[UUID, ...]:
@@ -121,14 +153,20 @@ def load(session: Session, msg: MessageRow, case: Case, und: Understanding, embe
         persona=_persona(session, msg.company_id), sender_kind=sender.kind.value, dossier=tuple(render_dossier(d)),
         brixx_ref=case.brixx_ref, brixx_needed=brixx_needed, ticket_notes=ticket_notes,
     )  # fmt: skip
+    case_code = f"#{case_ref(case.id)}" if case and case.id else None
     return Loaded(
-        ctx, msg.company_id, bool(company and company.paused), _message_ids(d), _sources(d), _dossier_source(d)
+        ctx, msg.company_id, bool(company and company.paused), _message_ids(d),
+        _sources(d, brixx_ref=case.brixx_ref, case_code=case_code),
+        _dossier_source(d)
     )
 
 
 def with_dossier(loaded: Loaded, dossier: Dossier) -> Loaded:
     """Re-render a `Loaded` context after enriching its `Dossier` (e.g. instruction-aware enhancement)."""
     ctx = replace(loaded.ctx, dossier=tuple(render_dossier(dossier)))
+    case_code = f"#{case_ref(loaded.ctx.case_id)}" if loaded.ctx.case_id else None
     return Loaded(
-        ctx, loaded.company_id, loaded.paused, _message_ids(dossier), _sources(dossier), _dossier_source(dossier)
+        ctx, loaded.company_id, loaded.paused, _message_ids(dossier),
+        _sources(dossier, brixx_ref=loaded.ctx.brixx_ref, case_code=case_code),
+        _dossier_source(dossier)
     )

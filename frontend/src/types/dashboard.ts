@@ -18,6 +18,7 @@ export interface DraftOption {
   englishMeaning?: string; // cached English of a Dutch draft
   dutchMeaning?: string; // cached Dutch of an English draft
   commitments?: string[]; // promises made in this reply, shown above Approve
+  sources?: string[]; // sources/research used for drafting this message
 }
 
 export interface MultiPartyDrafts {

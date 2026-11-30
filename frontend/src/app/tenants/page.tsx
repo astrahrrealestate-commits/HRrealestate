@@ -61,6 +61,7 @@ import type { SavedContact } from "@/lib/contactsWriteApi";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { FlagUK, FlagNL } from "@/components/ui/FlagIcons";
 import { EnhancePromptBar } from "@/components/common/EnhancePromptBar";
+import { DraftSourcesToggle } from "@/components/inbox/DraftSourcesToggle";
 import { SHOWN_CATEGORIES } from "@/lib/categoryLabels";
 import { useCachedState } from "@/hooks/useCachedState";
 import { forgetView, readView, writeView } from "@/lib/viewCache";
@@ -304,6 +305,7 @@ function TenantsContent() {
   const [voiceTarget, setVoiceTarget] = useState<"whatsapp" | "whatsapp-prompt" | "email" | "email-prompt" | null>(null);
   const voiceTargetRef = useRef<"whatsapp" | "whatsapp-prompt" | "email" | "email-prompt" | null>(null);
   const [emailEnhancePrompt, setEmailEnhancePrompt] = useState("");
+  const [emailSourcesByEmailId, setEmailSourcesByEmailId] = useState<Record<string, string[]>>({});
   const [whatsappEnhancePrompt, setWhatsappEnhancePrompt] = useState("");
   const [emailVoiceFocus, setEmailVoiceFocus] = useState<"draft" | "prompt">("draft");
   const emailVoiceFocusRef = useRef<"draft" | "prompt">("draft");
@@ -1531,9 +1533,14 @@ function TenantsContent() {
                           {/* AI Draft Reply (Unified Clean Composer) */}
                           <div className="mt-2 pt-4 border-t border-[#e2e8f0] space-y-2.5">
                             <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111215]">
-                                <Sparkles className="w-3.5 h-3.5 text-[#1a73e8]" />
-                                <span>AI Draft Reply</span>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111215]">
+                                  <Sparkles className="w-3.5 h-3.5 text-[#1a73e8]" />
+                                  <span>AI Draft Reply</span>
+                                </div>
+                                <DraftSourcesToggle
+                                  sources={emailSourcesByEmailId[activeOpenEmail.id]}
+                                />
                               </div>
 
                               {activeOpenEmail.draftVariants && activeOpenEmail.draftVariants.length > 0 ? (
@@ -1605,9 +1612,16 @@ function TenantsContent() {
                                       [activeOpenEmail.id]: newText,
                                     }))
                                   }
-                                  onEnhanceApi={(instruction, currentText) =>
-                                    enhanceContactEmailDraft(activeContact.id, activeOpenEmail.id, instruction, currentText)
-                                  }
+                                  onEnhanceApi={async (instruction, currentText) => {
+                                    const res = await enhanceContactEmailDraft(activeContact.id, activeOpenEmail.id, instruction, currentText);
+                                    if (res.sourcesUsed && res.sourcesUsed.length > 0) {
+                                      setEmailSourcesByEmailId((prev) => ({
+                                        ...prev,
+                                        [activeOpenEmail.id]: res.sourcesUsed!,
+                                      }));
+                                    }
+                                    return res;
+                                  }}
                                   placeholder="Enhance email draft (e.g. shorter, check lease, more formal)..."
                                 />
                               )}

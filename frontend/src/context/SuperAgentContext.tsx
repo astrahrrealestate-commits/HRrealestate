@@ -139,6 +139,7 @@ export function SuperAgentProvider({ children }: { children: React.ReactNode }) 
             timestamp: t.timestamp || "Just now",
             text: t.text,
             steps: t.steps,
+            sources: t.sources,
             previewCard: t.previewCard,
             previewCards:
               t.previewCards && t.previewCards.length > 0

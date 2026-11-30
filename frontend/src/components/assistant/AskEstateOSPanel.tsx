@@ -35,6 +35,12 @@ import {
   Pencil,
   Building2,
   CircleDollarSign,
+  Brain,
+  Database,
+  Globe,
+  ChevronDown,
+  ChevronUp,
+  Layers,
 } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -84,6 +90,14 @@ import { useLanguage } from "@/context/LanguageContext";
 import { FlagUK, FlagNL } from "@/components/ui/FlagIcons";
 import { BACKEND_BASE_URL, apiFetch } from "@/lib/backend";
 import { ResizeHandle, usePersistedPaneSize } from "@/components/ui/ResizableSplit";
+
+const THINKING_PHRASES = [
+  "Thinking...",
+  "Searching database...",
+  "Checking records & emails...",
+  "Analyzing documents...",
+  "Synthesizing answer...",
+];
 
 interface AskEstateOSPanelProps {
   isOpen?: boolean;
@@ -181,6 +195,28 @@ export function AskEstateOSPanel({
   const [sendingCardId, setSendingCardId] = useState<string | null>(null);
   const [liveStage, setLiveStage] = useState<string>("thinking");
   const [liveSteps, setLiveSteps] = useState<string[]>([]);
+  const [activeStageIdx, setActiveStageIdx] = useState(0);
+  const [expandedSourcesMsgIds, setExpandedSourcesMsgIds] = useState<Set<string>>(new Set());
+
+  const toggleSources = (msgId: string) => {
+    setExpandedSourcesMsgIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(msgId)) next.delete(msgId);
+      else next.add(msgId);
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (!isTyping) {
+      setActiveStageIdx(0);
+      return;
+    }
+    const interval = setInterval(() => {
+      setActiveStageIdx((prev) => (prev + 1) % THINKING_PHRASES.length);
+    }, 2000);
+    return () => clearInterval(interval);
+  }, [isTyping]);
   const [approvingCalendarId, setApprovingCalendarId] = useState<string | null>(null);
   const [calendarProblems, setCalendarProblems] = useState<Record<string, string>>({});
   const [approvedCalendarIds, setApprovedCalendarIds] = useState<Set<string>>(new Set());
@@ -1592,37 +1628,172 @@ export function AskEstateOSPanel({
     );
   };
 
-  const renderMessageSteps = (msg: AssistantMessage, cardDark: boolean) => {
+  const renderMessageSourcesAndLogic = (msg: AssistantMessage, cardDark: boolean) => {
+    if (msg.sender !== "assistant" || msg.id === "initial-msg") return null;
+
     const validSteps = filterValidSteps(msg.steps);
-    const chips = sourceChips(msg.sources);
-    if (validSteps.length === 0 && chips.length === 0) return null;
-    const chipClass = cn(
-      "inline-flex max-w-[16rem] items-center rounded-full border px-2 py-0.5 truncate",
-      cardDark ? "border-white/15 text-[#CBD5E1]" : "border-[#E5E7EB] text-[#374151]"
-    );
+    const sources = msg.sources || [];
+
+    const dbSources = sources.filter((s) => s.kind === "data");
+    const mailSources = sources.filter((s) => s.kind === "message");
+    const docSources = sources.filter((s) => s.kind === "document");
+    const webSources = sources.filter((s) => s.kind === "web");
+
+    const totalUsed = dbSources.length + mailSources.length + docSources.length + webSources.length;
+    if (totalUsed === 0) return null;
+
+    const isExpanded = expandedSourcesMsgIds.has(msg.id);
+
     return (
-      <div className={cn("mt-2 space-y-1 text-[11.5px]", cardDark ? "text-[#94A3B8]" : "text-[#4B5563]")}>
-        {validSteps.map((st, sIdx) => (
-          <div key={sIdx} className="flex items-center gap-2">
-            <Check className={cn("w-3.5 h-3.5 shrink-0", cardDark ? "text-emerald-300" : "text-emerald-600")} />
-            <span className="leading-tight">{st}</span>
-          </div>
-        ))}
-        {chips.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1.5 pt-1" aria-label="Sources">
-            <span className="font-medium">Sources:</span>
-            {chips.map((chip) =>
-              chip.href ? (
-                <a key={chip.key} href={chip.href} target="_blank" rel="noopener noreferrer"
-                  className={cn(chipClass, "underline-offset-2 hover:underline")} title={chip.label}>
-                  {chip.label}
-                </a>
-              ) : (
-                <span key={chip.key} className={chipClass} title={chip.label}>
-                  {chip.label}
-                </span>
-              )
+      <div className="mb-2 select-none">
+        {/* Small clean button on top */}
+        <button
+          type="button"
+          onClick={() => toggleSources(msg.id)}
+          className={cn(
+            "inline-flex items-center gap-1.5 text-[11px] font-semibold transition-colors cursor-pointer py-0.5",
+            cardDark
+              ? "text-zinc-300 hover:text-white"
+              : "text-zinc-700 hover:text-zinc-950"
+          )}
+        >
+          <Layers className="w-3.5 h-3.5 opacity-90 text-zinc-500 dark:text-zinc-400" />
+          <span>{totalUsed > 0 ? `See sources (${totalUsed})` : "See sources"}</span>
+          {isExpanded ? (
+            <ChevronUp className="w-3 h-3 opacity-80" />
+          ) : (
+            <ChevronDown className="w-3 h-3 opacity-80" />
+          )}
+        </button>
+
+        {/* Clean, high-contrast, structured list */}
+        {isExpanded && (
+          <div className="mt-1.5 pl-2.5 border-l-2 border-zinc-300 dark:border-zinc-600 space-y-1.5 text-[11.5px] py-1 text-zinc-800 dark:text-zinc-200">
+            {dbSources.length > 0 && (
+              <div className="flex items-start gap-1.5">
+                <Database className="w-3.5 h-3.5 mt-0.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                <div className="leading-snug">
+                  <span className="font-semibold text-zinc-900 dark:text-zinc-100">Database: </span>
+                  {dbSources.map((s, idx) => (
+                    <span key={idx}>
+                      {s.href ? (
+                        <a href={s.href} target="_blank" rel="noopener noreferrer" className="underline hover:text-blue-600 dark:hover:text-blue-400 font-medium">
+                          {s.label}
+                        </a>
+                      ) : (
+                        s.label
+                      )}
+                      {idx < dbSources.length - 1 ? ", " : ""}
+                    </span>
+                  ))}
+                </div>
+              </div>
             )}
+
+            {mailSources.length > 0 && (
+              <div className="flex items-start gap-1.5">
+                <Mail className="w-3.5 h-3.5 mt-0.5 text-purple-600 dark:text-purple-400 shrink-0" />
+                <div className="leading-snug">
+                  <span className="font-semibold text-zinc-900 dark:text-zinc-100">Email: </span>
+                  {mailSources.map((s, idx) => (
+                    <span key={idx}>
+                      {s.href ? (
+                        <a href={s.href} className="underline hover:text-purple-600 dark:hover:text-purple-400 font-medium">
+                          {s.label}
+                        </a>
+                      ) : (
+                        s.label
+                      )}
+                      {idx < mailSources.length - 1 ? ", " : ""}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {docSources.length > 0 && (
+              <div className="flex items-start gap-1.5">
+                <FileText className="w-3.5 h-3.5 mt-0.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <div className="leading-snug">
+                  <span className="font-semibold text-zinc-900 dark:text-zinc-100">Documents: </span>
+                  {docSources.map((s, idx) => (
+                    <span key={idx}>
+                      {s.href ? (
+                        <a href={s.href} target="_blank" rel="noopener noreferrer" className="underline hover:text-emerald-600 dark:hover:text-emerald-400 font-medium">
+                          {s.label}
+                        </a>
+                      ) : (
+                        s.label
+                      )}
+                      {idx < docSources.length - 1 ? ", " : ""}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {webSources.length > 0 && (
+              <div className="flex items-start gap-1.5">
+                <Globe className="w-3.5 h-3.5 mt-0.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                <div className="leading-snug">
+                  <span className="font-semibold text-zinc-900 dark:text-zinc-100">Web: </span>
+                  {webSources.map((s, idx) => (
+                    <span key={idx}>
+                      {s.href ? (
+                        <a href={s.href} target="_blank" rel="noopener noreferrer" className="underline hover:text-sky-600 dark:hover:text-sky-400 font-medium">
+                          {s.label}
+                        </a>
+                      ) : (
+                        s.label
+                      )}
+                      {idx < webSources.length - 1 ? ", " : ""}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {validSteps.length > 0 && (
+              <div className="flex items-start gap-1.5 text-zinc-600 dark:text-zinc-400">
+                <Check className="w-3.5 h-3.5 mt-0.5 opacity-60 shrink-0" />
+                <div className="leading-snug">
+                  <span className="font-medium text-zinc-700 dark:text-zinc-300">Steps: </span>
+                  <span>{validSteps.join(" · ")}</span>
+                </div>
+              </div>
+            )}
+
+            {totalUsed === 0 && validSteps.length === 0 && (
+              <div className="text-zinc-500 dark:text-zinc-400">
+                Portfolio database (units, leases, tickets)
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderMessageSteps = renderMessageSourcesAndLogic;
+
+  const renderLiveThinking = () => {
+    if (!isTyping) return null;
+    const phrase = THINKING_PHRASES[activeStageIdx % THINKING_PHRASES.length];
+
+    return (
+      <div className="flex flex-col gap-1 py-1.5 px-0.5 select-none animate-in fade-in duration-200">
+        <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-400 dark:text-zinc-500 shrink-0" />
+          <span className="font-sans font-normal">{phrase}</span>
+        </div>
+        {liveSteps.length > 0 && (
+          <div className="ml-5 space-y-1 border-l border-zinc-200 dark:border-zinc-700/60 pl-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+            {liveSteps.map((s, idx) => (
+              <div key={idx} className="flex items-center gap-1.5">
+                <Check className="w-3 h-3 text-zinc-400 shrink-0" />
+                <span>{s}</span>
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -1856,7 +2027,9 @@ export function AskEstateOSPanel({
                       <span className="text-[10px] text-white/40 mt-1 px-1">{m.timestamp}</span>
                     </div>
                   ) : (
-                    <div className="mr-auto items-start flex flex-col w-full text-[13px] leading-relaxed space-y-2.5 select-text min-w-0">
+                    <div className="mr-auto items-start flex flex-col w-full text-[13px] leading-relaxed space-y-2 select-text min-w-0">
+                      {renderMessageSteps(m, true)}
+
                       <div
                         className="text-slate-100 leading-relaxed font-sans text-[13.5px] select-text whitespace-pre-line break-words [overflow-wrap:anywhere] min-w-0 max-w-full"
                         dangerouslySetInnerHTML={{
@@ -1867,7 +2040,6 @@ export function AskEstateOSPanel({
                         }}
                       />
 
-                      {renderMessageSteps(m, true)}
                       {renderPreviewCardsBlock(m, true, true)}
                       {renderMessageActions(m, true, true)}
 
@@ -1876,28 +2048,7 @@ export function AskEstateOSPanel({
                   )}
                 </div>
               ))}
-            {isTyping && (
-              <div className="flex flex-col gap-1.5 text-xs text-cyan-300 py-1.5">
-                <div className="flex items-center gap-2">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  <span>
-                    {liveStage === "researching"
-                      ? t("agent.researching", "Astra is researching...")
-                      : t("agent.thinking", "Astra is thinking...")}
-                  </span>
-                </div>
-                {liveSteps.length > 0 && (
-                  <div className="ml-5 space-y-1 border-l border-cyan-500/30 pl-2.5 text-[11px] text-slate-300">
-                    {liveSteps.map((s, idx) => (
-                      <div key={idx} className="flex items-center gap-1.5">
-                        <Check className="w-3 h-3 text-emerald-400 shrink-0" />
-                        <span>{s}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
+            {isTyping && renderLiveThinking()}
             <div ref={messagesEndRef} />
           </div>
         )}
@@ -2519,7 +2670,9 @@ export function AskEstateOSPanel({
                       </div>
                     ) : (
                       /* Assistant Message: Clean unboxed canvas (text flows freely, cards remain intact below) */
-                      <div className="w-full space-y-3 min-w-0 text-[13.5px] leading-relaxed">
+                      <div className="w-full space-y-2.5 min-w-0 text-[13.5px] leading-relaxed">
+                        {renderMessageSteps(msg, isDark)}
+
                         <div
                           className={cn(
                             "whitespace-pre-line leading-relaxed break-words [overflow-wrap:anywhere] min-w-0 max-w-full",
@@ -2583,7 +2736,6 @@ export function AskEstateOSPanel({
                           </div>
                         )}
 
-                        {renderMessageSteps(msg, isDark)}
                         {renderPreviewCardsBlock(msg, isDark, false)}
 
                       </div>
@@ -2614,29 +2766,8 @@ export function AskEstateOSPanel({
                   </div>
                 ))}
 
-                {/* Animated 3-dot Typing Indicator */}
-                {isTyping && (
-                  <div className="flex flex-col gap-1.5 py-2 px-1 w-full">
-                    <div className="flex items-center gap-2 text-xs text-[#64748b] dark:text-slate-300">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1a73e8] shrink-0" />
-                      <span>
-                        {liveStage === "researching"
-                          ? t("agent.researching", "Astra is researching...")
-                          : t("agent.thinking", "Astra is thinking...")}
-                      </span>
-                    </div>
-                    {liveSteps.length > 0 && (
-                      <div className="ml-5 space-y-1 border-l border-[#1a73e8]/30 pl-2.5 text-[11.5px] text-[#475569] dark:text-slate-400">
-                        {liveSteps.map((s, idx) => (
-                          <div key={idx} className="flex items-center gap-1.5">
-                            <Check className="w-3 h-3 text-emerald-500 shrink-0" />
-                            <span>{s}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
+                {/* Inline minimal thinking indicator (like Gemini / Antigravity) */}
+                {isTyping && renderLiveThinking()}
 
                 <div ref={messagesEndRef} />
               </div>

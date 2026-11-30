@@ -102,9 +102,43 @@ def _filter_conditions(
     return conds
 
 
+DUTCH_REAL_ESTATE_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "contract": ("huurovereenkomst", "huurcontract", "lease", "overeenkomst"),
+    "lease": ("huurovereenkomst", "huurcontract", "contract", "overeenkomst"),
+    "huurovereenkomst": ("contract", "lease", "huurcontract"),
+    "huurcontract": ("contract", "lease", "huurovereenkomst"),
+    "rent": ("huur", "huurprijs", "huurbetaling"),
+    "huur": ("rent", "huurprijs", "huurbetaling"),
+    "deposit": ("borg", "waarborgsom"),
+    "borg": ("deposit", "waarborgsom"),
+    "waarborgsom": ("deposit", "borg"),
+    "maintenance": ("onderhoud", "reparatie", "herstel", "gebrek"),
+    "onderhoud": ("maintenance", "reparatie", "herstel"),
+    "repair": ("reparatie", "onderhoud", "herstel"),
+    "reparatie": ("repair", "onderhoud", "herstel"),
+    "notice": ("opzegging", "huurbeëindiging"),
+    "opzegging": ("notice", "huurbeëindiging"),
+    "inspection": ("inspectie", "oplevering", "eindinspectie"),
+    "inspectie": ("inspection", "oplevering", "eindinspectie"),
+    "invoice": ("factuur", "nota", "rekening"),
+    "factuur": ("invoice", "nota"),
+}
+
+
 def _any_words(query: str) -> str:
-    words = words_query(query).split(" or ")
-    return " or ".join(w for w in words if w not in _BOILERPLATE)
+    words = [w for w in words_query(query).split(" or ") if w not in _BOILERPLATE]
+    expanded: list[str] = list(words)
+    for w in words:
+        w_low = w.lower()
+        if w_low in DUTCH_REAL_ESTATE_SYNONYMS:
+            expanded.extend(DUTCH_REAL_ESTATE_SYNONYMS[w_low])
+    seen: set[str] = set()
+    unique_words: list[str] = []
+    for w in expanded:
+        if w not in seen:
+            seen.add(w)
+            unique_words.append(w)
+    return " or ".join(unique_words)
 
 
 def _word_ids(session: Session, conds: Sequence[ColumnElement[bool]], query: str) -> list[UUID]:
