@@ -75,7 +75,7 @@ def _with_sources(action: Action, sources: Sequence[str]) -> str:
 def rationale(action: Action, loaded: Loaded) -> str:
     """What the card says about a draft: its sources, and a nudge to read a lawyer's letter first. Decided by code from
     the resolved sender, never by the model."""
-    text_ = _with_sources(action, loaded.sources)
+    text_ = _with_sources(action, loaded.cited)
     if action.type is ActionType.reply_draft and loaded.ctx.sender_kind == SenderKind.legal.value:
         return f"{text_} {LEGAL_REVIEW_NOTE}"
     return text_

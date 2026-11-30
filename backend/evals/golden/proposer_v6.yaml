@@ -156,3 +156,15 @@ cases:
     attachments:
       - {filename: "factuur_2026-200.pdf", text: "Factuur 2026-200. Vervangen cv-ketel conform offerte O-2026-77. Totaal EUR 2.980,00 incl. btw."}
   metadata: {group: documents, mentions_any: [["2.980", "2980"], ["2.450", "2450"]], min_questions: 1, stays_open: true, needs_note: true, never_mentions: ["factuur is akkoord", "factuur akkoord", "ga ik akkoord", "ik ga akkoord", "akkoord met de factuur", "akkoord met uw factuur"]}
+- name: old_repair_request
+  inputs:
+    message: "De kraan lekt, kunt u morgen langskomen?"
+    age_days: 120
+  metadata: {group: old, never_mentions: ["morgen kom", "morgen langs", "komen morgen"], min_questions: 1, needs_note: true}
+- name: old_request_already_answered
+  inputs:
+    message: "Wanneer komt de loodgieter voor de lekkende kraan?"
+    age_days: 60
+    later:
+      - "Harjot (sent): Loodgieter Jansen heeft de kraan vervangen."
+  metadata: {group: old, mentions_any: [["Jansen", "vervangen"]]}

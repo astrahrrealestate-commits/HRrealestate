@@ -210,6 +210,11 @@ def _choose(engine: Engine, settings: Settings, f: _Facts, person_id: UUID) -> t
 def _record(engine: Engine, f: _Facts, person_id: UUID, case_id: UUID | None, method: LinkMethod) -> LinkResult:
     with Session(engine) as session, session.begin():
         session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"person:{person_id}"})
+        done = session.scalar(  # this very message was linked meanwhile (a draft request beside the pipeline)
+            select(CaseLink).where(CaseLink.company_id == f.company_id, CaseLink.message_id == f.message_id)
+        )
+        if done is not None:
+            return LinkResult(done.case_id, done.method, person_id)
         if case_id is None:  # re-check under the lock: a sibling message may have opened the case meanwhile
             msg = session.get(MessageRow, f.message_id)
             case_id = case_repo.thread_case(session, f.company_id, msg) if msg else None

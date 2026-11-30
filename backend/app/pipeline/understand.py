@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import Engine, exists, or_, select
+from sqlalchemy import Engine, exists, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.context.message_origin import is_history
@@ -40,11 +40,17 @@ def settle_sender_role(und: Understanding, *, prompted: bool, scanner_flagged: b
     return und.model_copy(update={"sender_role": None})
 
 
-def understand_message(engine: Engine, settings: Settings, message_id: UUID) -> UUID | None:
-    """Triage an inbound message with Pydantic AI and record UnderstandingRow."""
+def understand_message(
+    engine: Engine, settings: Settings, message_id: UUID, *, record_failure: bool = True
+) -> UUID | None:
+    """Triage an inbound message with Pydantic AI and record UnderstandingRow.
+
+    A chats-only message (ADR 0015) is never read. `record_failure=False` (a read the owner asked for outside the
+    pipeline) leaves the pipeline status and attempts alone, so held mail stays held.
+    """
     with Session(engine) as session:
         msg = session.scalar(select(MessageRow).where(MessageRow.id == message_id))  # id from our own enqueue
-        if msg is None:
+        if msg is None or msg.pipeline_status is PipelineStatus.skipped:
             return None
         existing = session.scalar(
             select(UnderstandingRow.id).where(
@@ -113,6 +119,8 @@ def understand_message(engine: Engine, settings: Settings, message_id: UUID) -> 
         model_call_id = res.model_call_id
 
         with Session(engine) as session, session.begin():
+            # two reads of one message at once (a pipeline run and a draft request) write one row
+            session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"und:{message_id}"})
             row = session.scalar(
                 select(UnderstandingRow).where(
                     UnderstandingRow.company_id == company_id, UnderstandingRow.message_id == message_id
@@ -132,11 +140,13 @@ def understand_message(engine: Engine, settings: Settings, message_id: UUID) -> 
                 session.flush()
 
             msg_row = session.get(MessageRow, message_id)
-            if msg_row is not None and msg_row.pipeline_status is PipelineStatus.failed:  # a requeued run succeeded
+            if record_failure and msg_row is not None and msg_row.pipeline_status is PipelineStatus.failed:
                 msg_row.pipeline_status, msg_row.pipeline_error = PipelineStatus.pending, None
             return row.id
 
     except BudgetExceededError:  # wait, do not fail: the message stays pending; the tag keeps the sweep retrying it
+        if not record_failure:
+            raise
         with Session(engine) as session, session.begin():
             blocked = session.get(MessageRow, message_id)
             if blocked is not None:
@@ -144,6 +154,8 @@ def understand_message(engine: Engine, settings: Settings, message_id: UUID) -> 
         raise
     except AgentFailedError as exc:
         log.warning("pipeline.understand.failed", message_id=str(message_id), error=str(exc))
+        if not record_failure:
+            return None
         with Session(engine) as session, session.begin():
             msg_row = session.scalar(select(MessageRow).where(MessageRow.id == message_id))
             if msg_row is not None:

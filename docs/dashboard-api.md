@@ -101,7 +101,8 @@ Read (GET, cookie only):
 | `/brixx/status` | BRIXX mirror sync health, read from the sync state tables only (BRIXX is never called on a request): `{last_run{id, kind: incremental\|reconcile, status: running\|succeeded\|failed, started_at, finished_at, error}\|null, tables[{name, row_count, last_success_at, lag_seconds, drifted, last_error}], total_rows, stale}`. `last_run` is the newest run in any status. `stale` is true when no run succeeded within 3 x `brixx_sync_interval_minutes` (default 15, so 45 minutes) or none ever did. Tables are sorted by name; `row_count` (and `total_rows`, their sum) counts the rows written by each table's latest run, so an incremental run shows only changed rows, not the mirror size. `last_success_at`: every BRIXX change before it is mirrored (the start of the run that last completed the table; while a newer run is mid-table or the last attempt failed, the newest change applied); null before the first complete pass, and for tables without `UPDDATETIME` also while a run is mid-table or failing. `lag_seconds` is the age of `last_success_at`. `drifted`: BRIXX has columns the mirror lacks (their values are kept in `_extra`). `last_error` and `error` hold error class, table and page only (for example `BrixxAuthError table=PRG_RELATIE page=3`) |
 | `/agent/conversations/{id}` | `{id, turns[{id, text, status, plan, results, answer, created_at, updated_at, timings}]}`; `404` if not yours. `timings`: see [Turn timings](#turn-timings) |
 
-Writes (POST unless another method is shown, need the CSRF header; the decision writes share the 120/min limit):
+Writes (POST unless another method is shown, need the CSRF header; the decision writes share the 120/min limit; the drafting routes `POST /api/inbox/threads/{case_id}/enhance` and
+`POST /api/contacts/{contact_id}/…/{enhance,generate-drafts}` share 12/min per owner):
 
 | Route | Body | Success | Errors |
 |---|---|---|---|

@@ -88,7 +88,7 @@ the build when a route answers an anonymous caller without being listed as publi
 - attachments are scoped, and only pdf and common images render inline (nosniff always)
 - the contacts "send" routes no longer record sends that never happened; properties, tenants, the dashboard pulse and
   briefing, and contact facts come from the database instead of fabricated demo values
-- the Super Agent, inbox sync, translate and the approve/decide routes are rate limited per owner (`api/v1/session_limits.py`);
+- the Super Agent, inbox sync, translate, drafting (12/min) and the approve/decide routes are rate limited per owner (`api/v1/session_limits.py`);
 - local translation (ADR 0011): `POST /api/inbox/translate` is session + client-header guarded and limited to 30/min per
   owner; work per request is bounded (20000 characters accepted, 8000 translated, at most 80 sentences, batches of 32);
   the model files are pinned to a commit and SHA-256 checked at build; translations are tenant-scoped, display-only,

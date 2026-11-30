@@ -575,3 +575,27 @@ bidirectional translation controls onto the new unified Composer, and fixed what
 - [x] `proposer/v16` pinned after a real-model eval above `v15` on every metric (ADR 0019); one run, drafts not yet judged by Harjot
 - [ ] Attachments that failed to read are not re-read yet
 - [x] Security audit of the draft changes: no blockers; fixed (a draft to another person is never replaced; only official legal pages vouch for a link, number or account; Harjot's own copies are not researched). Open ones are in `docs/standards/security.md`
+
+## Drafting on old mail (2026-11-30)
+- [x] Imported and held mail is analysed when a draft or enhancement is asked for (`app/api/on_demand.py`, `enhance._analyse_if_new`)
+- [x] Enhance replies to incoming mail only; a draft being edited is refused before any model call
+- [x] Contacts drafts: only a draft still awaiting approval is reused; guidance is applied; canned WhatsApp replies removed
+- [x] The dossier proposer's `<case>` block carries today, the received date and the message's age
+- [x] Ticket references: need a digit, read from the new part of the mail only; status only for the case's own work order; no titles; a failed lookup says nothing; a quoted number never becomes the case's work order
+- [x] Browser timeout for contact draft generation 6 s -> 180 s
+- [x] `proposer/v16` restored to its published text; `proposer/v17` published (old-mail section, quoted-ticket rules), two old-mail golden cases
+- [x] Astra's grounding guard restored (an uncited answer after lookups is "not found"; the deadline answer names what was checked)
+- [x] Draft cards name documents and pages only again; the full labelled list stays in the payload for the sources popover
+Review and security findings fixed in the same change:
+- [x] Chats-only (`skipped`) WhatsApp messages and owner commands are never read on demand (ADR 0015)
+- [x] One understanding and one case when a draft request runs beside the pipeline; an on-demand read that fails leaves held mail held
+- [x] The contacts and tenants screens offer only a message's own draft that still waits for approval
+- [x] Drafting routes rate limited (12/min per owner), guidance and draft text bounded; lookups only on the owner's instruction and never for suspicious mail; at most 5 ticket references per mail
+
+Open:
+- [ ] `proposer/v16` (the default) has no instructions for old mail or quoted ticket numbers; those are in `v17`
+- [ ] The two "generate drafts" handlers in the contacts and tenants pages are never called
+- [ ] Attachments of held mail are not read before an on-demand draft
+- [ ] `actions.payload.sources` holds tenancy labels that `erase_person` does not scrub
+- [ ] A `contacts`-only profile can trigger a portfolio lookup through enhance guidance (ADR 0012)
+- [ ] Eval `proposer/v17` on a real model (no key on the dev machine on 2026-11-30), then make it the default in `proposer_spec`

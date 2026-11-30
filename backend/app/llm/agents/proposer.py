@@ -21,6 +21,7 @@ Harjot's rules leave open), closes settled cases, names unreadable attachments, 
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Literal
 from uuid import UUID
 
@@ -30,9 +31,9 @@ from app.llm.calls import AgentSpec
 from app.llm.prompts import LoadedPrompt
 from app.llm.render import data_block, escape
 
-ROLE_AWARE_PROMPTS = frozenset({"v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16"})
+ROLE_AWARE_PROMPTS = frozenset({"v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17"})
 # the dossier replaces <message>, <waiting> and <excerpts>
-DOSSIER_PROMPTS = frozenset({"v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16"})
+DOSSIER_PROMPTS = frozenset({"v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17"})
 MAX_PERSONA_CHARS = 8000  # the persona markdown's limit (a data block holds at most this many characters)
 
 
@@ -74,6 +75,8 @@ class ProposerContext:
     brixx_ref: str | None = None
     brixx_needed: bool = False  # a maintenance case with no BRIXX work order yet (a fact for v6, not an instruction)
     ticket_notes: Sequence[str] = ()  # verification of ticket references found in the message
+    today: date | None = None  # Harjot's local date, so old mail is not answered as if it just arrived
+    received: date | None = None  # when the message being answered was sent
     quality_feedback: str | None = None  # why the previous attempt was rejected (one retry, draft_quality)
 
     @property
@@ -194,6 +197,13 @@ PROPOSER_V16 = AgentSpec(  # v15 that closes routine matters, looks closer at la
     finalize=_unchanged,
     gemini_prompted=True,
 )
+PROPOSER_V17 = AgentSpec(  # v16 that knows how old the message is and handles quoted ticket numbers
+    name="proposer",
+    prompt=PromptRef(name="proposer", version="v17"),
+    output_type=Proposal,
+    finalize=_unchanged,
+    gemini_prompted=True,
+)
 MAX_GUIDANCE = 400  # the planner's `text` limit
 MAX_CURRENT_VARIANT = 1500
 
@@ -239,11 +249,21 @@ def _brixx(ctx: ProposerContext) -> str:
     return ("\n" + "\n".join(parts)) if parts else ""
 
 
+def _dated(ctx: ProposerContext, case: str) -> str:
+    """The `<case>` block with today and the message's age; unchanged when the dates are unknown."""
+    if ctx.today is None or ctx.received is None:
+        return case
+    age = (ctx.today - ctx.received).days
+    dates = f"today: {ctx.today}\nreceived: {ctx.received}\ndays_since_received: {age}"
+    return case.replace("\n</case>", f"\n{dates}\n</case>")
+
+
 def _dossier_prompt(ctx: ProposerContext, case: str, version: str) -> str:
     u = ctx.understanding
     data = f"Subject: {ctx.subject or '-'}\nIntent: {u.intent}\nCase summary: {ctx.case_summary or 'none'}{_brixx(ctx)}"
     feedback = [data_block("quality_feedback", ctx.quality_feedback)] if ctx.quality_feedback else []
     persona = [data_block("persona", ctx.persona.text, MAX_PERSONA_CHARS)] if ctx.persona else []
+    case = _dated(ctx, case)
     return "\n".join(
         [
             f"<mode>{ctx.mode}</mode>", case, *_sender_block(ctx, version), *persona, data_block("data", data),

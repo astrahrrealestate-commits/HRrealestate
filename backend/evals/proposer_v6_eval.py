@@ -92,6 +92,8 @@ class V6Input(BaseModel):
     quote_review: str | None = None
     research: list[Research] = Field(default_factory=list)
     memory: list[str] = Field(default_factory=list)  # commitments
+    age_days: int = 0  # how long ago the message arrived, as production tells the model
+    later: list[str] = Field(default_factory=list)  # "author: text" sent after the message
 
 
 class V6Label(BaseModel):
@@ -135,7 +137,8 @@ def dossier_blocks(i: V6Input) -> list[str]:
     memory = PersonMemory(summary="Contact", commitments=tuple(i.memory), preferences=(), open_issues=())
     d = Dossier(
         current=ThreadLine(uuid4(), T0, Direction.inbound, "Sender", "Re", i.message),
-        thread=tuple(_line(t, n) for n, t in enumerate(i.thread)), sender_history=(),
+        thread=(*(_line(t, n) for n, t in enumerate(i.thread)), *(_line(t, 11 + n) for n, t in enumerate(i.later))),
+        sender_history=(),
         attachments=tuple(AttachmentText(uuid4(), a.filename, a.text, False, True) for a in i.attachments),
         documents=tuple(map(_passage, i.documents)), references=tuple(map(_passage, i.references)),
         memory=memory if i.memory else None, owner_rules=(), waiting=(), quote=i.quote_review,
@@ -155,6 +158,7 @@ def context(i: V6Input, persona: Persona) -> ProposerContext:
         case_id=UUID(int=1), channel=Channel.gmail, subject="Re", message_text=i.message, understanding=und,
         case_state="open", case_summary="", waiting=(), contractors=(), mode="reply", persona=persona,
         sender_kind=i.sender_kind, dossier=tuple(dossier_blocks(i)), brixx_needed=i.brixx_needed,
+        today=T0.date() + timedelta(days=i.age_days), received=T0.date(),
     )  # fmt: skip
 
 

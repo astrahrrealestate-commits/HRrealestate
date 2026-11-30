@@ -1761,7 +1761,7 @@ export async function generateEmailDrafts(
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ guidance }),
-        signal: AbortSignal.timeout(6000),
+        signal: AbortSignal.timeout(180000),
       }
     );
     if (res.ok) {
@@ -1810,7 +1810,7 @@ export async function generateWhatsAppDrafts(
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({}),
-        signal: AbortSignal.timeout(6000),
+        signal: AbortSignal.timeout(180000),
       }
     );
     if (res.ok) {

@@ -2,9 +2,11 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -18,6 +20,7 @@ from app.db.enums import PersonKind
 from app.db.models import Case, Company, MessageRow, Person
 from app.llm.agents.proposer import Contractor, Persona, ProposerContext
 from app.llm.embeddings import TextEmbedder
+from app.pipeline.conversation import new_part
 from app.pipeline.dossier import Dossier, build_dossier
 from app.pipeline.dossier_render import render_dossier
 from app.pipeline.draft_research import LEGAL_DOMAINS
@@ -30,8 +33,9 @@ class Loaded:
     company_id: UUID
     paused: bool
     message_ids: tuple[UUID, ...] = ()  # messages whose text is in the prompt (model_calls, erasure)
-    sources: tuple[str, ...] = ()  # documents, references and pages in view, named on the card
+    sources: tuple[str, ...] = ()  # everything in view, labelled, for the draft's sources popover
     dossier_source: str = ""  # verified dossier text for output_guard (never guidance, draft, flagged or owner_copy)
+    cited: tuple[str, ...] = ()  # documents, references and pages in view, named on the card
 
     def guided(self, guidance: str | None, current: Sequence[str] = ()) -> "Loaded":
         return replace(self, ctx=replace(self.ctx, guidance=guidance, current_draft=tuple(current)))
@@ -74,9 +78,7 @@ def _contractors(session: Session, company_id: UUID) -> tuple[Contractor, ...]:
     return tuple(Contractor(r[0], r[1], r[2]) for r in rows)
 
 
-def _sources(
-    d: Dossier, brixx_ref: str | None = None, case_code: str | None = None
-) -> tuple[str, ...]:
+def _sources(d: Dossier, brixx_ref: str | None = None, case_code: str | None = None) -> tuple[str, ...]:
     out: list[str] = []
     # 1. Tenancy DB checks: ONLY if specific tenancy records were retrieved in dossier
     if d.tenancy:
@@ -110,6 +112,11 @@ def _sources(
     return tuple(dict.fromkeys(out))
 
 
+def _cited(d: Dossier) -> tuple[str, ...]:
+    titles = [p.title for p in (*d.documents, *d.references)]
+    return tuple(dict.fromkeys([*titles, *(f.url for f in d.research)]))
+
+
 def _message_ids(d: Dossier) -> tuple[UUID, ...]:
     lines = (d.current, *d.thread, *d.sender_history, *d.similar_conversations)  # every message in the prompt
     return tuple(dict.fromkeys([*(line.message_id for line in lines), *d.extra_message_ids]))
@@ -141,10 +148,9 @@ def load(session: Session, msg: MessageRow, case: Case, und: Understanding, embe
         person = None
     sender = sender_label_for(session, msg.company_id, person, role_hint=und.sender_role, contractor_hint=False)
     d = build_dossier(session, msg.company_id, msg.id, embedder)
-    search_text = f"{(msg.meta or {}).get('subject') or ''}\n{d.current.text}"
-    ticket_notes, verified_brixx_ref = inspect_ticket_references(session, msg.company_id, search_text)
-    if verified_brixx_ref and not case.brixx_ref:
-        case.brixx_ref = verified_brixx_ref
+    search_text = f"{(msg.meta or {}).get('subject') or ''}\n{new_part(msg)}"  # quoted history holds old numbers
+    ticket_notes, _ = inspect_ticket_references(session, msg.company_id, search_text, own_ref=case.brixx_ref)
+    zone = ZoneInfo(company.timezone if company else "Europe/Amsterdam")
     brixx_needed = case.category == Category.maintenance and not case.brixx_ref
     ctx = ProposerContext(
         case_id=case.id, channel=msg.channel, subject=(msg.meta or {}).get("subject"), message_text=d.current.text,
@@ -152,12 +158,17 @@ def load(session: Session, msg: MessageRow, case: Case, und: Understanding, embe
         contractors=() if brixx_needed else _contractors(session, msg.company_id), mode="reply",
         persona=_persona(session, msg.company_id), sender_kind=sender.kind.value, dossier=tuple(render_dossier(d)),
         brixx_ref=case.brixx_ref, brixx_needed=brixx_needed, ticket_notes=ticket_notes,
+        today=datetime.now(zone).date(), received=msg.sent_at.astimezone(zone).date(),
     )  # fmt: skip
     case_code = f"#{case_ref(case.id)}" if case and case.id else None
     return Loaded(
-        ctx, msg.company_id, bool(company and company.paused), _message_ids(d),
+        ctx,
+        msg.company_id,
+        bool(company and company.paused),
+        _message_ids(d),
         _sources(d, brixx_ref=case.brixx_ref, case_code=case_code),
-        _dossier_source(d)
+        _dossier_source(d),
+        _cited(d),
     )
 
 
@@ -166,7 +177,11 @@ def with_dossier(loaded: Loaded, dossier: Dossier) -> Loaded:
     ctx = replace(loaded.ctx, dossier=tuple(render_dossier(dossier)))
     case_code = f"#{case_ref(loaded.ctx.case_id)}" if loaded.ctx.case_id else None
     return Loaded(
-        ctx, loaded.company_id, loaded.paused, _message_ids(dossier),
+        ctx,
+        loaded.company_id,
+        loaded.paused,
+        _message_ids(dossier),
         _sources(dossier, brixx_ref=loaded.ctx.brixx_ref, case_code=case_code),
-        _dossier_source(dossier)
+        _dossier_source(dossier),
+        _cited(dossier),
     )

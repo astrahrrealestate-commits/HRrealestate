@@ -40,7 +40,7 @@ from app.api.inbox.unit_match import unit_named_in
 from app.api.v1 import enqueue
 from app.api.v1.access import require_section
 from app.api.v1.auth import Principal, require_session
-from app.api.v1.session_limits import decide_limit, sync_limit
+from app.api.v1.session_limits import decide_limit, draft_limit, sync_limit
 from app.channels.gmail.html_sanitize import (
     html_to_clean_text,
     looks_like_html,
@@ -1271,6 +1271,7 @@ class EnhanceDraftRequest(BaseModel):
 
 @router.post(
     "/threads/{case_id}/enhance",
+    dependencies=[Depends(draft_limit)],
     summary="Enhance or Redraft Reply with AI",
     description=(
         "Plans any missing RAG/mail/web/DB lookups from the owner's instruction, enriches the message dossier, "

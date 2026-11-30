@@ -10,9 +10,11 @@ from app.core.logging import get_logger
 from app.db.models import Case
 
 log = get_logger(__name__)
+MAX_REFERENCES = 5  # one mail listing thousands of numbers must not run thousands of queries
 
 _TICKET_REF_RE = re.compile(
-    r"\b(?:ticket|werkbon|melding|work\s*order)\s*(?:(?:id|no|nr|nummer|#)[\s:]*|[:#]\s*)([a-zA-Z0-9_-]{2,25})\b"
+    r"\b(?:ticket|werkbon|melding|work\s*order)\s*(?:(?:id|nummer|no|nr)\b\.?[\s:#]*|[:#]\s*)"
+    r"([a-zA-Z0-9_-]{2,25})\b"
     r"|\b(?:ticket|werkbon|melding|work\s*order)\s+([0-9]{3,15})\b"
     r"|\bBRIXX[-_ ]?([0-9]{2,15})\b",
     re.IGNORECASE,
@@ -30,89 +32,85 @@ def extract_ticket_candidates(text_content: str) -> list[str]:
         if not val:
             continue
         clean = val.strip().lstrip("#")
-        # Exclude purely alphabetic common short words if any slipped through
-        if clean.lower() in {"for", "the", "and", "new", "all", "yes", "not", "urgent"}:
-            continue
-        if clean and clean.lower() not in seen:
+        # A reference has a digit in it: "melding nodig" or "ticket notification" is ordinary text.
+        if any(c.isdigit() for c in clean) and clean.lower() not in seen:
             seen.add(clean.lower())
             results.append(clean)
     return results
 
 
-def verify_ticket_ref(session: Session, company_id: UUID, raw_ref: str) -> tuple[bool, str, str | None]:
-    """Verify if a referenced ticket ID exists in BRIXX or EstateOS cases.
+def _number(ref: str) -> str:
+    return ref.strip().lstrip("#").upper().removeprefix("BRIXX-").removeprefix("BRIXX_").strip()
 
-    Returns:
-        (found, note_for_context, verified_brixx_ref_if_any)
-    """
-    clean_ref = raw_ref.strip().lstrip("#")
-    num_part = clean_ref.upper().removeprefix("BRIXX-").removeprefix("BRIXX_").strip()
 
-    # 1. Check brixx.tst_ticket if it's numeric
-    if num_part.isdigit():
-        tid = int(num_part)
-        try:
-            row = session.execute(
-                text(
-                    """
-                    SELECT t.tst_ticketid, t.titel, t.dmticketstatus, t.datumgesloten
-                    FROM brixx.tst_ticket t
-                    WHERE t.company_id = :cid
-                      AND t.tst_ticketid = :tid
-                      AND coalesce(t.indverwijderd, 0) = 0
-                      AND t._deleted_at IS NULL
-                    LIMIT 1
-                    """
-                ),
-                {"cid": company_id, "tid": tid},
-            ).first()
-            if row:
-                closed = row.datumgesloten is not None or bool(
-                    re.search(r"(afgehandeld|gesloten|afgerond|geannuleerd)", str(row.dmticketstatus or ""), re.I)
-                )
-                status_desc = "closed" if closed else (row.dmticketstatus or "open")
-                title_desc = f" ({row.titel})" if row.titel else ""
-                note = f"Referenced ticket #{clean_ref}: Found in BRIXX records [Status: {status_desc}{title_desc}]."
-                return True, note, str(tid)
-        except Exception as exc:
-            log.debug("ticket_lookup.brixx_query_failed", ticket_id=tid, error=str(exc))
+def _brixx_status(session: Session, company_id: UUID, ticket_id: int) -> str | None:
+    """The ticket's status in the BRIXX mirror, None when it has no such ticket. A savepoint keeps a failed query
+    from aborting the caller's transaction."""
+    with session.begin_nested():
+        row = session.execute(
+            text(
+                """
+                SELECT t.dmticketstatus, t.datumgesloten
+                FROM brixx.tst_ticket t
+                WHERE t.company_id = :cid
+                  AND t.tst_ticketid = :tid
+                  AND coalesce(t.indverwijderd, 0) = 0
+                  AND t._deleted_at IS NULL
+                LIMIT 1
+                """
+            ),
+            {"cid": company_id, "tid": ticket_id},
+        ).first()
+    if row is None:
+        return None
+    closed = row.datumgesloten is not None or bool(
+        re.search(r"(afgehandeld|gesloten|afgerond|geannuleerd)", str(row.dmticketstatus or ""), re.I)
+    )
+    return "closed" if closed else str(row.dmticketstatus or "open")
 
-    # 2. Check cases table by brixx_ref
-    case_row = session.execute(
-        select(Case.id, Case.brixx_ref, Case.state, Case.summary)
-        .where(
-            Case.company_id == company_id,
-            (Case.brixx_ref == clean_ref) | (Case.brixx_ref == num_part) | (Case.brixx_ref == f"BRIXX-{num_part}"),
-        )
+
+def _case_state(session: Session, company_id: UUID, ref: str) -> str | None:
+    number = _number(ref)
+    row = session.execute(
+        select(Case.state)
+        .where(Case.company_id == company_id, Case.brixx_ref.in_([ref, number, f"BRIXX-{number}"]))
         .limit(1)
     ).first()
-    if case_row:
-        note = f"Referenced ticket #{clean_ref}: Found in property records [State: {case_row.state.value}]."
-        return True, note, str(case_row.brixx_ref) if case_row.brixx_ref else None
+    return str(row.state.value) if row else None
 
-    # 3. Not found
-    note = f"Referenced ticket #{clean_ref}: NOT FOUND in maintenance records (invalid or unrecorded ticket number)."
-    return False, note, None
+
+def verify_ticket_ref(session: Session, company_id: UUID, raw_ref: str, own_ref: str | None = None) -> str | None:
+    """The note on a quoted ticket number; None when the lookup failed (never "not found" on a guess).
+
+    Anyone can quote any number, so a status is given only for `own_ref`, this case's work order, and a ticket
+    title (another tenant's name or address may be in it) is never given.
+    """
+    ref = raw_ref.strip().lstrip("#")
+    number = _number(ref)
+    try:
+        status = _brixx_status(session, company_id, int(number)) if number.isdigit() else None
+    except Exception as exc:
+        log.warning("ticket_lookup.brixx_query_failed", error_type=type(exc).__name__)
+        return None
+    source = "BRIXX" if status is not None else "property"
+    status = status if status is not None else _case_state(session, company_id, ref)
+    if status is None:
+        return f"Referenced ticket #{ref}: NOT FOUND in maintenance records (invalid or unrecorded ticket number)."
+    if own_ref and _number(own_ref) == number:
+        return f"Referenced ticket #{ref}: Found in {source} records [Status: {status}]."
+    return (
+        f"Referenced ticket #{ref}: exists in records but is not linked to this conversation. Do not confirm it or "
+        "give its status; ask what it concerns and tell Harjot."
+    )
 
 
 def inspect_ticket_references(
-    session: Session, company_id: UUID, text_content: str
+    session: Session, company_id: UUID, text_content: str, *, own_ref: str | None = None
 ) -> tuple[tuple[str, ...], str | None]:
-    """Inspect all ticket/work order references in the text.
-
-    Returns:
-        (tuple_of_notes, first_verified_brixx_ref)
-    """
-    candidates = extract_ticket_candidates(text_content)
-    if not candidates:
-        return (), None
-
-    notes: list[str] = []
-    first_verified_ref: str | None = None
-    for cand in candidates:
-        found, note, verified_ref = verify_ticket_ref(session, company_id, cand)
-        notes.append(note)
-        if found and verified_ref and not first_verified_ref:
-            first_verified_ref = verified_ref
-
-    return tuple(notes), first_verified_ref
+    """Notes on every ticket reference in the text, and `own_ref`'s number when the text quotes it. A quoted number
+    never becomes the case's work order."""
+    candidates = extract_ticket_candidates(text_content)[:MAX_REFERENCES]
+    found = [verify_ticket_ref(session, company_id, c, own_ref) for c in candidates]
+    own = _number(own_ref) if own_ref else None
+    verified = own if own and any(_number(c) == own for c in candidates) else None
+    return tuple(note for note in found if note), verified

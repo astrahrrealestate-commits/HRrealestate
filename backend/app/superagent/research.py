@@ -308,7 +308,8 @@ def run_research(
         row.error = "deadline"
         _finish(engine, row, started, deps, None)
         log.warning("superagent.research_deadline", company_id=str(company_id), lookups=len(steps))
-        return ResearchResult(f"{OUT_OF_TIME} Try asking a more specific question.", steps)
+        checked = f" Checked so far: {'; '.join(steps)}." if steps else ""
+        return ResearchResult(f"{OUT_OF_TIME}{checked} Try a narrower question.", steps)
     except Exception as exc:  # the caller degrades to the plain direct answer
         row.error = f"{type(exc).__name__}: {exc}"[:2000]
         _finish(engine, row, started, deps, None)

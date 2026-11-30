@@ -36,10 +36,12 @@ from app.pipeline.injection_scan import scan
 from app.pipeline.propose_load import Loaded, with_defaults, with_dossier
 from app.pipeline.rag import retrieve_cheap
 from app.pipeline.supersede import supersede_draft
+from app.pipeline.understand import understand_message
 from app.tools.message_rag.search import search_messages
 from app.tools.query_agent.agent import run_query_agent
 
 log = get_logger(__name__)
+NO_INCOMING = "This thread has no incoming message to reply to."
 
 _FAST_STYLE_PHRASES = frozenset(
     {
@@ -73,7 +75,7 @@ class EnhanceResult:
 def _target_message(session: Session, company_id: UUID, case_id: UUID, message_id: UUID | None) -> MessageRow | None:
     if message_id is not None:
         msg = session.get(MessageRow, message_id)
-        if msg is not None and msg.company_id == company_id:
+        if msg is not None and msg.company_id == company_id and msg.direction is Direction.inbound:
             linked = session.scalar(
                 select(CaseLink.id).where(
                     CaseLink.company_id == company_id, CaseLink.case_id == case_id, CaseLink.message_id == message_id
@@ -90,10 +92,26 @@ def _target_message(session: Session, company_id: UUID, case_id: UUID, message_i
             .limit(15)
         ).all()
     )
-    inbound = next((m for m in rows if m.direction is Direction.inbound and not is_owner_authored(m)), None)
-    if inbound is None:
-        inbound = next((m for m in rows if m.direction is Direction.inbound), None)
-    return inbound or (rows[0] if rows else None)
+    inbound = [m for m in rows if m.direction is Direction.inbound]  # our own sent mail is never "replied to"
+    return next((m for m in inbound if not is_owner_authored(m)), inbound[0] if inbound else None)
+
+
+def _analyse_if_new(engine: Engine, settings: Settings, company_id: UUID, message_id: UUID) -> None:
+    """A failed read leaves no understanding, and the caller says the message could not be analysed."""
+    with Session(engine) as session:
+        known = session.scalar(
+            select(UnderstandingRow.id).where(
+                UnderstandingRow.company_id == company_id, UnderstandingRow.message_id == message_id
+            )
+        )
+    if known is not None:
+        return
+    try:
+        understand_message(engine, settings, message_id, record_failure=False)
+    except Exception as exc:
+        if not (isinstance(exc, EstateOSError) or is_transient(exc)):
+            raise
+        log.warning("enhance.analysis_failed", message_id=str(message_id), error_type=type(exc).__name__)
 
 
 def _plan_lookups(
@@ -322,18 +340,22 @@ def enhance_draft(
             return EnhanceResult(ok=False, problem="Case not found.")
         msg = _target_message(session, company_id, case_id, message_id)
         if msg is None:
-            return EnhanceResult(ok=False, problem="No message found on this thread to draft against.")
+            return EnhanceResult(ok=False, problem=NO_INCOMING)
+        target_id = msg.id
+    _analyse_if_new(engine, settings, company_id, target_id)  # held or failed old mail is read now
+    with Session(engine) as session:
+        msg = session.get_one(MessageRow, target_id)
         und_row = session.scalar(
             select(UnderstandingRow).where(
                 UnderstandingRow.company_id == company_id, UnderstandingRow.message_id == msg.id
             )
         )
         if und_row is None:
-            return EnhanceResult(ok=False, problem="Message has not finished analysis yet.")
+            return EnhanceResult(ok=False, problem="This message could not be analysed. Please try again.")
         und = Understanding.model_validate(with_defaults(und_row.body))
         state = redraft.message_state(session, company_id, msg.id, now)
-        if state.kind == "held":
-            return EnhanceResult(ok=False, problem=redraft.HELD)
+        if state.kind in ("busy", "held"):  # refused before any model call: the draft could not be saved
+            return EnhanceResult(ok=False, problem=redraft.BUSY if state.kind == "busy" else redraft.HELD)
         msg_copy = MessageRow(
             id=msg.id, company_id=msg.company_id, person_id=msg.person_id, channel=msg.channel,
             direction=msg.direction, sent_at=msg.sent_at, meta=msg.meta,
@@ -369,7 +391,10 @@ def enhance_draft(
         )  # fmt: skip
 
     current_variants = (current_text.strip(),) if current_text.strip() else state.current
-    plan = _plan_lookups(engine, settings, base_loaded, clean_guidance, current_variants[0] if current_variants else "")
+    plan = EnhancePlan()  # lookups only on the owner's own instruction, never steered by suspicious mail
+    if instruction.strip() and not und.suspicious.flag:
+        current = current_variants[0] if current_variants else ""
+        plan = _plan_lookups(engine, settings, base_loaded, clean_guidance, current)
 
     sources_used: tuple[str, ...] = ()
     enriched_loaded = base_loaded

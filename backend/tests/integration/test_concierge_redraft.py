@@ -134,7 +134,7 @@ def test_guidance_never_reaches_a_payload_or_picks_a_recipient(
         assert all(leak not in str(c.input) for c in _proposer_calls(migrated_engine, cid))
     assert all("[redacted]" in str(c.input) for c in _proposer_calls(migrated_engine, cid))
     assert all(
-        set(a.payload) == {"kind", "channel", "subject", "body_variants", "commitments"}
+        set(a.payload) - {"sources"} == {"kind", "channel", "subject", "body_variants", "commitments"}
         for a in _actions(migrated_engine, cid)
     )
     assert count(migrated_engine, Send, cid) == 0  # the sender derives any recipient from the DB, at approval time

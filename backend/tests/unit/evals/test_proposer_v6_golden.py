@@ -12,6 +12,7 @@ PLANNED = {
     "maintenance_no_brixx_ticket", "answer_in_attachment", "invoice_matches_agreed_quote", "thanks_after_repair",
     "earlier_report_without_date", "routine_closes_at_once", "large_quote_is_not_closed",
     "invoice_that_differs_from_the_agreed_quote",
+    "old_repair_request", "old_request_already_answered",
 }  # fmt: skip
 
 

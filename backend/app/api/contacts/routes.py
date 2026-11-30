@@ -12,16 +12,19 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Engine, or_, select
 from sqlalchemy.orm import Session
 
+from app.api import on_demand
 from app.api.deps import get_engine, get_settings_dep
 from app.api.v1.access import require_section
 from app.api.v1.auth import Principal, require_session
+from app.api.v1.session_limits import draft_limit
 from app.context.shown_sender import saved_names, shown_sender_name
 from app.contracts import ActionType, Channel, Direction
 from app.core.logging import get_logger
 from app.core.settings import Settings
+from app.db.enums import ActionStatus
 from app.db.models import ActionRow, Case, CaseLink, ChannelIdentity, MessageRow, Person, UnderstandingRow
 from app.db.models.ingestion import not_chat_only
-from app.pipeline import case_repo, enhance, propose
+from app.pipeline import enhance
 
 router = APIRouter(prefix="/api/contacts", tags=["contacts"], dependencies=[Depends(require_section("contacts"))])
 log = get_logger(__name__)
@@ -45,12 +48,14 @@ class SendWhatsAppMessageRequest(BaseModel):
 
 
 class GenerateDraftsRequest(BaseModel):
-    guidance: str | None = Field(default=None, description="Optional extra guidance for the draft agent")
+    guidance: str | None = Field(
+        default=None, max_length=600, description="Optional extra guidance for the draft agent"
+    )
 
 
 class EnhanceContactDraftRequest(BaseModel):
     instruction: str = Field(default="", max_length=600, description="Instruction for refining or auto-drafting")
-    current_text: str = Field(default="", description="Existing draft text to improve")
+    current_text: str = Field(default="", max_length=8000, description="Existing draft text to improve")
 
 
 class EnhanceContactDraftResponse(BaseModel):
@@ -258,34 +263,20 @@ def get_contact_communications(
 
             msg_ids = [m.id for m in live_messages]
             names = saved_names(session, company_id, live_messages)
-            case_links = (
-                session.query(CaseLink)
-                .filter(CaseLink.company_id == company_id, CaseLink.message_id.in_(msg_ids))
-                .all()
-            )
-            case_by_msg = {cl.message_id: cl.case_id for cl in case_links}
-            case_ids = list(set(case_by_msg.values()))
-            draft_conds = [ActionRow.context_ref.overlap(msg_ids)]
-            if case_ids:
-                draft_conds.append(ActionRow.case_id.in_(case_ids))
             candidate_draft_actions = session.scalars(
                 select(ActionRow)
                 .where(
                     ActionRow.company_id == company_id,
                     ActionRow.type == ActionType.reply_draft,
-                    or_(*draft_conds),
+                    ActionRow.status == ActionStatus.pending_approval,
+                    ActionRow.context_ref.overlap(msg_ids),
                 )
                 .order_by(ActionRow.created_at.desc())
             ).all()
 
             def _find_reply_action(msg_id: UUID) -> ActionRow | None:
-                direct = next((a for a in candidate_draft_actions if msg_id in (a.context_ref or [])), None)
-                if direct:
-                    return direct
-                cid = case_by_msg.get(msg_id)
-                if cid:
-                    return next((a for a in candidate_draft_actions if a.case_id == cid), None)
-                return None
+                """This message's draft still waiting for approval; never a decided one or another message's."""
+                return next((a for a in candidate_draft_actions if msg_id in (a.context_ref or [])), None)
 
             email_labels = [
                 "Option 1: Direct Confirmation",
@@ -418,8 +409,53 @@ def _is_uuid(val: str) -> bool:
         return False
 
 
+def _waiting_variants(engine: Engine, company_id: UUID, message_id: UUID) -> list[str]:
+    """The draft still waiting for approval; a decided or replaced one is history, never offered again."""
+    with Session(engine) as session:
+        action = session.scalars(
+            select(ActionRow)
+            .where(
+                ActionRow.company_id == company_id,
+                ActionRow.context_ref.contains([message_id]),
+                ActionRow.type == ActionType.reply_draft,
+                ActionRow.status == ActionStatus.pending_approval,
+            )
+            .order_by(ActionRow.created_at.desc())
+        ).first()
+        return list((action.payload or {}).get("body_variants") or []) if action else []
+
+
+def _is_incoming(engine: Engine, company_id: UUID, message_id: UUID) -> bool:
+    """Our own sent mail is not answered: enhancing it would draft for another message under its id."""
+    with Session(engine) as session:
+        query = select(MessageRow.id).where(
+            MessageRow.company_id == company_id,
+            MessageRow.id == message_id,
+            MessageRow.direction == Direction.inbound,
+        )
+        return session.scalar(query) is not None
+
+
+def _drafted_variants(
+    engine: Engine, settings: Settings, company_id: UUID, case_id: UUID, message_id: UUID, guidance: str | None
+) -> list[str]:
+    try:
+        res = enhance.enhance_draft(
+            engine, settings, company_id, case_id, instruction=guidance or "", message_id=message_id
+        )
+    except Exception as exc:
+        log.warning("contacts.draft_failed", error_type=type(exc).__name__, message_id=str(message_id))
+        return []
+    return list(res.variants) if res.ok else []
+
+
+def _items(variants: list[str], labels: list[str]) -> list[DraftVariantItem]:
+    return [DraftVariantItem(id=f"d{i + 1}", label=labels[i], body=v.strip()) for i, v in enumerate(variants[:3])]
+
+
 @router.post(
     "/{contact_id}/messages/{message_id}/generate-drafts",
+    dependencies=[Depends(draft_limit)],
     response_model=GenerateDraftsResponse,
     summary="Generate 3 AI Draft Variants for an Email",
     description="Invokes the Proposer Agent to generate 3 context-aware reply variants for a specific email message.",
@@ -442,65 +478,13 @@ def generate_email_drafts(
     if _is_uuid(message_id):
         msg_uuid = UUID(message_id)
         company_id = principal.company_id
-
-        # 1. Cache hit check: if no custom guidance was supplied, return existing pipeline proposal immediately
-        if not payload.guidance:
-            with Session(engine) as session:
-                existing_action = session.scalars(
-                    select(ActionRow)
-                    .where(
-                        ActionRow.company_id == company_id,
-                        ActionRow.context_ref.contains([msg_uuid]),
-                        ActionRow.type == ActionType.reply_draft,
-                    )
-                    .order_by(ActionRow.created_at.desc())
-                ).first()
-                if existing_action and existing_action.payload:
-                    variants = existing_action.payload.get("body_variants") or []
-                    if variants:
-                        return GenerateDraftsResponse(
-                            message_id=message_id,
-                            drafts=[
-                                DraftVariantItem(
-                                    id=f"d{i + 1}",
-                                    label=labels[i] if i < len(labels) else f"Option {i + 1}",
-                                    body=v.strip(),
-                                )
-                                for i, v in enumerate(variants[:3])
-                            ],
-                        )
-
-        # 2. Trigger Gemini Proposer agent for fresh drafts or custom guidance
-        try:
-            propose.propose_for_message(engine, settings, msg_uuid, guidance=payload.guidance)
-        except Exception as e:
-            log.warning("propose_for_email_failed", error=str(e), message_id=message_id)
-
-        # 3. Read newly generated drafts from ActionRow
-        with Session(engine) as session:
-            new_action = session.scalars(
-                select(ActionRow)
-                .where(
-                    ActionRow.company_id == company_id,
-                    ActionRow.context_ref.contains([msg_uuid]),
-                    ActionRow.type == ActionType.reply_draft,
-                )
-                .order_by(ActionRow.created_at.desc())
-            ).first()
-            if new_action and new_action.payload:
-                variants = new_action.payload.get("body_variants") or []
-                if variants:
-                    return GenerateDraftsResponse(
-                        message_id=message_id,
-                        drafts=[
-                            DraftVariantItem(
-                                id=f"d{i + 1}",
-                                label=labels[i] if i < len(labels) else f"Option {i + 1}",
-                                body=v.strip(),
-                            )
-                            for i, v in enumerate(variants[:3])
-                        ],
-                    )
+        variants = [] if payload.guidance else _waiting_variants(engine, company_id, msg_uuid)
+        if not variants and _is_incoming(engine, company_id, msg_uuid):
+            case_id = on_demand.ensure_case(engine, settings, company_id, msg_uuid)
+            if case_id is not None:
+                variants = _drafted_variants(engine, settings, company_id, case_id, msg_uuid, payload.guidance)
+        if variants:
+            return GenerateDraftsResponse(message_id=message_id, drafts=_items(variants, labels))
 
     # 4. No usable draft (unlinked message, model error, or only generic drafts): offer none. A canned reply would be
     # exactly the empty acknowledgement Harjot's drafting standard forbids; the screen offers "Draft with Astra".
@@ -520,6 +504,7 @@ def send_email_reply(contact_id: str, message_id: str, payload: SendEmailReplyRe
 
 @router.post(
     "/{contact_id}/whatsapp/generate-drafts",
+    dependencies=[Depends(draft_limit)],
     response_model=GenerateDraftsResponse,
     summary="Generate 3 AI Draft Variants for WhatsApp",
     description=(
@@ -561,93 +546,30 @@ def generate_whatsapp_drafts(
                         MessageRow.channel == Channel.whatsapp,
                         MessageRow.direction == Direction.inbound,
                         MessageRow.sender_identity.in_(channels),
+                        not_chat_only(),
                     )
                     .order_by(MessageRow.sent_at.desc(), MessageRow.created_at.desc())
                 ).first()
                 if msg:
                     latest_inbound_msg_id = msg.id
 
-        # 1. Cache hit check: if no custom guidance was supplied, return existing ActionRow immediately
-        if latest_inbound_msg_id and not payload.guidance:
-            existing_action = session.scalars(
-                select(ActionRow)
-                .where(
-                    ActionRow.company_id == company_id,
-                    ActionRow.context_ref.contains([latest_inbound_msg_id]),
-                    ActionRow.type == ActionType.reply_draft,
-                )
-                .order_by(ActionRow.created_at.desc())
-            ).first()
-            if existing_action and existing_action.payload:
-                variants = existing_action.payload.get("body_variants") or []
-                if variants:
-                    return GenerateDraftsResponse(
-                        message_id=str(latest_inbound_msg_id),
-                        drafts=[
-                            DraftVariantItem(
-                                id=f"d{i + 1}",
-                                label=labels[i] if i < len(labels) else f"Option {i + 1}",
-                                body=v.strip(),
-                            )
-                            for i, v in enumerate(variants[:3])
-                        ],
-                    )
-
-    # 2. Trigger Proposer agent for fresh drafts or custom guidance
+    variants: list[str] = []
     if latest_inbound_msg_id:
-        try:
-            propose.propose_for_message(engine, settings, latest_inbound_msg_id, guidance=payload.guidance)
-        except Exception as e:
-            log.warning("propose_for_whatsapp_failed", error=str(e), message_id=str(latest_inbound_msg_id))
-
-        with Session(engine) as session:
-            new_action = session.scalars(
-                select(ActionRow)
-                .where(
-                    ActionRow.company_id == company_id,
-                    ActionRow.context_ref.contains([latest_inbound_msg_id]),
-                    ActionRow.type == ActionType.reply_draft,
+        variants = [] if payload.guidance else _waiting_variants(engine, company_id, latest_inbound_msg_id)
+        if not variants:
+            case_id = on_demand.ensure_case(engine, settings, company_id, latest_inbound_msg_id)
+            if case_id is not None:
+                variants = _drafted_variants(
+                    engine, settings, company_id, case_id, latest_inbound_msg_id, payload.guidance
                 )
-                .order_by(ActionRow.created_at.desc())
-            ).first()
-            if new_action and new_action.payload:
-                variants = new_action.payload.get("body_variants") or []
-                if variants:
-                    return GenerateDraftsResponse(
-                        message_id=str(latest_inbound_msg_id),
-                        drafts=[
-                            DraftVariantItem(
-                                id=f"d{i + 1}",
-                                label=labels[i] if i < len(labels) else f"Option {i + 1}",
-                                body=v.strip(),
-                            )
-                            for i, v in enumerate(variants[:3])
-                        ],
-                    )
-
-    # 3. Fallback persona chat replies
-    drafts = [
-        DraftVariantItem(
-            id="d1",
-            label="Option 1: Direct Confirmation",
-            body="Dank voor het bericht! Ik heb het direct genoteerd en ga er vandaag mee aan de slag.",
-        ),
-        DraftVariantItem(
-            id="d2",
-            label="Option 2: Clarification / Photo",
-            body="Top, dank voor de update! Kun je voor de zekerheid even een duidelijke foto sturen?",
-        ),
-        DraftVariantItem(
-            id="d3",
-            label="Option 3: Time Slot Proposal",
-            body="Schikt komende woensdagochtend 10:00 uur voor een inspectie ter plaatse?",
-        ),
-    ]
-    return GenerateDraftsResponse(message_id=contact_id, drafts=drafts)
+    # No canned replies: a made-up promise or visit time is worse than no draft.
+    shown_id = str(latest_inbound_msg_id) if variants else contact_id
+    return GenerateDraftsResponse(message_id=shown_id, drafts=_items(variants, labels))
 
 
 @router.post(
     "/{contact_id}/messages/{message_id}/enhance",
+    dependencies=[Depends(draft_limit)],
     response_model=EnhanceContactDraftResponse,
     summary="Enhance Email Draft for Contact",
     description="Enhances an email draft with gap analysis, targeted lookups, and owner instructions.",
@@ -664,17 +586,9 @@ def enhance_email_draft(
         raise HTTPException(status_code=400, detail="Invalid message ID")
     msg_uuid = UUID(message_id)
 
-    with Session(engine) as session:
-        link = session.scalar(
-            select(CaseLink).where(CaseLink.company_id == principal.company_id, CaseLink.message_id == msg_uuid)
-        )
-        if link is not None:
-            case_id = link.case_id
-        else:
-            found_case_id = case_repo.case_of_message(session, principal.company_id, msg_uuid)
-            if found_case_id is None:
-                raise HTTPException(status_code=404, detail="No active thread case found for this message")
-            case_id = found_case_id
+    case_id = on_demand.ensure_case(engine, settings, principal.company_id, msg_uuid)
+    if case_id is None:
+        raise HTTPException(status_code=404, detail="No active thread case found for this message")
 
     res = enhance.enhance_draft(
         engine,
@@ -703,6 +617,7 @@ def enhance_email_draft(
 
 @router.post(
     "/{contact_id}/whatsapp/enhance",
+    dependencies=[Depends(draft_limit)],
     response_model=EnhanceContactDraftResponse,
     summary="Enhance WhatsApp Draft for Contact",
     description="Enhances a WhatsApp draft with gap analysis, targeted lookups, and owner instructions.",
@@ -736,19 +651,18 @@ def enhance_whatsapp_draft(
                 MessageRow.channel == Channel.whatsapp,
                 MessageRow.direction == Direction.inbound,
                 MessageRow.sender_identity.in_(channels),
+                not_chat_only(),
             )
             .order_by(MessageRow.sent_at.desc(), MessageRow.created_at.desc())
         ).first()
         if msg is None:
             raise HTTPException(status_code=404, detail="No WhatsApp messages on record for contact")
 
-        link = session.scalar(
-            select(CaseLink).where(CaseLink.company_id == principal.company_id, CaseLink.message_id == msg.id)
-        )
-        if link is None:
-            raise HTTPException(status_code=404, detail="No active thread case found for WhatsApp message")
-        case_id = link.case_id
         target_msg_id = msg.id
+
+    case_id = on_demand.ensure_case(engine, settings, principal.company_id, target_msg_id)
+    if case_id is None:
+        raise HTTPException(status_code=404, detail="No active thread case found for WhatsApp message")
 
     res = enhance.enhance_draft(
         engine,
