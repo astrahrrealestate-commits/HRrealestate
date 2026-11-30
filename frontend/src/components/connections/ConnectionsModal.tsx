@@ -47,7 +47,7 @@ const SHOW_WHATSAPP_DISCONNECTED = true;
 const BADGE =
   "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-normal text-zinc-600 dark:text-zinc-300 bg-zinc-100/90 dark:bg-zinc-800/80 border border-zinc-200/80 dark:border-zinc-700/60";
 const COMING_SOON_BADGE =
-  "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 uppercase tracking-wider";
+  "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-zinc-600 dark:text-zinc-400 bg-zinc-100 dark:bg-zinc-800/60 border border-zinc-200 dark:border-zinc-700 uppercase tracking-wider";
 
 /** One line of the list: an icon, what it is for, what state it is really in, and the action on the right. */
 function ConnectionRow({

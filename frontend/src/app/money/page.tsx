@@ -384,6 +384,16 @@ function MoneyContent() {
                   <p className="text-xs text-[var(--ink-2)]">
                     {t("Real-time lease collection tracking, settled receipts, and tenant arrears management.")}
                   </p>
+                  <div className="flex items-center gap-2 flex-wrap pt-1">
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] text-[var(--ink-2)] border border-[var(--line)] bg-[var(--selected)]/40">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--ink-3)]" />
+                      <span>{t("Data mirrored from")} <strong className="font-semibold text-[var(--ink)]">BRIXX</strong></span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] text-[var(--ink-2)] border border-[var(--line)] bg-[var(--selected)]/40">
+                      <Clock className="w-3 h-3 text-[var(--ink-3)] shrink-0" />
+                      <span><strong className="font-semibold text-[var(--ink)]">Exact Online:</strong> {t("Connection pending (Coming soon)")}</span>
+                    </span>
+                  </div>
                 </div>
 
                 {/* Top Action Bar: Month Selector & Export */}
