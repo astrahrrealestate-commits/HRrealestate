@@ -1,9 +1,8 @@
 """proposer/v15: v14 with fuller, crisper drafts (the user, 2026-11-29: drafts are good but only 1-2 lines)."""
 
 from app.contracts import PromptRef
-from app.llm.agents.proposer import DOSSIER_PROMPTS, PROPOSER_V15, ROLE_AWARE_PROMPTS, proposer_spec
+from app.llm.agents.proposer import DOSSIER_PROMPTS, PROPOSER_V15, ROLE_AWARE_PROMPTS
 from app.llm.prompts import load_prompt
-from tests.unit.llm.test_proposer_v6_prompt import _ctx
 
 
 def _v(version: str) -> str:
@@ -33,8 +32,7 @@ def test_v15_replaces_the_one_line_rule_with_a_full_but_crisp_reply() -> None:
     assert "When the data supports less, write less" in " ".join(v15.split())
 
 
-def test_v15_is_the_production_dossier_prompt() -> None:
+def test_v15_stays_a_dossier_prompt() -> None:
     assert PROPOSER_V15.prompt.key == "proposer/v15"
     assert "v15" in DOSSIER_PROMPTS
     assert "v15" in ROLE_AWARE_PROMPTS
-    assert proposer_spec(_ctx()) is PROPOSER_V15

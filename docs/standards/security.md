@@ -63,6 +63,13 @@ the architectural invariants in [CLAUDE.md](../../CLAUDE.md). A **blocker** fail
 **nit** (hardening or clarity).
 
 ## Known gaps (2026-11-09; remove an item when it is fixed)
+- Web research (stage, 2026-11-30, needs the owner's decision): research questions and price lookups go to Google Search
+  through the Gemini key. `search_query` strips links, addresses of mail, IBANs and long digit runs, not names, street
+  addresses or postcodes; the price lookup (`item_key`) is not stripped at all. Web search calls carry no message ids.
+- Optional drafts (ADR 0021) let any sender start research and a draft; no daily model budget or call cap is set.
+- An optional draft with no usable reply drops the proposer's notes, including a warning about an instruction in a file.
+- `proposer/v16` treats an invoice matching "what was agreed" as closable without requiring that the agreement come from
+  Harjot's own sent mail or a trusted record; his approval is the control.
 - M13 BRIXX library (2026-11-27): health papers and income papers that match neither the label/title filter nor the
   payslip/bank-statement words are read and filed like any document. Erasure deletes BRIXX documents linked to the
   person; a unit- or lease-only document that names them (an inspection report) keeps its chunks, as attachments do.

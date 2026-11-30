@@ -95,3 +95,16 @@ def test_flagged_owner_copy_memory_and_guidance_stay_out_of_source() -> None:
         "06 5555 6666",
     ):
         assert unverified(item, loaded.source) != [], item
+
+
+def test_a_phone_link_or_account_found_only_on_an_open_web_page_is_not_a_source() -> None:
+    """An outsider's mail steers the search: a page it leads to must not make its own number or link pass the guard."""
+    page = Finding(question="Prijs?", answer="Bel 020 765 4321.", url="https://prijzen-evil.example/pagina")
+    lookalike = Finding(question="Wet?", answer="Bel 020 111 2222.", url="https://wetten.overheid.nl.evil.example/x")
+    d = Dossier(
+        current=_line("Vraag"), thread=(), sender_history=(), attachments=(), documents=(), references=(),
+        memory=None, owner_rules=(), waiting=(), research=(page, lookalike),
+    )  # fmt: skip
+    source = _loaded(d).source
+    for item in ("020 765 4321", "https://prijzen-evil.example/pagina", "020 111 2222"):
+        assert unverified(item, source) != [], item

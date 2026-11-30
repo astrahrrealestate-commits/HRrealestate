@@ -1,7 +1,7 @@
 """`draft-open`: which waiting drafts are Harjot's, and replacing the untouched ones a newer mail's draft overtakes.
 
 A draft is replaced only when it plainly answers an earlier mail of the same conversation: every mail it cites came in
-before the newest one, on its thread or from its sender. Chasers and composed mails (no cited mail), drafts to another
+before the newest one, from the same sender. Chasers and composed mails (no cited mail), drafts to another
 party and drafts for later mail stay. So does anything Harjot edited, asked for (it has a revision) or approved.
 """
 
@@ -53,9 +53,7 @@ def _answers_earlier(session: Session, action: ActionRow, newest: MessageRow) ->
         select(MessageRow).where(MessageRow.company_id == newest.company_id, MessageRow.id.in_(action.context_ref))
     ).all()
     return len(cited) == len(action.context_ref) and all(
-        m.direction is Direction.inbound
-        and m.sent_at < newest.sent_at
-        and (m.thread_ref == newest.thread_ref or m.sender_identity == newest.sender_identity)
+        m.direction is Direction.inbound and m.sent_at < newest.sent_at and m.sender_identity == newest.sender_identity
         for m in cited
     )
 

@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.channels.prices.search import SearchClient
 from app.channels.registry import search_client
+from app.context.message_origin import is_owner_authored
 from app.contracts import Category, Understanding
 from app.contracts.research import Finding
 from app.core.errors import EstateOSError
@@ -325,7 +326,9 @@ def research_for(
         if row.research is not None:
             return stored_findings(row.research)
         msg = session.get(MessageRow, message_id)
-        if msg is None or msg.company_id != company_id or not und.needs_research or und.suspicious.flag:
+        if msg is None or msg.company_id != company_id or is_owner_authored(msg):
+            return ()
+        if not und.needs_research or und.suspicious.flag:
             return ()
         if not wants_draft(und, msg.sender_identity, msg.channel):
             return ()

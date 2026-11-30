@@ -379,6 +379,19 @@ def test_research_runs_only_when_needed_and_every_finding_has_a_url(
             )
         )
     assert research_for(migrated_engine, test_settings, cid, mid_urgent, searcher=lambda d: FakeSearch(tuple(d)))
+    mid_own = add_mail(migrated_engine, cid, "Mijn eigen kopie.", sender=ANOUK, owner_authored=True)
+    with Session(migrated_engine) as s, s.begin():
+        s.add(
+            UnderstandingRow(
+                company_id=cid,
+                message_id=mid_own,
+                category=Category.maintenance,
+                urgency="high",
+                body=urgent,
+                prompt_version="understanding/v4",
+            )
+        )
+    assert research_for(migrated_engine, test_settings, cid, mid_own, searcher=lambda d: FakeSearch(tuple(d))) == ()
     calls.clear()
     findings = research_for(migrated_engine, test_settings, cid, mid_yes, searcher=lambda d: FakeSearch(tuple(d)))
     assert len(findings) == 1
