@@ -243,10 +243,16 @@ function ContactsContent() {
   const [whatsAppDrafts, setWhatsAppDrafts] = useState<AIDraftVariant[]>([]);
   const [isGeneratingWhatsAppDrafts, setIsGeneratingWhatsAppDrafts] = useState(false);
 
-  // Voice-to-text dictation state (shared between Email and WhatsApp composers)
-  const [voiceTarget, setVoiceTarget] = useState<"whatsapp" | "email" | null>(null);
-  const voiceTargetRef = useRef<"whatsapp" | "email" | null>(null);
+  // Voice-to-text dictation state (shared between Email and WhatsApp composers + their AI prompt bars)
+  const [voiceTarget, setVoiceTarget] = useState<"whatsapp" | "whatsapp-prompt" | "email" | "email-prompt" | null>(null);
+  const voiceTargetRef = useRef<"whatsapp" | "whatsapp-prompt" | "email" | "email-prompt" | null>(null);
   const voiceEmailIdRef = useRef<string | null>(null);
+  const [emailEnhancePrompt, setEmailEnhancePrompt] = useState("");
+  const [whatsappEnhancePrompt, setWhatsappEnhancePrompt] = useState("");
+  const [emailVoiceFocus, setEmailVoiceFocus] = useState<"draft" | "prompt">("draft");
+  const emailVoiceFocusRef = useRef<"draft" | "prompt">("draft");
+  const [whatsappVoiceFocus, setWhatsappVoiceFocus] = useState<"draft" | "prompt">("draft");
+  const whatsappVoiceFocusRef = useRef<"draft" | "prompt">("draft");
 
   const {
     isListening,
@@ -259,12 +265,16 @@ function ContactsContent() {
     onTranscript: (liveText) => {
       if (voiceTargetRef.current === "whatsapp") {
         setWhatsappInput(liveText);
+      } else if (voiceTargetRef.current === "whatsapp-prompt") {
+        setWhatsappEnhancePrompt(liveText);
       } else if (voiceTargetRef.current === "email" && voiceEmailIdRef.current) {
         const targetEmailId = voiceEmailIdRef.current;
         setEmailDraftCustomText((prev) => ({
           ...prev,
           [targetEmailId]: liveText,
         }));
+      } else if (voiceTargetRef.current === "email-prompt") {
+        setEmailEnhancePrompt(liveText);
       }
     },
   });
@@ -291,7 +301,7 @@ function ContactsContent() {
   }, [activeTab, activeContact?.id, openEmailId]);
 
   const handleToggleDictation = (
-    target: "whatsapp" | "email",
+    target: "whatsapp" | "whatsapp-prompt" | "email" | "email-prompt",
     existingText: string,
     emailId?: string
   ) => {
@@ -1345,120 +1355,137 @@ function ContactsContent() {
                           )}
                         </div>
 
-                        {/* Thread Messages (Chronological) */}
-                        <div className="space-y-4">
-                          {activeThreadChain.map((msg) => (
-                            <div key={msg.id} className="border border-[#e2e8f0] rounded-xl p-4 bg-white shadow-2xs space-y-3">
-                              {/* Sender info */}
-                              <div className="flex items-start justify-between text-xs border-b border-[#f3f4f6] pb-2.5">
-                                <div className="flex items-center gap-2.5">
-                                  <div className="w-7 h-7 rounded-full bg-[#111215] text-white font-bold text-[11px] flex items-center justify-center shrink-0">
+                        {/* Thread Messages (Chronological, clean flat stream) */}
+                        <div className="divide-y divide-[#eef2f6]">
+                          {activeThreadChain.map((msg, idx) => (
+                            <details
+                              key={msg.id}
+                              open={idx === activeThreadChain.length - 1}
+                              className="group py-3.5 first:pt-1"
+                            >
+                              <summary className="list-none cursor-pointer flex items-center justify-between gap-2.5 select-none">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div className="w-6 h-6 rounded-full bg-[#111215] text-white font-bold text-[10px] flex items-center justify-center shrink-0">
                                     {getInitials(msg.sender)}
                                   </div>
-                                  <div>
-                                    <div className="font-semibold text-[#111215] text-xs">
-                                      {msg.sender}
-                                    </div>
-                                    <div className="text-[#64748b] text-[11px] font-mono">
-                                      &lt;{msg.senderEmail}&gt; · to me
-                                    </div>
-                                  </div>
+                                  <span className="font-semibold text-[#111215] text-xs truncate">
+                                    {msg.sender}
+                                  </span>
+                                  <span className="text-[#94a3b8] text-[11px] font-mono truncate hidden sm:inline">
+                                    &lt;{msg.senderEmail}&gt;
+                                  </span>
+                                  <span className="text-[#64748b] text-xs truncate group-open:hidden">
+                                    — {msg.snippet || msg.body}
+                                  </span>
                                 </div>
-                                <span className="text-[11px] text-[#8b929e] font-mono whitespace-nowrap">
+                                <span className="text-[11px] text-[#8b929e] font-mono whitespace-nowrap shrink-0">
                                   {msg.date ? `${msg.date} · ` : ""}{msg.time}
                                 </span>
-                              </div>
+                              </summary>
 
-                              {/* Message Body */}
-                              <div className="text-[13px] text-[#334155] leading-relaxed whitespace-pre-line py-1">
-                                {msg.body}
-                              </div>
-
-                              {/* Attachments */}
-                              {msg.hasAttachments && (
-                                <div className="pt-1 flex items-center gap-2">
-                                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[#cbd5e1] bg-[#f8fafc] text-xs text-[#334155]">
-                                    <Paperclip className="w-3.5 h-3.5 text-[#64748b]" />
-                                    <span>lease_addendum_2024.pdf</span>
-                                    <span className="text-[#94a3b8] text-[10px]">(2.4 MB)</span>
-                                  </div>
+                              <div className="pl-8.5 pt-2.5 space-y-2.5">
+                                <div className="text-[13px] text-[#334155] leading-relaxed whitespace-pre-line">
+                                  {msg.body}
                                 </div>
-                              )}
-                            </div>
+
+                                {msg.hasAttachments && (
+                                  <div className="flex items-center gap-2">
+                                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#e2e8f0] bg-[#f8fafc] text-xs text-[#334155]">
+                                      <Paperclip className="w-3.5 h-3.5 text-[#64748b]" />
+                                      <span>lease_addendum_2024.pdf</span>
+                                      <span className="text-[#94a3b8] text-[10px]">(2.4 MB)</span>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            </details>
                           ))}
                         </div>
 
-                        {/* Proposer Agent AI Draft Reply Box */}
-                        <div className="mt-4 pt-4 border-t border-[#e2e8f0] space-y-3 bg-[#f8fafc] p-4 rounded-xl border">
-                          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111215]">
-                            <Sparkles className="w-3.5 h-3.5 text-[#1a73e8]" />
-                            <span>AI Draft Reply (Proposer Agent)</span>
+                        {/* AI Draft Reply (Unified Clean Composer) */}
+                        <div className="mt-2 pt-4 border-t border-[#e2e8f0] space-y-2.5">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#111215]">
+                              <Sparkles className="w-3.5 h-3.5 text-[#1a73e8]" />
+                              <span>AI Draft Reply</span>
+                            </div>
+
+                            {activeOpenEmail.draftVariants && activeOpenEmail.draftVariants.length > 0 ? (
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {activeOpenEmail.draftVariants.map((variant, idx) => {
+                                  const isSelected =
+                                    (emailDraftChoices[activeOpenEmail.id] || activeOpenEmail.draftVariants![0].id) === variant.id;
+                                  return (
+                                    <button
+                                      key={variant.id || idx}
+                                      type="button"
+                                      onClick={() => handleSelectEmailDraft(activeOpenEmail.id, variant)}
+                                      className={cn(
+                                        "px-2.5 py-0.5 rounded-full text-[11px] font-medium transition-all cursor-pointer",
+                                        isSelected
+                                          ? "bg-[#111215] text-white"
+                                          : "text-[#475569] hover:bg-[#f1f5f9]"
+                                      )}
+                                    >
+                                      {variant.label || `Option ${idx + 1}`}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ) : null}
                           </div>
 
-                          {/* 3 Selectable Draft Variant Pills */}
-                          {activeOpenEmail.draftVariants && activeOpenEmail.draftVariants.length > 0 ? (
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              {activeOpenEmail.draftVariants.map((variant, idx) => {
-                                const isSelected =
-                                  (emailDraftChoices[activeOpenEmail.id] || activeOpenEmail.draftVariants![0].id) === variant.id;
-                                return (
-                                  <button
-                                    key={variant.id || idx}
-                                    type="button"
-                                    onClick={() => handleSelectEmailDraft(activeOpenEmail.id, variant)}
-                                    className={cn(
-                                      "px-2.5 py-1 rounded-full text-[11px] font-medium transition-all cursor-pointer border",
-                                      isSelected
-                                        ? "bg-[#111215] text-white border-[#111215] shadow-2xs"
-                                        : "bg-white border-[#cbd5e1] text-[#475569] hover:bg-[#f1f5f9]"
-                                    )}
-                                  >
-                                    {variant.label || `Option ${idx + 1}`}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          ) : null}
-
-                          {/* Editable Textarea */}
-                          <textarea
-                            rows={4}
-                            value={
-                              emailDraftCustomText[activeOpenEmail.id] !== undefined
-                                ? emailDraftCustomText[activeOpenEmail.id]
-                                : activeOpenEmail.draftVariants?.[0]?.body || ""
-                            }
-                            onChange={(e) =>
-                              setEmailDraftCustomText((prev) => ({
-                                ...prev,
-                                [activeOpenEmail.id]: e.target.value,
-                              }))
-                            }
-                            placeholder="Type or customize your email reply to this thread..."
-                            className="w-full p-2.5 rounded-lg text-xs leading-relaxed bg-white border border-[#cbd5e1] text-[#111215] placeholder:text-[#94a3b8] focus:outline-none focus:ring-1 focus:ring-[#1a73e8] resize-y"
-                          />
-
-                          {/* Enhance Prompt Bar for Email Draft */}
-                          {activeContact && (
-                            <EnhancePromptBar
-                              currentText={
+                          <div className="rounded-xl border border-[#e2e8f0] bg-white overflow-hidden focus-within:border-[#1a73e8] transition-colors">
+                            <textarea
+                              rows={6}
+                              value={
                                 emailDraftCustomText[activeOpenEmail.id] !== undefined
                                   ? emailDraftCustomText[activeOpenEmail.id]
                                   : activeOpenEmail.draftVariants?.[0]?.body || ""
                               }
-                              onEnhanced={(newText) =>
+                              onFocus={() => {
+                                emailVoiceFocusRef.current = "draft";
+                                setEmailVoiceFocus("draft");
+                              }}
+                              onChange={(e) =>
                                 setEmailDraftCustomText((prev) => ({
                                   ...prev,
-                                  [activeOpenEmail.id]: newText,
+                                  [activeOpenEmail.id]: e.target.value,
                                 }))
                               }
-                              onEnhanceApi={(instruction, currentText) =>
-                                enhanceContactEmailDraft(activeContact.id, activeOpenEmail.id, instruction, currentText)
-                              }
-                              placeholder="Enhance email draft (e.g. shorter, check lease, more formal)..."
-                              className="mt-1"
+                              placeholder="Type or customize your email reply to this thread..."
+                              className="w-full p-3 text-[13px] leading-relaxed bg-transparent border-0 text-[#111215] placeholder:text-[#94a3b8] focus:outline-none resize-y"
                             />
-                          )}
+
+                            {activeContact && (
+                              <EnhancePromptBar
+                                flat
+                                value={emailEnhancePrompt}
+                                onValueChange={setEmailEnhancePrompt}
+                                onInputFocus={() => {
+                                  emailVoiceFocusRef.current = "prompt";
+                                  setEmailVoiceFocus("prompt");
+                                }}
+                                isListening={activeVoiceTarget === "email-prompt"}
+                                onStopListening={stopListening}
+                                currentText={
+                                  emailDraftCustomText[activeOpenEmail.id] !== undefined
+                                    ? emailDraftCustomText[activeOpenEmail.id]
+                                    : activeOpenEmail.draftVariants?.[0]?.body || ""
+                                }
+                                onEnhanced={(newText) =>
+                                  setEmailDraftCustomText((prev) => ({
+                                    ...prev,
+                                    [activeOpenEmail.id]: newText,
+                                  }))
+                                }
+                                onEnhanceApi={(instruction, currentText) =>
+                                  enhanceContactEmailDraft(activeContact.id, activeOpenEmail.id, instruction, currentText)
+                                }
+                                placeholder="Enhance email draft (e.g. shorter, check lease, more formal)..."
+                              />
+                            )}
+                          </div>
 
                           {/* Send & Voice Dictation Footer */}
                           <div className="flex items-center justify-between gap-3 pt-1 flex-wrap">
@@ -1466,31 +1493,43 @@ function ContactsContent() {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  const currentEmailBody =
-                                    emailDraftCustomText[activeOpenEmail.id] !== undefined
-                                      ? emailDraftCustomText[activeOpenEmail.id]
-                                      : activeOpenEmail.draftVariants?.[0]?.body || "";
-                                  handleToggleDictation("email", currentEmailBody, activeOpenEmail.id);
+                                  if (emailVoiceFocusRef.current === "prompt") {
+                                    handleToggleDictation("email-prompt", emailEnhancePrompt);
+                                  } else {
+                                    const currentEmailBody =
+                                      emailDraftCustomText[activeOpenEmail.id] !== undefined
+                                        ? emailDraftCustomText[activeOpenEmail.id]
+                                        : activeOpenEmail.draftVariants?.[0]?.body || "";
+                                    handleToggleDictation("email", currentEmailBody, activeOpenEmail.id);
+                                  }
                                 }}
                                 className={cn(
                                   "px-2.5 py-1 rounded-full text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 shrink-0 border select-none",
-                                  activeVoiceTarget === "email"
+                                  activeVoiceTarget === "email" || activeVoiceTarget === "email-prompt"
                                     ? "bg-cyan-500 text-black border-cyan-400 shadow-[0_0_12px_rgba(0,229,255,0.6)] animate-pulse font-semibold ring-2 ring-cyan-300"
                                     : "bg-white hover:bg-[#f1f5f9] text-[#334155] hover:text-[#111215] border-[#cbd5e1]"
                                 )}
                                 title={
-                                  activeVoiceTarget === "email"
+                                  activeVoiceTarget === "email" || activeVoiceTarget === "email-prompt"
                                     ? "Listening... click to stop"
-                                    : `Voice dictation (${speechLang === "nl" ? "Dutch" : "English"})`
+                                    : `Dictate into ${emailVoiceFocus === "prompt" ? "AI prompt" : "email draft"} (${speechLang === "nl" ? "Dutch" : "English"})`
                                 }
                                 aria-label="Voice dictation for email reply"
                               >
-                                {activeVoiceTarget === "email" ? (
+                                {activeVoiceTarget === "email" || activeVoiceTarget === "email-prompt" ? (
                                   <MicOff className="w-3.5 h-3.5 text-black stroke-[2.5]" />
                                 ) : (
                                   <Mic className="w-3.5 h-3.5 text-[#1a73e8] stroke-[2]" />
                                 )}
-                                <span>{activeVoiceTarget === "email" ? "Listening..." : "Dictate"}</span>
+                                <span>
+                                  {activeVoiceTarget === "email-prompt"
+                                    ? "Listening (Prompt)..."
+                                    : activeVoiceTarget === "email"
+                                      ? "Listening..."
+                                      : emailVoiceFocus === "prompt"
+                                        ? "Dictate Prompt"
+                                        : "Dictate"}
+                                </span>
                               </button>
 
                               <button
@@ -1512,13 +1551,17 @@ function ContactsContent() {
                                 <span>{speechLang === "nl" ? "NL" : "EN"}</span>
                               </button>
 
-                              {activeVoiceTarget === "email" ? (
+                              {activeVoiceTarget === "email" || activeVoiceTarget === "email-prompt" ? (
                                 <span className="text-[11px] text-cyan-700 font-medium animate-pulse flex items-center gap-1.5 pl-1">
                                   <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 animate-ping inline-block" />
                                   <span>
-                                    {speechLang === "nl"
-                                      ? "Luisteren (Nederlands)..."
-                                      : "Listening (English)..."}
+                                    {activeVoiceTarget === "email-prompt"
+                                      ? speechLang === "nl"
+                                        ? "Luisteren naar prompt (Nederlands)..."
+                                        : "Listening to prompt (English)..."
+                                      : speechLang === "nl"
+                                        ? "Luisteren (Nederlands)..."
+                                        : "Listening (English)..."}
                                   </span>
                                 </span>
                               ) : (
@@ -1699,6 +1742,14 @@ function ContactsContent() {
                       {/* Enhance Prompt Bar for WhatsApp */}
                       {activeContact && (
                         <EnhancePromptBar
+                          value={whatsappEnhancePrompt}
+                          onValueChange={setWhatsappEnhancePrompt}
+                          onInputFocus={() => {
+                            whatsappVoiceFocusRef.current = "prompt";
+                            setWhatsappVoiceFocus("prompt");
+                          }}
+                          isListening={activeVoiceTarget === "whatsapp-prompt"}
+                          onStopListening={stopListening}
                           currentText={whatsappInput}
                           onEnhanced={(newText) => setWhatsappInput(newText)}
                           onEnhanceApi={(instruction, currentText) =>
@@ -1717,6 +1768,10 @@ function ContactsContent() {
                             ref={whatsappTextareaRef}
                             rows={1}
                             value={whatsappInput}
+                            onFocus={() => {
+                              whatsappVoiceFocusRef.current = "draft";
+                              setWhatsappVoiceFocus("draft");
+                            }}
                             onChange={(e) => setWhatsappInput(e.target.value)}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" && !e.shiftKey) {
@@ -1748,21 +1803,27 @@ function ContactsContent() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => handleToggleDictation("whatsapp", whatsappInput)}
+                              onClick={() => {
+                                if (whatsappVoiceFocusRef.current === "prompt") {
+                                  handleToggleDictation("whatsapp-prompt", whatsappEnhancePrompt);
+                                } else {
+                                  handleToggleDictation("whatsapp", whatsappInput);
+                                }
+                              }}
                               className={cn(
                                 "p-1.5 rounded-full cursor-pointer transition-all shrink-0 flex items-center justify-center",
-                                activeVoiceTarget === "whatsapp"
+                                activeVoiceTarget === "whatsapp" || activeVoiceTarget === "whatsapp-prompt"
                                   ? "bg-cyan-500 text-black shadow-[0_0_12px_rgba(0,229,255,0.7)] animate-pulse ring-2 ring-cyan-300"
                                   : "text-[#2563eb] hover:text-[#1d4ed8] hover:bg-[#eff6ff]"
                               )}
                               title={
-                                activeVoiceTarget === "whatsapp"
+                                activeVoiceTarget === "whatsapp" || activeVoiceTarget === "whatsapp-prompt"
                                   ? "Listening... click to stop"
-                                  : `Voice dictation (${speechLang === "nl" ? "Dutch" : "English"})`
+                                  : `Dictate into ${whatsappVoiceFocus === "prompt" ? "AI prompt" : "WhatsApp message"} (${speechLang === "nl" ? "Dutch" : "English"})`
                               }
                               aria-label="Voice input for WhatsApp"
                             >
-                              {activeVoiceTarget === "whatsapp" ? (
+                              {activeVoiceTarget === "whatsapp" || activeVoiceTarget === "whatsapp-prompt" ? (
                                 <MicOff className="w-4 h-4 stroke-[2.5]" />
                               ) : (
                                 <Mic className="w-4 h-4" />
@@ -1782,13 +1843,17 @@ function ContactsContent() {
                           <Send className="w-4 h-4 ml-0.5" />
                         </button>
                       </div>
-                      {activeVoiceTarget === "whatsapp" && (
+                      {(activeVoiceTarget === "whatsapp" || activeVoiceTarget === "whatsapp-prompt") && (
                         <div className="text-[11px] text-cyan-700 font-medium animate-pulse flex items-center gap-1.5 px-2">
                           <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 animate-ping inline-block" />
                           <span>
-                            {speechLang === "nl"
-                              ? "Luisteren naar spraak (Nederlands)..."
-                              : "Listening to speech (English)..."}
+                            {activeVoiceTarget === "whatsapp-prompt"
+                              ? speechLang === "nl"
+                                ? "Luisteren naar prompt (Nederlands)..."
+                                : "Listening to prompt (English)..."
+                              : speechLang === "nl"
+                                ? "Luisteren naar spraak (Nederlands)..."
+                                : "Listening to speech (English)..."}
                           </span>
                         </div>
                       )}

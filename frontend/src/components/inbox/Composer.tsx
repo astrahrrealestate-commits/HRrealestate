@@ -168,6 +168,13 @@ export function Composer({
     isEditingFullRef.current = isEditingFull;
   }, [isEditingFull]);
 
+  const [activeVoiceField, setActiveVoiceField] = useState<"draft" | "prompt">("draft");
+  const activeVoiceFieldRef = useRef<"draft" | "prompt">("draft");
+  const handleFocusField = (field: "draft" | "prompt") => {
+    activeVoiceFieldRef.current = field;
+    setActiveVoiceField(field);
+  };
+
   const isDutchThread = (detectedLanguage || "").toLowerCase().includes("dutch") || drafts.some((d) => d.language === "nl");
   const {
     isListening,
@@ -179,21 +186,26 @@ export function Composer({
   } = useVoiceInput({
     initialLang: isDutchThread ? "nl" : "en",
     onTranscript: (liveText) => {
-      typedByThread.current[threadKeyRef.current] = liveText;
-      setContent(liveText);
-      if (isEditingFullRef.current) {
-        setFullEditText(liveText);
+      if (activeVoiceFieldRef.current === "prompt") {
+        setEnhancePrompt(liveText);
+        setEnhanceError(null);
+      } else {
+        typedByThread.current[threadKeyRef.current] = liveText;
+        setContent(liveText);
+        if (isEditingFullRef.current) {
+          setFullEditText(liveText);
+        }
       }
     },
   });
 
-  const enhanceVoice = useVoiceInput({
-    initialLang: isDutchThread ? "nl" : "en",
-    onTranscript: (liveText) => {
-      setEnhancePrompt(liveText);
-      setEnhanceError(null);
-    },
-  });
+  const handleToggleVoice = (draftOverride?: string) => {
+    if (activeVoiceFieldRef.current === "prompt") {
+      toggleVoiceInput(enhancePrompt);
+    } else {
+      toggleVoiceInput(draftOverride ?? content);
+    }
+  };
   const effectiveDrafts =
     enhancedDraftsState && enhancedDraftsState.threadKey === key ? enhancedDraftsState.drafts : drafts;
 
@@ -206,7 +218,7 @@ export function Composer({
         : "Draft a helpful, professional reply based on this message and thread context.");
     const targetCaseId = caseId || key;
     if (!targetCaseId || isEnhancing) return;
-    if (enhanceVoice.isListening) enhanceVoice.stopListening();
+    if (isListening && activeVoiceFieldRef.current === "prompt") stopListening();
     setIsEnhancing(true);
     setEnhanceError(null);
     const previous = content;
@@ -317,6 +329,7 @@ export function Composer({
             ref={enhanceTextareaRef}
             rows={1}
             value={enhancePrompt}
+            onFocus={() => handleFocusField("prompt")}
             onChange={(e) => {
               setEnhancePrompt(e.target.value);
               setEnhanceError(null);
@@ -343,7 +356,10 @@ export function Composer({
           <div className="flex items-center gap-1 flex-wrap min-w-0">
             {!enhancePrompt.trim() && !isEnhancing && (
               <>
-                {(["Shorter", "Firmer", "More polite"] as const).map((chip) => (
+                {(hasDraft
+                  ? (["Shorter", "Firmer", "More polite"] as const)
+                  : (["Follow-up", "Request info", "Confirm inspection"] as const)
+                ).map((chip) => (
                   <button
                     key={chip}
                     type="button"
@@ -659,8 +675,8 @@ export function Composer({
   }, [content, isDesktopExpanded, isSent, hasDraft, activeChannel, isListening]);
 
   useEffect(() => {
-    syncTextareaHeight(enhanceTextareaRef.current, 120, enhanceVoice.isListening);
-  }, [enhancePrompt, enhanceVoice.isListening, isDesktopExpanded, isMobileDraftsOpen]);
+    syncTextareaHeight(enhanceTextareaRef.current, 120, isListening && activeVoiceField === "prompt");
+  }, [enhancePrompt, isListening, activeVoiceField, isDesktopExpanded, isMobileDraftsOpen]);
 
   const currentCachedEn = drafts.find((d) => d.text.trim() === content.trim())?.englishMeaning;
   const mobileEnAvailable = drafts.some((d) => d.language === "nl") || Boolean(currentCachedEn);
@@ -851,7 +867,7 @@ export function Composer({
               <div className="relative shrink-0 flex items-center pb-0.5">
                 <button
                   type="button"
-                  onClick={() => toggleVoiceInput(content)}
+                  onClick={() => handleToggleVoice()}
                   className={cn(
                     "w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer",
                     isListening
@@ -888,6 +904,7 @@ export function Composer({
                   ref={collapsedTextareaRef}
                   rows={1}
                   value={content}
+                  onFocus={() => handleFocusField("draft")}
                   onChange={(e) => editContent(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && (activeChannel === "gmail" ? (e.metaKey || e.ctrlKey) : !e.shiftKey)) {
@@ -1100,6 +1117,7 @@ export function Composer({
                   ref={mobileExpandedTextareaRef}
                   rows={4}
                   value={content}
+                  onFocus={() => handleFocusField("draft")}
                   onChange={(e) => editContent(e.target.value)}
                   placeholder="Edit Astra draft..."
                   className="w-full min-h-[100px] max-h-[220px] text-[15px] p-2.5 pr-18 bg-transparent text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none resize-none leading-snug"
@@ -1123,7 +1141,7 @@ export function Composer({
                   )}
                   <button
                     type="button"
-                    onClick={() => toggleVoiceInput(content)}
+                    onClick={() => handleToggleVoice()}
                     className={cn(
                       "w-7 h-7 rounded-full flex items-center justify-center border transition-all cursor-pointer",
                       isListening
@@ -1425,6 +1443,7 @@ export function Composer({
               ref={desktopTextareaRef}
               rows={4}
               value={content}
+              onFocus={() => handleFocusField("draft")}
               onChange={(e) => editContent(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && (activeChannel === "gmail" ? (e.metaKey || e.ctrlKey) : !e.shiftKey)) {
@@ -1470,7 +1489,11 @@ export function Composer({
               <button
                 type="button"
                 onClick={() => {
-                  setIsEnhanceOpen((prev) => !prev);
+                  setIsEnhanceOpen((prev) => {
+                    const next = !prev;
+                    handleFocusField(next ? "prompt" : "draft");
+                    return next;
+                  });
                   setTimeout(() => enhanceTextareaRef.current?.focus(), 40);
                 }}
                 className={cn(
@@ -1487,14 +1510,18 @@ export function Composer({
 
               <button
                 type="button"
-                onClick={() => toggleVoiceInput(content)}
+                onClick={() => handleToggleVoice()}
                 className={cn(
                   "px-2 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 shrink-0 select-none",
                   isListening
                     ? "bg-cyan-500 text-black shadow-[0_0_12px_rgba(0,229,255,0.6)] animate-pulse font-semibold"
                     : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)]/70"
                 )}
-                title={isListening ? "Listening... click to stop" : `Voice dictation (${speechLang === "nl" ? "Dutch" : "English"})`}
+                title={
+                  isListening
+                    ? "Listening... click to stop"
+                    : `Dictate into ${activeVoiceField === "prompt" && isEnhanceOpen ? "AI prompt" : "draft"} (${speechLang === "nl" ? "Dutch" : "English"})`
+                }
                 aria-label="Voice input"
               >
                 {isListening ? (
@@ -1502,7 +1529,15 @@ export function Composer({
                 ) : (
                   <Mic className="w-3.5 h-3.5 text-[var(--accent-ink)] stroke-[2]" />
                 )}
-                <span>{isListening ? "Listening..." : "Dictate"}</span>
+                <span>
+                  {isListening
+                    ? activeVoiceField === "prompt"
+                      ? "Listening (Prompt)..."
+                      : "Listening..."
+                    : activeVoiceField === "prompt" && isEnhanceOpen
+                      ? "Dictate Prompt"
+                      : "Dictate"}
+                </span>
               </button>
 
               <button
@@ -1695,7 +1730,7 @@ export function Composer({
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => toggleVoiceInput(fullEditText)}
+                  onClick={() => handleToggleVoice(fullEditText)}
                   className={cn(
                     "p-1.5 rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 border",
                     isListening
@@ -1725,6 +1760,7 @@ export function Composer({
               <textarea
                 autoFocus
                 value={fullEditText}
+                onFocus={() => handleFocusField("draft")}
                 onChange={(e) => setFullEditText(e.target.value)}
                 className="flex-1 w-full text-base sm:text-[14.5px] leading-relaxed p-3.5 bg-[var(--bg)] border border-[var(--line)] rounded-[var(--radius-ctl)] text-[var(--ink)] focus:outline-none focus:border-[var(--ink)] resize-none overflow-y-auto"
               />

@@ -21,7 +21,7 @@ from app.core.logging import get_logger
 from app.core.settings import Settings
 from app.db.models import ActionRow, Case, CaseLink, ChannelIdentity, MessageRow, Person, UnderstandingRow
 from app.db.models.ingestion import not_chat_only
-from app.pipeline import enhance, propose
+from app.pipeline import case_repo, enhance, propose
 
 router = APIRouter(prefix="/api/contacts", tags=["contacts"], dependencies=[Depends(require_section("contacts"))])
 log = get_logger(__name__)
@@ -49,7 +49,7 @@ class GenerateDraftsRequest(BaseModel):
 
 
 class EnhanceContactDraftRequest(BaseModel):
-    instruction: str = Field(min_length=1, max_length=600, description="Instruction for refining the draft")
+    instruction: str = Field(default="", max_length=600, description="Instruction for refining or auto-drafting")
     current_text: str = Field(default="", description="Existing draft text to improve")
 
 
@@ -668,9 +668,12 @@ def enhance_email_draft(
         link = session.scalar(
             select(CaseLink).where(CaseLink.company_id == principal.company_id, CaseLink.message_id == msg_uuid)
         )
-        if link is None:
-            raise HTTPException(status_code=404, detail="No active thread case found for this message")
-        case_id = link.case_id
+        if link is not None:
+            case_id = link.case_id
+        else:
+            case_id = case_repo.case_of_message(session, principal.company_id, msg_uuid)
+            if case_id is None:
+                raise HTTPException(status_code=404, detail="No active thread case found for this message")
 
     res = enhance.enhance_draft(
         engine,

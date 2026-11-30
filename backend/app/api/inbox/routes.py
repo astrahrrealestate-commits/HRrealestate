@@ -1229,7 +1229,7 @@ def send_thread_reply(
 
 
 class EnhanceDraftRequest(BaseModel):
-    instruction: str = Field(min_length=1, max_length=500, description="How to improve or redraft the reply")
+    instruction: str = Field(default="", max_length=500, description="How to improve or redraft the reply")
     current_text: str = Field(default="", max_length=8000, description="Current text in the composer")
     message_id: str | None = Field(default=None, description="Optional target message UUID on this thread")
 

@@ -1919,7 +1919,7 @@ export async function enhanceContactEmailDraft(
   messageId: string,
   instruction: string,
   currentText: string
-): Promise<{ ok: boolean; enhancedText?: string; problem?: string; sourcesUsed?: string[] }> {
+): Promise<{ ok: boolean; enhancedText?: string; variants?: string[]; problem?: string; sourcesUsed?: string[] }> {
   try {
     const res = await apiFetch(
       `${BACKEND_BASE_URL}/api/contacts/${encodeURIComponent(contactId)}/messages/${encodeURIComponent(messageId)}/enhance`,
@@ -1935,6 +1935,7 @@ export async function enhanceContactEmailDraft(
       return {
         ok: data.ok,
         enhancedText: data.enhanced_text || data.variants?.[0],
+        variants: data.variants || (data.enhanced_text ? [data.enhanced_text] : []),
         problem: data.problem,
         sourcesUsed: data.sources_used,
       };
@@ -1950,7 +1951,7 @@ export async function enhanceContactWhatsAppDraft(
   contactId: string,
   instruction: string,
   currentText: string
-): Promise<{ ok: boolean; enhancedText?: string; problem?: string; sourcesUsed?: string[] }> {
+): Promise<{ ok: boolean; enhancedText?: string; variants?: string[]; problem?: string; sourcesUsed?: string[] }> {
   try {
     const res = await apiFetch(
       `${BACKEND_BASE_URL}/api/contacts/${encodeURIComponent(contactId)}/whatsapp/enhance`,
@@ -1966,6 +1967,7 @@ export async function enhanceContactWhatsAppDraft(
       return {
         ok: data.ok,
         enhancedText: data.enhanced_text || data.variants?.[0],
+        variants: data.variants || (data.enhanced_text ? [data.enhanced_text] : []),
         problem: data.problem,
         sourcesUsed: data.sources_used,
       };

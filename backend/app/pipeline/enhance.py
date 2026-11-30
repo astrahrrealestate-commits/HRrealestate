@@ -306,12 +306,12 @@ def enhance_draft(
     company_id: UUID,
     case_id: UUID,
     *,
-    instruction: str,
+    instruction: str = "",
     current_text: str = "",
     message_id: UUID | None = None,
     searcher: Searcher | None = None,
 ) -> EnhanceResult:
-    """Enhance a reply draft using the owner's instruction, fetching only missing RAG/mail/web/DB context."""
+    """Enhance or create a reply draft using owner instructions or auto-drafting across full RAG/mail/web context."""
     now = datetime.now(UTC)
     embedder = build_embedder(settings)
     with Session(engine) as session:
@@ -330,14 +330,20 @@ def enhance_draft(
             return EnhanceResult(ok=False, problem="Message has not finished analysis yet.")
         und = Understanding.model_validate(with_defaults(und_row.body))
         state = redraft.message_state(session, company_id, msg.id, now)
-        if state.kind in ("busy", "held"):
-            return EnhanceResult(ok=False, problem=redraft.BUSY if state.kind == "busy" else redraft.HELD)
+        if state.kind == "held":
+            return EnhanceResult(ok=False, problem=redraft.HELD)
         msg_copy = MessageRow(
             id=msg.id, company_id=msg.company_id, person_id=msg.person_id, channel=msg.channel,
             direction=msg.direction, sent_at=msg.sent_at, meta=msg.meta,
         )  # fmt: skip
 
-    clean_guidance = guidance_for(instruction).text or instruction.strip()[:400]
+    default_guidance = (
+        "Draft a helpful, professional reply based on this message and thread context."
+        if not current_text.strip()
+        else "Improve clarity, tone, and completeness while keeping all facts accurate."
+    )
+    raw_instruction = instruction.strip() or default_guidance
+    clean_guidance = guidance_for(raw_instruction).text or raw_instruction[:400]
     norm_instruction = " ".join(clean_guidance.lower().split())
     if norm_instruction in _FAST_STYLE_PHRASES and current_text.strip() and state.kind == "pending" and state.pending:
         fast_result = _fast_style_rewrite(
