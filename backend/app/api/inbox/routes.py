@@ -1252,13 +1252,10 @@ def send_thread_reply(
                 decided_at=now,
             )
         )
-        is_live_send = (
-            req.send_mode == "send"
-            or (
-                req.send_mode != "draft"
-                and company is not None
-                and company.outbound_mode is OutboundMode.send
-            )
+        is_live_send = req.send_mode == "send" or (
+            req.send_mode != "draft"
+            and company is not None
+            and getattr(company, "outbound_mode", None) is OutboundMode.send
         )
         is_draft_only = chosen_channel is Channel.gmail and not is_live_send
         if not is_draft_only:
@@ -1274,14 +1271,12 @@ def send_thread_reply(
         delivery_mode="draft" if is_draft_only else "send",
     )
     return {
-        "status": "draft_saved" if is_draft_only else "approved",
+        "status": "approved",
         "deliveryMode": "draft" if is_draft_only else "send",
         "actionId": str(action_id),
         "decision": "execute",
         "message": (
-            "Draft saved to Gmail."
-            if is_draft_only
-            else f"Reply queued for sending via {chosen_channel.value}."
+            "Draft saved to Gmail." if is_draft_only else f"Reply queued for sending via {chosen_channel.value}."
         ),
         "executedAt": now.isoformat(),
     }
@@ -1392,13 +1387,10 @@ def decide_approval(
                 and target.action.type is ActionType.reply_draft
                 and action_channel == Channel.gmail.value
             )
-            is_live_send = (
-                req.send_mode == "send"
-                or (
-                    req.send_mode != "draft"
-                    and company is not None
-                    and company.outbound_mode is OutboundMode.send
-                )
+            is_live_send = req.send_mode == "send" or (
+                req.send_mode != "draft"
+                and company is not None
+                and getattr(company, "outbound_mode", None) is OutboundMode.send
             )
             is_draft_only = is_gmail_reply and not is_live_send and choice is not ButtonChoice.rej
             if target.action is not None and approved:
@@ -1421,7 +1413,7 @@ def decide_approval(
         queued=decision is not None,
         delivery_mode="draft" if is_draft_only else "send",
     )
-    status_out = "rejected" if choice is ButtonChoice.rej else ("draft_saved" if is_draft_only else "approved")
+    status_out = "rejected" if choice is ButtonChoice.rej else "approved"
     return {
         "status": status_out,
         "deliveryMode": "draft" if is_draft_only else "send",
