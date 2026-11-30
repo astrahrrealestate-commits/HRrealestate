@@ -353,6 +353,20 @@ def test_expiring_one_draft_version_leaves_a_later_one_waiting(
     assert len(_pending_replies(migrated_engine, c_id)) == 1
 
 
+def test_draft_open_drafts_an_urgent_mail_that_triage_saw_no_question_in(
+    test_settings: Settings, migrated_engine: Engine, committed_company: Company
+) -> None:
+    cid = committed_company.id
+    connect(migrated_engine, cid)
+    p = person(migrated_engine, cid)
+    c_id = case(migrated_engine, cid, p)
+    urgent = {**understanding_body(requires_reply=False), "urgency": "high"}
+    mail(migrated_engine, cid, person_id=p, case_id=c_id, thread="u", at=NOW - timedelta(days=2),
+         text="Laatste aanmaning: de factuur staat nog open.", understood=urgent)  # fmt: skip
+    report = draft_open(migrated_engine, test_settings, MAILBOX, dry_run=False, prepare=_no_prepare)
+    assert report.drafted == (c_id,)
+
+
 def test_draft_open_skips_a_case_harjot_answered_in_quoted_history(
     test_settings: Settings, migrated_engine: Engine, committed_company: Company
 ) -> None:

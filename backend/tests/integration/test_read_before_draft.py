@@ -365,6 +365,21 @@ def test_research_runs_only_when_needed_and_every_finding_has_a_url(
     assert research_for(migrated_engine, test_settings, cid, mid_no, searcher=lambda d: FakeSearch(tuple(d))) == ()
     assert research_for(migrated_engine, test_settings, cid, mid_fyi, searcher=lambda d: FakeSearch(tuple(d))) == ()
     assert calls == []
+    mid_urgent = add_mail(migrated_engine, cid, "Dringend: de VvE norm.", sender=ANOUK)
+    urgent = {**understanding_body(requires_reply=False, research=["Wat is de VvE norm?"]), "urgency": "high"}
+    with Session(migrated_engine) as s, s.begin():
+        s.add(
+            UnderstandingRow(
+                company_id=cid,
+                message_id=mid_urgent,
+                category=Category.maintenance,
+                urgency="high",
+                body=urgent,
+                prompt_version="understanding/v4",
+            )
+        )
+    assert research_for(migrated_engine, test_settings, cid, mid_urgent, searcher=lambda d: FakeSearch(tuple(d)))
+    calls.clear()
     findings = research_for(migrated_engine, test_settings, cid, mid_yes, searcher=lambda d: FakeSearch(tuple(d)))
     assert len(findings) == 1
     assert findings[0].url == "https://wetten.overheid.nl/huurverhoging"

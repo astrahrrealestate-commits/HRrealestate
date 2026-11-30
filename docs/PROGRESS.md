@@ -554,7 +554,9 @@ bidirectional translation controls onto the new unified Composer, and fixed what
 - [ ] Mail triaged "no reply needed" is not reviewed for wrong verdicts
 - [x] `draft-open` replaces an unedited waiting draft for an older mail once the newest has its own (supersedes the skip above); edited or approved drafts are left alone
 - [x] A company still on the bundled persona follows the bundled file (stage held an older, shorter sample)
-- [ ] Web research is off on stage (`PRICE_SEARCH_PROVIDER` unset): drafts made so far had none
+- [x] Web research on stage for drafts and quote checks (`PRICE_SOURCE=web`, `PRICE_SEARCH_PROVIDER=gemini`, task defs worker:13 / api:9); drafts made before had none
+- [x] Urgent mail and mail from a person involved is drafted though triage saw no question ([ADR 0021](adr/0021-draft-scope.md))
+- [ ] Not yet measured: how many of the extra drafts Harjot keeps; research quality on real quotes
 - [ ] Drafts made with the old sample persona are not yet redrafted
 
 ## Dashboard, filters, categories and follow-ups (2026-11-29; [ADR 0020](adr/0020-one-thread-index-for-inbox.md))

@@ -26,6 +26,7 @@ from app.llm.calls import CallContext, run_agent
 from app.llm.embeddings import TextEmbedder, build_embedder
 from app.pipeline import case_repo
 from app.pipeline.draft_quality import usable_variants
+from app.pipeline.draft_scope import wants_draft
 from app.pipeline.propose_load import Loaded, load, with_defaults
 from app.pipeline.propose_persist import ProposeResult, existing, lock_message, persist, record_draft
 from app.pipeline.rules import RuleContext, RuleDecision, apply_rules
@@ -46,7 +47,9 @@ QUALITY_FEEDBACK = (
 
 
 NO_REPLY_RATIONALE = "No reply drafted"  # app.outcomes.draft_report counts it with the generic ones
-NO_REPLY_DRAFTED = "No reply was drafted, though triage says this one needs it. Check the notes; Astra can draft one."
+NO_REPLY_DRAFTED = (
+    "No reply was drafted for this message, though it should have one. Check the notes; Astra can draft it."
+)
 NO_REPLY_FEEDBACK = (
     "This message needs an answer but there was no reply_draft. Include exactly one reply_draft to the person who"
     " wrote. Leave it out only when the rules above or Harjot's standing rules forbid replying, or the writer is an"
@@ -132,6 +135,15 @@ def _without_reply(loaded: Loaded, first: list[Action], retry: list[Action]) -> 
     return [*sorted(others, key=_rank)[:3], _notice(loaded.ctx.case_id, text, why)]
 
 
+def _optional(actions: list[Action]) -> list[Action]:
+    """A draft nobody asked for: a real reply is kept with its proposal, otherwise only an escalation. No retry and no
+    notice, so thanks and FYI mail never turns into a card that says no draft could be made."""
+    kept = _keep_usable(actions)
+    if kept is not None and _has_reply(kept):
+        return kept
+    return [a for a in actions if a.type is ActionType.escalate][:1]
+
+
 def _retried(engine: Engine, settings: Settings, loaded: Loaded, first: list[Action]) -> list[Action]:
     """One more attempt, told what was wrong with the first."""
     feedback = QUALITY_FEEDBACK if _has_reply(first) else NO_REPLY_FEEDBACK
@@ -145,6 +157,8 @@ def _drafted(engine: Engine, settings: Settings, loaded: Loaded) -> list[Action]
     if loaded.ctx.mode != "reply":
         return actions
     und = loaded.ctx.understanding
+    if not (und.requires_reply or und.suspicious.flag or loaded.ctx.guided):
+        return _optional(actions)
     needs_reply = und.requires_reply and not und.suspicious.flag
     if (kept := _acceptable(actions, needs_reply)) is not None:
         return kept
@@ -223,7 +237,8 @@ def _prepare(
             return ProposeResult()
         case = case_repo.get_case(session, msg.company_id, case_id)
         understanding = Understanding.model_validate(with_defaults(und.body))
-        if not force_reply and not understanding.requires_reply and not understanding.suspicious.flag:
+        wanted = force_reply or wants_draft(understanding, msg.sender_identity, msg.channel)
+        if not wanted and not understanding.suspicious.flag:
             return ProposeResult()  # nothing to answer: no proposal, no draft, no model call (suspicious mail stays)
         if force_reply and not understanding.requires_reply:
             understanding = understanding.model_copy(update={"requires_reply": True})

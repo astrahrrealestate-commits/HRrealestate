@@ -29,3 +29,7 @@ the digest, the evals and the API schema.
 - New role kinds later (notary, bailiff) are enum values in a JSON field, not migrations.
 - Rejected: new `Category` values (migration plus six branching code paths) and a separate sender-classification
   agent (a second model call per message for a label).
+
+
+## Amendment (2026-11-30)
+[0021](0021-draft-scope.md): `urgency` and `sender_role` also decide whether an optional draft is made.

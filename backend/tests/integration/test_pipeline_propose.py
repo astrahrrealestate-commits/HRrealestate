@@ -24,6 +24,7 @@ from app.core.ids import new_id
 from app.core.settings import Settings
 from app.db.enums import ActionStatus, ApprovalStatus, LinkMethod, PersonKind
 from app.db.models import ActionRow, Approval, Company, MessageRow, Person, RawEvent, TaskRow, UnderstandingRow
+from app.llm import fakes
 from app.pipeline import case_repo
 from app.pipeline.propose import load_message, propose_for_message
 
@@ -198,6 +199,59 @@ def test_mail_that_needs_no_reply_gets_no_proposal_no_draft_and_no_model_call(
     result = propose_for_message(migrated_engine, test_settings, _setup(migrated_engine, cid, requires_reply=False))
     assert (result.approval_ids, result.exceptions) == ([], 0)
     assert _actions(migrated_engine, cid) == []
+
+
+@pytest.mark.parametrize(
+    ("urgency", "role"), [(Urgency.high, None), (Urgency.low, SenderRole.tenant)], ids=["urgent", "tenant"]
+)
+def test_urgent_mail_and_mail_from_a_person_are_drafted_though_triage_saw_no_question(
+    urgency: Urgency, role: SenderRole | None, test_settings: Settings, migrated_engine: Engine,
+    committed_company: Company,
+) -> None:  # fmt: skip
+    mid = _setup(migrated_engine, committed_company.id, requires_reply=False, urgency=urgency, sender_role=role)
+    propose_for_message(migrated_engine, test_settings, mid)
+    with Session(migrated_engine) as s:
+        kinds = list(s.scalars(select(ActionRow.type).where(ActionRow.context_ref.contains([mid]))))
+    assert ActionType.reply_draft in kinds
+
+
+def _optional_answer(monkeypatch: pytest.MonkeyPatch, kind: str, payload: dict[str, object]) -> list[str]:
+    prompts: list[str] = []
+
+    def fake(prompt: str) -> dict[str, object]:
+        prompts.append(prompt)
+        case_id = prompt.split("case_id: ", 1)[1].split("\n", 1)[0]
+        return {"actions": [{"type": kind, "case_id": case_id, "payload": {"kind": kind, **payload}, "rationale": "r",
+                             "context_ref": [], "draft_version": 1}]}  # fmt: skip
+
+    monkeypatch.setattr(fakes, "fake_proposer", fake)
+    return prompts
+
+
+_EMPTY = "Beste,\n\nDank voor uw bericht. Wij komen er zo snel mogelijk op terug.\n\nGroet,\nHarjot"
+
+
+@pytest.mark.parametrize(
+    ("kind", "payload", "kept"),
+    [
+        ("update_case_state", {"new_state": "resolved"}, []),
+        ("notify_owner", {"text": "FYI"}, []),
+        ("reply_draft", {"channel": "gmail", "subject": None, "body_variants": [_EMPTY, _EMPTY + " "],
+                         "commitments": []}, []),
+        ("escalate", {"reason": "Lek"}, [ActionType.escalate]),
+    ],
+    ids=["no-reply", "note-only", "empty-draft", "escalation"],
+)  # fmt: skip
+def test_a_draft_triage_did_not_ask_for_is_optional(
+    kind: str, payload: dict[str, object], kept: list[ActionType], test_settings: Settings, migrated_engine: Engine,
+    committed_company: Company, monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    prompts = _optional_answer(monkeypatch, kind, payload)
+    mid = _setup(migrated_engine, committed_company.id, requires_reply=False, urgency=Urgency.high)
+    propose_for_message(migrated_engine, test_settings.model_copy(update={"llm_model": "fake"}), mid)
+    with Session(migrated_engine) as s:
+        kinds = list(s.scalars(select(ActionRow.type).where(ActionRow.company_id == committed_company.id)))
+    assert (len(prompts), kinds) == (1, kept)
 
 
 def test_suspicious_mail_is_still_flagged_even_if_it_needs_no_reply(

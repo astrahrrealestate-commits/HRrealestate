@@ -174,8 +174,10 @@ module "ecs" {
     { name = "DRIVE_PROVIDER", value = "google" }, # files with the owner's connected Google account
     # Not used by this client: Chat refuses every webhook token instead of the unsigned-token fake.
     { name = "GOOGLE_CHAT_PROVIDER", value = "none" },
-    # Quote checker against the company's own competitor rate cards (no fake prices, no web search provider yet).
-    { name = "PRICE_SOURCE", value = "competitors" },
+    # Quote checks and draft research search the web through Gemini grounding (2026-11-30); competitor rate cards are
+    # still included. PRICE_ALLOWED_DOMAINS is unset, so any host may be a price source.
+    { name = "PRICE_SOURCE", value = "web" },
+    { name = "PRICE_SEARCH_PROVIDER", value = "gemini" },
     { name = "TENANT_SENDS_PER_HOUR", value = "30" },
     # BRIXX Data API mirror (live on stage since 2026-11-15; prod has no BRIXX_TOKEN yet).
     { name = "BRIXX_PROVIDER", value = "api" },

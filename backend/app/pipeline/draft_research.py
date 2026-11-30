@@ -26,12 +26,13 @@ from app.contracts.research import Finding
 from app.core.errors import EstateOSError
 from app.core.logging import get_logger
 from app.core.settings import Settings
-from app.db.models import DocumentRow, UnderstandingRow
+from app.db.models import DocumentRow, MessageRow, UnderstandingRow
 from app.llm.agents.draft_research import DRAFT_RESEARCH, ResearchSource, draft_research_prompt
 from app.llm.calls import CallContext, is_transient, run_agent
 from app.pipeline.concierge_sanitize import redact_contact
 from app.pipeline.document_qa import strip_risky
 from app.pipeline.document_search import DRIVE_URL, DocFilter
+from app.pipeline.draft_scope import wants_draft
 from app.pipeline.rag import retrieve_cheap
 
 log = get_logger(__name__)
@@ -323,7 +324,10 @@ def research_for(
         row, und = loaded
         if row.research is not None:
             return stored_findings(row.research)
-        if not und.needs_research or not und.requires_reply or und.suspicious.flag:
+        msg = session.get(MessageRow, message_id)
+        if msg is None or msg.company_id != company_id or not und.needs_research or und.suspicious.flag:
+            return ()
+        if not wants_draft(und, msg.sender_identity, msg.channel):
             return ()
     findings, unanswered, failed, searches = _run_questions(
         engine, settings, company_id, message_id, und.research_questions, und.category, searcher, clock

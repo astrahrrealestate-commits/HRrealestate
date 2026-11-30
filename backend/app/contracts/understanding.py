@@ -29,6 +29,8 @@ class SenderRole(StrEnum):
     """Who the model thinks wrote a property-related message. A display and drafting-register hint only: the directory
     decides who a person is, and recipients never come from this (ADR 0014)."""
 
+    # Since ADR 0021 it also decides whether an optional draft is made. (A comment: the docstring is in the LLM schema.)
+
     tenant = "tenant"
     contractor = "contractor"
     legal = "legal"  # advocate, notary, bailiff

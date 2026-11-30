@@ -1,9 +1,10 @@
 """After a reload: draft the conversations still waiting for Harjot (M13 T2, option A in the spec).
 
 History mail is never drafted on its own. This looks at every open case and drafts only its newest mail, and only when
-it is recent, needs an answer and nobody has given one. "Answered" also means: Harjot's own mail came after it, or a
-later mail quotes his reply (he answers from his own mailbox, so the quote is often the only record). The owner gets no
-cards or messages for these; the drafts wait in the dashboard like any other, and nothing is sent without his approval.
+it is recent, wants a draft (`draft_scope`) and nobody has answered it. "Answered" also means: Harjot's own mail came
+after it, or a later mail quotes his reply (he answers from his own mailbox, so the quote is often the only record). The
+owner gets no cards or messages for these; the drafts wait in the dashboard like any other, and nothing is sent without
+his approval.
 A waiting draft for an earlier mail of the conversation is replaced once the newest has its own (see
 `mail_draft_replace`); a case with a reply Harjot edited, asked for or approved is skipped.
 """
@@ -19,13 +20,14 @@ from sqlalchemy.orm import Session
 
 from app.channels.gmail.quoted import quoted_owner_reply
 from app.context.message_origin import full_text, is_owner_authored
-from app.contracts import Channel, Direction
+from app.contracts import Channel, Direction, Understanding
 from app.core.logging import get_logger
 from app.core.settings import Settings
 from app.db.models import ActionRow, Case, CaseLink, MessageRow, UnderstandingRow
 from app.ingestion.process import owner_addresses
 from app.pipeline.case_repo import OPEN_STATES
-from app.pipeline.propose import propose_for_message
+from app.pipeline.draft_scope import wants_draft
+from app.pipeline.propose import propose_for_message, with_defaults
 from app.workflows.mail_draft_replace import owner_acted, replace_older
 from app.workflows.mail_purge_scope import mailbox_company
 from app.workflows.mail_reload import require_history_done
@@ -98,13 +100,13 @@ def _conversation(session: Session, company_id: UUID, case_id: UUID) -> list[Mes
     )
 
 
-def _needs_reply(session: Session, company_id: UUID, message_id: UUID) -> bool:
+def _understood(session: Session, company_id: UUID, message_id: UUID) -> Understanding | None:
     body = session.scalar(
         select(UnderstandingRow.body).where(
             UnderstandingRow.company_id == company_id, UnderstandingRow.message_id == message_id
         )
     )
-    return bool(body and body.get("requires_reply"))
+    return Understanding.model_validate(with_defaults(body)) if body else None
 
 
 def _proposed(session: Session, company_id: UUID, message_id: UUID) -> bool:
@@ -129,9 +131,11 @@ def _consider(
         return SkipReason.answered
     if newest.channel is not Channel.gmail:
         return SkipReason.other_channel
-    if not _needs_reply(session, company_id, newest.id):
-        quoted = quoted_owner_reply(full_text(newest), owner)
-        return SkipReason.answered_in_quote if quoted else SkipReason.no_reply_needed
+    und = _understood(session, company_id, newest.id)
+    if not (und and und.requires_reply) and quoted_owner_reply(full_text(newest), owner):
+        return SkipReason.answered_in_quote
+    if und is None or not wants_draft(und, newest.sender_identity, newest.channel):
+        return SkipReason.no_reply_needed
     if newest.sent_at < cutoff:
         return SkipReason.too_old
     if owner_acted(session, company_id, case_id):
