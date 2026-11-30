@@ -571,7 +571,7 @@ function MaintenanceContent() {
                           className={cn(
                             "text-xs px-1.5 py-0.2 rounded-full tabular-nums",
                             tab.id === "needs_approval" && tab.count > 0
-                              ? "bg-[var(--accent)] text-[#0A0A0A] font-bold"
+                              ? "bg-[var(--accent)] text-white font-bold"
                               : "bg-[var(--line)] text-[var(--ink-2)]"
                           )}
                         >

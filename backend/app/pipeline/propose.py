@@ -227,7 +227,7 @@ def _prepare(
             if msg
             else None
         )
-        if msg is None or und is None or is_owner_authored(msg):
+        if msg is None or und is None or (is_owner_authored(msg) and not force_reply):
             return ProposeResult()  # nothing understood, or Harjot's own mail: there is nobody to write to
         done = existing(session, msg.company_id, message_id) if replay else None
         if done is not None:

@@ -772,7 +772,7 @@ function TenantsContent() {
                             "text-[10px] px-1.5 py-0.2 rounded-full tabular-nums shrink-0",
                             isSelected
                               ? tab.id === "ending_soon" && tab.count > 0
-                                ? "bg-[var(--accent)] text-[#0A0A0A] font-bold"
+                                ? "bg-[var(--accent)] text-white font-bold"
                                 : "bg-white/20 text-white font-semibold"
                               : tab.id === "ending_soon" && tab.count > 0
                                 ? "bg-amber-100 text-amber-900 font-semibold"
@@ -1632,7 +1632,7 @@ function TenantsContent() {
                                   className={cn(
                                     "px-2.5 py-1 rounded-full text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 shrink-0 border select-none",
                                     isListening && (voiceTarget === "email" || voiceTarget === "email-prompt")
-                                      ? "bg-cyan-500 text-black border-cyan-400 shadow-[0_0_12px_rgba(0,229,255,0.6)] animate-pulse font-semibold ring-2 ring-cyan-300"
+                                      ? "bg-[#1a73e8] text-white border-[#1a73e8] shadow-[0_0_12px_rgba(26,115,232,0.5)] animate-pulse font-semibold"
                                       : "bg-white hover:bg-[#f1f5f9] text-[#334155] hover:text-[#111215] border-[#cbd5e1]"
                                   )}
                                   title={
@@ -1643,7 +1643,7 @@ function TenantsContent() {
                                   aria-label="Voice dictation for email reply"
                                 >
                                   {isListening && (voiceTarget === "email" || voiceTarget === "email-prompt") ? (
-                                    <MicOff className="w-3.5 h-3.5 text-black stroke-[2.5]" />
+                                    <MicOff className="w-3.5 h-3.5 text-white stroke-[2.5]" />
                                   ) : (
                                     <Mic className="w-3.5 h-3.5 text-[#1a73e8] stroke-[2]" />
                                   )}
@@ -1937,7 +1937,7 @@ function TenantsContent() {
                                 className={cn(
                                   "p-1.5 rounded-full cursor-pointer transition-all shrink-0 flex items-center justify-center",
                                   isListening && (voiceTarget === "whatsapp" || voiceTarget === "whatsapp-prompt")
-                                    ? "bg-cyan-500 text-black shadow-[0_0_12px_rgba(0,229,255,0.7)] animate-pulse ring-2 ring-cyan-300"
+                                    ? "bg-[#2563eb] text-white shadow-[0_0_12px_rgba(37,99,235,0.5)] animate-pulse"
                                     : "text-[#2563eb] hover:text-[#1d4ed8] hover:bg-[#eff6ff]"
                                 )}
                                 title={
@@ -1948,7 +1948,7 @@ function TenantsContent() {
                                 aria-label="Voice input for WhatsApp"
                               >
                                 {isListening && (voiceTarget === "whatsapp" || voiceTarget === "whatsapp-prompt") ? (
-                                  <MicOff className="w-4 h-4 stroke-[2.5]" />
+                                  <MicOff className="w-4 h-4 stroke-[2.5] text-white" />
                                 ) : (
                                   <Mic className="w-4 h-4" />
                                 )}

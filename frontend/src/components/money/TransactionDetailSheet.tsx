@@ -230,7 +230,7 @@ export function TransactionDetailSheet({
                   if (onAction) onAction(transaction.aiSuggestedAction || "Send formal reminder");
                   onClose();
                 }}
-                className="text-xs bg-[var(--accent)] hover:bg-[var(--accent)]/90 text-black font-semibold"
+                className="text-xs bg-[var(--accent)] hover:bg-[var(--accent)]/90 text-white font-semibold"
               >
                 ✦ {t("Open in Inbox")}
               </Button>

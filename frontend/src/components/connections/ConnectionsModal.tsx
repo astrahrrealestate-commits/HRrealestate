@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   AlertCircle,
   AlertTriangle,
+  Sparkles,
 } from "lucide-react";
 import { useLanguage } from "@/context/LanguageContext";
 import {
@@ -45,6 +46,8 @@ const SHOW_WHATSAPP_DISCONNECTED = true;
 
 const BADGE =
   "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[12px] font-normal text-zinc-600 dark:text-zinc-300 bg-zinc-100/90 dark:bg-zinc-800/80 border border-zinc-200/80 dark:border-zinc-700/60";
+const COMING_SOON_BADGE =
+  "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 uppercase tracking-wider";
 
 /** One line of the list: an icon, what it is for, what state it is really in, and the action on the right. */
 function ConnectionRow({
@@ -457,6 +460,26 @@ export function ConnectionsModal({ isOpen, onClose }: ConnectionsModalProps) {
               </span>
             )}
           </ConnectionRow>
+
+          <ConnectionRow
+            icon={EXACT_ICON}
+            iconClass={ICON_BOX}
+            title="Exact Online"
+            description="Automated bookkeeping, invoice reconciliation & VAT accounting"
+            statusLine={t("Coming soon", "Binnenkort beschikbaar")}
+          >
+            <span className={COMING_SOON_BADGE}>{t("Coming soon", "Binnenkort")}</span>
+          </ConnectionRow>
+
+          <ConnectionRow
+            icon={POCKET_AI_ICON}
+            iconClass={ICON_BOX}
+            title="Pocket AI"
+            description="Mobile field companion, speech triage & on-site inspections"
+            statusLine={t("Coming soon", "Binnenkort beschikbaar")}
+          >
+            <span className={COMING_SOON_BADGE}>{t("Coming soon", "Binnenkort")}</span>
+          </ConnectionRow>
         </div>
 
         {/* Footer */}
@@ -566,4 +589,16 @@ const BRIXX_ICON = (
           fillOpacity="0.25"
         />
       </svg>
+);
+
+const EXACT_ICON = (
+  <div className="w-5 h-5 rounded flex items-center justify-center font-bold text-white text-[11px] bg-[#E11D48] leading-none select-none shadow-2xs">
+    E
+  </div>
+);
+
+const POCKET_AI_ICON = (
+  <div className="w-5 h-5 rounded-md flex items-center justify-center bg-gradient-to-tr from-violet-600 to-indigo-500 text-white shadow-2xs">
+    <Sparkles className="w-3.5 h-3.5" />
+  </div>
 );

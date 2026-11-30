@@ -23,7 +23,7 @@ export function Button({
   const variantStyles = {
     // Primary: Section 6.3
     primary:
-      "bg-[var(--accent)] hover:brightness-95 text-[#0A0A0A] font-semibold rounded-[var(--radius-ctl)] shadow-xs active:scale-[0.99]",
+      "bg-[var(--accent)] hover:brightness-95 text-white font-semibold rounded-[var(--radius-ctl)] shadow-xs active:scale-[0.99]",
     // Ghost (everything else): Section 6.3
     ghost:
       "bg-transparent text-[var(--ink)] hover:bg-[var(--selected)] rounded-[var(--radius-ctl)] active:scale-[0.99]",
@@ -35,7 +35,7 @@ export function Button({
       "bg-transparent text-[var(--ink)] underline-offset-4 hover:underline whitespace-nowrap p-0 min-h-0 h-auto font-medium",
     // Accent: identical to primary for backwards compatibility
     accent:
-      "bg-[var(--accent)] hover:brightness-95 text-[#0A0A0A] font-semibold rounded-[var(--radius-ctl)] shadow-xs active:scale-[0.99]",
+      "bg-[var(--accent)] hover:brightness-95 text-white font-semibold rounded-[var(--radius-ctl)] shadow-xs active:scale-[0.99]",
   };
 
   const sizeStyles = {

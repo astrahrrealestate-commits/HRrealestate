@@ -167,7 +167,7 @@ export function FilterBar({
                         isActive
                           ? "bg-white/20 text-white"
                           : tab.id === "needs_you" || tab.id === "needs_action"
-                            ? "bg-[var(--accent)] text-[#0A0A0A] font-bold"
+                            ? "bg-[var(--accent)] text-white font-bold"
                             : "bg-[var(--selected)] text-[var(--ink-3)]"
                       )}
                     >

@@ -871,14 +871,14 @@ export function Composer({
                   className={cn(
                     "w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer",
                     isListening
-                      ? "bg-cyan-500 text-black shadow-[0_0_12px_rgba(0,229,255,0.65)] animate-pulse"
+                      ? "bg-[#1a73e8] text-white shadow-[0_0_12px_rgba(26,115,232,0.65)] animate-pulse"
                       : "bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#0F172A]"
                   )}
                   title={isListening ? "Listening... tap to stop" : `Dictate (${speechLang === "nl" ? "Dutch" : "English"})`}
                   aria-label="Voice input"
                 >
                   {isListening ? (
-                    <MicOff className="w-4 h-4 stroke-[2.2]" />
+                    <MicOff className="w-4 h-4 stroke-[2.2] text-white" />
                   ) : (
                     <Mic className="w-4 h-4 stroke-[2]" />
                   )}
@@ -1145,12 +1145,12 @@ export function Composer({
                     className={cn(
                       "w-7 h-7 rounded-full flex items-center justify-center border transition-all cursor-pointer",
                       isListening
-                        ? "bg-cyan-500 text-black border-cyan-400 animate-pulse"
+                        ? "bg-[#1a73e8] text-white border-[#1a73e8] animate-pulse"
                         : "bg-[var(--pane)] text-[var(--ink-2)] border-[var(--line)]"
                     )}
                     title={isListening ? "Stop dictation" : "Dictate draft edit"}
                   >
-                    {isListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5 text-[var(--accent-ink)]" />}
+                    {isListening ? <MicOff className="w-3.5 h-3.5 text-white" /> : <Mic className="w-3.5 h-3.5 text-[var(--accent-ink)]" />}
                   </button>
                   <button
                     type="button"
@@ -1514,7 +1514,7 @@ export function Composer({
                 className={cn(
                   "px-2 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer flex items-center gap-1.5 shrink-0 select-none",
                   isListening
-                    ? "bg-cyan-500 text-black shadow-[0_0_12px_rgba(0,229,255,0.6)] animate-pulse font-semibold"
+                    ? "bg-[#1a73e8] text-white shadow-[0_0_12px_rgba(26,115,232,0.5)] animate-pulse font-semibold"
                     : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)]/70"
                 )}
                 title={
@@ -1525,7 +1525,7 @@ export function Composer({
                 aria-label="Voice input"
               >
                 {isListening ? (
-                  <MicOff className="w-3.5 h-3.5 text-black stroke-[2.5]" />
+                  <MicOff className="w-3.5 h-3.5 text-white stroke-[2.5]" />
                 ) : (
                   <Mic className="w-3.5 h-3.5 text-[var(--accent-ink)] stroke-[2]" />
                 )}
@@ -1734,12 +1734,12 @@ export function Composer({
                   className={cn(
                     "p-1.5 rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0 border",
                     isListening
-                      ? "bg-cyan-500 text-black border-cyan-400 shadow-[0_0_12px_rgba(0,229,255,0.7)] animate-pulse"
+                      ? "bg-[#1a73e8] text-white border-[#1a73e8] shadow-[0_0_12px_rgba(26,115,232,0.6)] animate-pulse"
                       : "bg-[var(--pane)] text-[var(--ink-2)] border-[var(--line)]"
                   )}
                   title={isListening ? "Listening... click to stop" : "Voice dictation"}
                 >
-                  {isListening ? <MicOff className="w-4 h-4 stroke-[2.5]" /> : <Mic className="w-4 h-4 stroke-[2]" />}
+                  {isListening ? <MicOff className="w-4 h-4 stroke-[2.5] text-white" /> : <Mic className="w-4 h-4 stroke-[2]" />}
                 </button>
                 <button
                   type="button"

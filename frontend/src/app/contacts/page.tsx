@@ -1506,7 +1506,7 @@ function ContactsContent() {
                                 className={cn(
                                   "px-2.5 py-1 rounded-full text-xs font-medium transition-all cursor-pointer flex items-center gap-1.5 shrink-0 border select-none",
                                   activeVoiceTarget === "email" || activeVoiceTarget === "email-prompt"
-                                    ? "bg-cyan-500 text-black border-cyan-400 shadow-[0_0_12px_rgba(0,229,255,0.6)] animate-pulse font-semibold ring-2 ring-cyan-300"
+                                    ? "bg-[#1a73e8] text-white border-[#1a73e8] shadow-[0_0_12px_rgba(26,115,232,0.5)] animate-pulse font-semibold"
                                     : "bg-white hover:bg-[#f1f5f9] text-[#334155] hover:text-[#111215] border-[#cbd5e1]"
                                 )}
                                 title={
@@ -1517,7 +1517,7 @@ function ContactsContent() {
                                 aria-label="Voice dictation for email reply"
                               >
                                 {activeVoiceTarget === "email" || activeVoiceTarget === "email-prompt" ? (
-                                  <MicOff className="w-3.5 h-3.5 text-black stroke-[2.5]" />
+                                  <MicOff className="w-3.5 h-3.5 text-white stroke-[2.5]" />
                                 ) : (
                                   <Mic className="w-3.5 h-3.5 text-[#1a73e8] stroke-[2]" />
                                 )}
@@ -1813,7 +1813,7 @@ function ContactsContent() {
                               className={cn(
                                 "p-1.5 rounded-full cursor-pointer transition-all shrink-0 flex items-center justify-center",
                                 activeVoiceTarget === "whatsapp" || activeVoiceTarget === "whatsapp-prompt"
-                                  ? "bg-cyan-500 text-black shadow-[0_0_12px_rgba(0,229,255,0.7)] animate-pulse ring-2 ring-cyan-300"
+                                  ? "bg-[#2563eb] text-white shadow-[0_0_12px_rgba(37,99,235,0.5)] animate-pulse"
                                   : "text-[#2563eb] hover:text-[#1d4ed8] hover:bg-[#eff6ff]"
                               )}
                               title={
@@ -1824,7 +1824,7 @@ function ContactsContent() {
                               aria-label="Voice input for WhatsApp"
                             >
                               {activeVoiceTarget === "whatsapp" || activeVoiceTarget === "whatsapp-prompt" ? (
-                                <MicOff className="w-4 h-4 stroke-[2.5]" />
+                                <MicOff className="w-4 h-4 stroke-[2.5] text-white" />
                               ) : (
                                 <Mic className="w-4 h-4" />
                               )}

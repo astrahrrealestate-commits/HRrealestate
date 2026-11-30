@@ -1983,13 +1983,13 @@ export function AskEstateOSPanel({
                     className={cn(
                       "w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer shadow-lg",
                       isListening
-                        ? "bg-[#00e5ff] text-black shadow-[0_0_18px_#00e5ff] animate-pulse ring-2 ring-cyan-300"
+                        ? "bg-[#1a73e8] text-white shadow-[0_0_18px_rgba(26,115,232,0.6)] animate-pulse"
                         : "bg-white text-black hover:bg-slate-100 active:scale-95"
                     )}
                     title={isListening ? "Listening... Tap to stop" : `Tap to Speak (${speechLang === "nl" ? "Dutch" : "English"})`}
                   >
                     {isListening ? (
-                      <MicOff className="w-4 h-4 stroke-[2.5]" />
+                      <MicOff className="w-4 h-4 stroke-[2.5] text-white" />
                     ) : (
                       <Mic className="w-4 h-4 stroke-[2.5]" />
                     )}
@@ -2717,7 +2717,7 @@ export function AskEstateOSPanel({
                         className={cn(
                           "p-1.5 rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0",
                           isListening
-                            ? "bg-cyan-500 text-black shadow-[0_0_15px_rgba(0,229,255,0.7)] animate-pulse ring-2 ring-cyan-300"
+                            ? "bg-[#1a73e8] text-white shadow-[0_0_15px_rgba(26,115,232,0.6)] animate-pulse"
                             : isDark
                               ? "text-slate-400 hover:text-white hover:bg-white/10"
                               : "text-[#5f6368] hover:text-[#1a73e8] hover:bg-slate-100"
@@ -2726,7 +2726,7 @@ export function AskEstateOSPanel({
                         aria-label="Voice input"
                       >
                         {isListening ? (
-                          <MicOff className="w-4 h-4 stroke-[2.5]" />
+                          <MicOff className="w-4 h-4 stroke-[2.5] text-white" />
                         ) : (
                           <Mic className="w-4 h-4 stroke-[2]" />
                         )}
@@ -2767,7 +2767,7 @@ export function AskEstateOSPanel({
                       className={cn(
                         "w-7 h-7 rounded-full flex items-center justify-center transition-all cursor-pointer shrink-0",
                         inputQuery.trim()
-                          ? "bg-[#1a73e8] max-md:bg-gradient-to-r max-md:from-cyan-400 max-md:to-blue-600 max-md:text-black hover:bg-[#1557b0] text-white shadow-[0_2px_6px_rgba(26,115,232,0.3)] max-md:shadow-[0_0_12px_rgba(0,229,255,0.4)] hover:scale-105 active:scale-95"
+                          ? "bg-[#1a73e8] max-md:bg-gradient-to-r max-md:from-blue-500 max-md:to-blue-700 max-md:text-white hover:bg-[#1557b0] text-white shadow-[0_2px_6px_rgba(26,115,232,0.3)] hover:scale-105 active:scale-95"
                           : isDark
                             ? "bg-[#1c2227] max-md:bg-white/10 text-[#64748b] max-md:text-white/30 cursor-not-allowed opacity-60"
                             : "bg-[#e8eaed] max-md:bg-white/10 text-[#5f6368] max-md:text-white/30 cursor-not-allowed opacity-70"

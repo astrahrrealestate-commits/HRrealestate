@@ -91,6 +91,8 @@ def _target_message(session: Session, company_id: UUID, case_id: UUID, message_i
         ).all()
     )
     inbound = next((m for m in rows if m.direction is Direction.inbound and not is_owner_authored(m)), None)
+    if inbound is None:
+        inbound = next((m for m in rows if m.direction is Direction.inbound), None)
     return inbound or (rows[0] if rows else None)
 
 
