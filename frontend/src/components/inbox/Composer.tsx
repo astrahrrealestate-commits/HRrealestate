@@ -13,6 +13,7 @@ import { createGmailDraft, enhanceThreadDraft, translateText, uploadThreadAttach
 import { TranslationToggle } from "@/components/inbox/TranslationToggle";
 import { DraftCommitments } from "@/components/inbox/DraftCommitments";
 import { DraftSourcesToggle } from "@/components/inbox/DraftSourcesToggle";
+import { PersonaKnowledgeModal } from "@/components/inbox/PersonaKnowledgeModal";
 import { SendConfirmModal } from "@/components/common/SendConfirmModal";
 import { formatClock } from "@/lib/clock";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
@@ -138,6 +139,7 @@ export function Composer({
   const [enhanceSources, setEnhanceSources] = useState<string[]>([]);
   const [lastEnhance, setLastEnhance] = useState<{ from: string; to: string } | null>(null);
   const [enhancedDraftsState, setEnhancedDraftsState] = useState<{ threadKey: string; drafts: DraftOption[] } | null>(null);
+  const [isPersonaModalOpen, setIsPersonaModalOpen] = useState(false);
   const desktopTextareaRef = useRef<HTMLTextAreaElement>(null);
   const mobileExpandedTextareaRef = useRef<HTMLTextAreaElement>(null);
   const collapsedTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -816,14 +818,15 @@ export function Composer({
                     )}
                     <span className="text-[#94A3B8] px-0.5">·</span>
                     {draftPersona && (
-                      <Link
-                        href="/settings?group=persona"
-                        title={`Acting as ${draftPersona.actingAs} · ${draftPersona.name} v${draftPersona.version}`}
+                      <button
+                        type="button"
+                        onClick={() => setIsPersonaModalOpen(true)}
+                        title={`Acting as ${draftPersona.actingAs} · ${draftPersona.name} v${draftPersona.version}. Click to view persona & knowledge base.`}
                         aria-label={`Acting as ${draftPersona.actingAs}`}
-                        className="w-5 h-5 rounded-full bg-white border border-[#BFDBFE] text-[#1a73e8] flex items-center justify-center shrink-0 hover:bg-blue-50"
+                        className="w-5 h-5 rounded-full bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 flex items-center justify-center shrink-0 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer transition-colors"
                       >
                         <UserCheck className="w-3 h-3 stroke-[2.2]" />
-                      </Link>
+                      </button>
                     )}
                     <button
                       type="button"
@@ -1358,14 +1361,15 @@ export function Composer({
 
             <div className="flex items-center gap-1 shrink-0">
               {effectiveDrafts && effectiveDrafts.length > 0 && draftPersona && (
-                <Link
-                  href="/settings?group=persona"
-                  title={`Drafted using "${draftPersona.name}" (v${draftPersona.version}). Click to edit persona.`}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--selected)]/60 px-2 py-1 rounded-lg transition-colors whitespace-nowrap"
+                <button
+                  type="button"
+                  onClick={() => setIsPersonaModalOpen(true)}
+                  title={`Drafted using "${draftPersona.name}" (v${draftPersona.version}). Click to view or edit persona & knowledge base.`}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 px-2 py-1 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  <UserCheck className="w-3 h-3 text-[#1a73e8] shrink-0" />
-                  <span>Acting as <strong className="font-semibold text-[var(--ink-2)]">{draftPersona.actingAs}</strong></span>
-                </Link>
+                  <UserCheck className="w-3 h-3 text-zinc-600 dark:text-zinc-400 shrink-0" />
+                  <span>Acting as <strong className="font-semibold text-zinc-900 dark:text-zinc-100">{draftPersona.actingAs}</strong></span>
+                </button>
               )}
               {detectedLanguage && (
                 <span
@@ -1813,6 +1817,11 @@ export function Composer({
         attachmentCount={pendingConfirm?.attachmentIds.length ?? 0}
         onConfirm={handleConfirmSend}
         onCancel={() => setPendingConfirm(null)}
+      />
+      <PersonaKnowledgeModal
+        isOpen={isPersonaModalOpen}
+        onClose={() => setIsPersonaModalOpen(false)}
+        draftPersona={draftPersona}
       />
     </>
   );

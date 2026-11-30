@@ -18,6 +18,7 @@ export interface DraftSourcesToggleProps {
   cardDark?: boolean;
   className?: string;
   align?: "left" | "right";
+  dropUp?: boolean;
 }
 
 export function DraftSourcesToggle({
@@ -25,6 +26,7 @@ export function DraftSourcesToggle({
   cardDark = false,
   className,
   align = "left",
+  dropUp = true, // By default open upwards so it never clips on bottom-docked composers
 }: DraftSourcesToggleProps) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -135,7 +137,7 @@ export function DraftSourcesToggle({
       ref={containerRef}
       className={cn("relative inline-block select-none", className)}
     >
-      {/* High-contrast, clean trigger button matching Commitments pill */}
+      {/* Clean monochrome trigger button */}
       <button
         type="button"
         onClick={() => setIsOpen((prev) => !prev)}
@@ -150,21 +152,22 @@ export function DraftSourcesToggle({
         )}
         title="View data sources and verified research used for drafting this message"
       >
-        <Layers className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-300 shrink-0" />
+        <Layers className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
         <span>Sources ({totalSources})</span>
         <ChevronDown
           className={cn(
             "w-3 h-3 text-zinc-400 transition-transform duration-150 shrink-0",
-            isOpen && "rotate-180"
+            isOpen && (dropUp ? "rotate-0" : "rotate-180")
           )}
         />
       </button>
 
-      {/* Floating Dropdown Popover */}
+      {/* Floating Dropdown Popover (opens upward by default on bottom-docked composer) */}
       {isOpen && (
         <div
           className={cn(
-            "absolute top-full mt-1.5 z-50 w-80 max-w-[calc(100vw-32px)] rounded-xl border p-3 shadow-xl backdrop-blur-sm space-y-2.5 animate-in fade-in zoom-in-95 duration-100 text-[11.5px]",
+            "absolute z-50 w-80 max-w-[calc(100vw-32px)] rounded-xl border p-3 shadow-xl backdrop-blur-sm space-y-2 text-[11.5px]",
+            dropUp ? "bottom-full mb-1.5" : "top-full mt-1.5",
             align === "right" ? "right-0" : "left-0",
             cardDark
               ? "border-zinc-700/90 bg-[#1a1f26] text-zinc-100 shadow-black/40"
@@ -186,11 +189,11 @@ export function DraftSourcesToggle({
             </button>
           </div>
 
-          {/* Categorized Source Items with high contrast and proper icons */}
-          <div className="space-y-2 max-h-[320px] overflow-y-auto pr-0.5">
+          {/* Categorized Source Items - Clean monochrome style (no loud rainbow colors) */}
+          <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-0.5">
             {categorized.tickets.length > 0 && (
-              <div className="flex items-start gap-2 p-1.5 rounded-lg bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-800/40">
-                <Ticket className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />
+              <div className="flex items-start gap-2 p-2 rounded-lg bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/70 dark:border-zinc-700/60">
+                <Ticket className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-400 mt-0.5 shrink-0" />
                 <div className="leading-snug min-w-0">
                   <div className="font-semibold text-zinc-900 dark:text-zinc-100">
                     Linked Case / Ticket
@@ -203,8 +206,8 @@ export function DraftSourcesToggle({
             )}
 
             {categorized.mail.length > 0 && (
-              <div className="flex items-start gap-2 p-1.5 rounded-lg bg-purple-50/60 dark:bg-purple-950/20 border border-purple-200/60 dark:border-purple-800/40">
-                <Mail className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 mt-0.5 shrink-0" />
+              <div className="flex items-start gap-2 p-2 rounded-lg bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/70 dark:border-zinc-700/60">
+                <Mail className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-400 mt-0.5 shrink-0" />
                 <div className="leading-snug min-w-0">
                   <div className="font-semibold text-zinc-900 dark:text-zinc-100">
                     Email Thread History
@@ -217,8 +220,8 @@ export function DraftSourcesToggle({
             )}
 
             {categorized.db.length > 0 && (
-              <div className="flex items-start gap-2 p-1.5 rounded-lg bg-blue-50/60 dark:bg-blue-950/20 border border-blue-200/60 dark:border-blue-800/40">
-                <Database className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 mt-0.5 shrink-0" />
+              <div className="flex items-start gap-2 p-2 rounded-lg bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/70 dark:border-zinc-700/60">
+                <Database className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-400 mt-0.5 shrink-0" />
                 <div className="leading-snug min-w-0">
                   <div className="font-semibold text-zinc-900 dark:text-zinc-100">
                     Database & Portfolio Records
@@ -231,8 +234,8 @@ export function DraftSourcesToggle({
             )}
 
             {categorized.docs.length > 0 && (
-              <div className="flex items-start gap-2 p-1.5 rounded-lg bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-800/40">
-                <FileText className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 mt-0.5 shrink-0" />
+              <div className="flex items-start gap-2 p-2 rounded-lg bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/70 dark:border-zinc-700/60">
+                <FileText className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-400 mt-0.5 shrink-0" />
                 <div className="leading-snug min-w-0">
                   <div className="font-semibold text-zinc-900 dark:text-zinc-100">
                     Documents & Contracts
@@ -245,8 +248,8 @@ export function DraftSourcesToggle({
             )}
 
             {categorized.web.length > 0 && (
-              <div className="flex items-start gap-2 p-1.5 rounded-lg bg-sky-50/60 dark:bg-sky-950/20 border border-sky-200/60 dark:border-sky-800/40">
-                <Globe className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 mt-0.5 shrink-0" />
+              <div className="flex items-start gap-2 p-2 rounded-lg bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/70 dark:border-zinc-700/60">
+                <Globe className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-400 mt-0.5 shrink-0" />
                 <div className="leading-snug min-w-0">
                   <div className="font-semibold text-zinc-900 dark:text-zinc-100">
                     External Web Research
@@ -259,7 +262,7 @@ export function DraftSourcesToggle({
                             href={w.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="underline hover:text-sky-600 dark:hover:text-sky-300 font-medium"
+                            className="underline hover:text-zinc-900 dark:hover:text-white font-medium"
                           >
                             {w.label}
                           </a>
