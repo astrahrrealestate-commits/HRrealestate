@@ -324,6 +324,12 @@ Action types:
 - When `<data>` says there is no BRIXX work order yet for a maintenance issue: do not mention a work order or dispatch
   a contractor; ask the tenant what is needed to plan the repair, and include a `notify_owner` asking Harjot to create
   the ticket in BRIXX.
+- When `<data>` states that a referenced ticket number was NOT FOUND in maintenance records (e.g. "Referenced ticket #...: NOT FOUND"):
+  - Explicitly inform the sender that this ticket number could not be found in our maintenance records.
+  - Never validate, confirm, or claim to handle a ticket number that was not found.
+  - Ask for the specific defect details, location/room, and photos so a new maintenance ticket can be registered and scheduled.
+  - Include a `notify_owner` alerting Harjot about the unrecorded ticket reference.
+- When `<data>` states that a referenced ticket was Found in records: confirm the ticket and provide an update matching its status.
 - If `<mode>` is `chase`, return exactly one `reply_draft`: a friendly reminder about the open item in `<open_waits>`,
   naming the item and what is needed from them.
 - If `<owner_guidance>` is present, include exactly one `reply_draft` and follow the guidance on tone, content, length

@@ -20,6 +20,7 @@ from app.llm.embeddings import TextEmbedder
 from app.pipeline.dossier import Dossier, build_dossier
 from app.pipeline.dossier_render import render_dossier
 from app.pipeline.draft_research import LEGAL_DOMAINS
+from app.pipeline.ticket_lookup import inspect_ticket_references
 
 
 @dataclass(frozen=True)
@@ -107,14 +108,18 @@ def load(session: Session, msg: MessageRow, case: Case, und: Understanding, embe
     if person is not None and person.company_id != msg.company_id:
         person = None
     sender = sender_label_for(session, msg.company_id, person, role_hint=und.sender_role, contractor_hint=False)
-    brixx_needed = case.category == Category.maintenance and not case.brixx_ref
     d = build_dossier(session, msg.company_id, msg.id, embedder)
+    search_text = f"{(msg.meta or {}).get('subject') or ''}\n{d.current.text}"
+    ticket_notes, verified_brixx_ref = inspect_ticket_references(session, msg.company_id, search_text)
+    if verified_brixx_ref and not case.brixx_ref:
+        case.brixx_ref = verified_brixx_ref
+    brixx_needed = case.category == Category.maintenance and not case.brixx_ref
     ctx = ProposerContext(
         case_id=case.id, channel=msg.channel, subject=(msg.meta or {}).get("subject"), message_text=d.current.text,
         understanding=und, case_state=case.state.value, case_summary=case.summary, waiting=d.waiting,
         contractors=() if brixx_needed else _contractors(session, msg.company_id), mode="reply",
         persona=_persona(session, msg.company_id), sender_kind=sender.kind.value, dossier=tuple(render_dossier(d)),
-        brixx_ref=case.brixx_ref, brixx_needed=brixx_needed,
+        brixx_ref=case.brixx_ref, brixx_needed=brixx_needed, ticket_notes=ticket_notes,
     )  # fmt: skip
     return Loaded(
         ctx, msg.company_id, bool(company and company.paused), _message_ids(d), _sources(d), _dossier_source(d)

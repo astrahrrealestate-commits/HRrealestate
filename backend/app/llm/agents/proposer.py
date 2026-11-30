@@ -73,6 +73,7 @@ class ProposerContext:
     dossier: Sequence[str] = ()  # rendered dossier blocks (v6): thread, attachments, documents, memory, current mail
     brixx_ref: str | None = None
     brixx_needed: bool = False  # a maintenance case with no BRIXX work order yet (a fact for v6, not an instruction)
+    ticket_notes: Sequence[str] = ()  # verification of ticket references found in the message
     quality_feedback: str | None = None  # why the previous attempt was rejected (one retry, draft_quality)
 
     @property
@@ -228,9 +229,14 @@ def _sender_block(ctx: ProposerContext, version: str) -> list[str]:
 
 
 def _brixx(ctx: ProposerContext) -> str:
+    parts: list[str] = []
     if ctx.brixx_ref:
-        return f"\nBRIXX work order: #{ctx.brixx_ref}"
-    return "\nBRIXX work order: none yet" if ctx.brixx_needed else ""
+        parts.append(f"BRIXX work order: #{ctx.brixx_ref}")
+    elif ctx.brixx_needed:
+        parts.append("BRIXX work order: none yet")
+    if ctx.ticket_notes:
+        parts.extend(ctx.ticket_notes)
+    return ("\n" + "\n".join(parts)) if parts else ""
 
 
 def _dossier_prompt(ctx: ProposerContext, case: str, version: str) -> str:
