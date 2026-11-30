@@ -671,9 +671,10 @@ def enhance_email_draft(
         if link is not None:
             case_id = link.case_id
         else:
-            case_id = case_repo.case_of_message(session, principal.company_id, msg_uuid)
-            if case_id is None:
+            found_case_id = case_repo.case_of_message(session, principal.company_id, msg_uuid)
+            if found_case_id is None:
                 raise HTTPException(status_code=404, detail="No active thread case found for this message")
+            case_id = found_case_id
 
     res = enhance.enhance_draft(
         engine,
