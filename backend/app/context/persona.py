@@ -1,15 +1,16 @@
 """The owner's writing persona: a markdown file the proposer drafts in (one per company, editable from the dashboard).
 
 The text is owner-authored but uploadable, so it reaches the model only inside a `<persona>` data block and can never
-change the proposer's rules, recipients or approval step. A company with no persona gets the bundled mock, which is
-stored on first use so its version is stable. Every edit bumps `version`; drafts record the version they used.
+change the proposer's rules, recipients or approval step. A company with no persona gets the bundled file, stored on
+first use; while it has not written its own, the stored copy follows that file. Every change bumps `version`; drafts
+record the version they used.
 """
 
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -32,8 +33,26 @@ def _default_content() -> str:
     return DEFAULT_PATH.read_text(encoding="utf-8")
 
 
+def _follow_bundled(session: Session, company_id: UUID) -> None:
+    """A company still on the bundled persona follows the file, in its own short transaction so a long caller holds
+    no lock on the row. Does nothing once the stored copy is current. A caller must not have updated the row in its own
+    open transaction before this runs: the two would wait on each other."""
+    content = _default_content()
+    with Session(session.get_bind()) as own, own.begin():
+        own.execute(
+            update(OwnerPersona)
+            .where(
+                OwnerPersona.company_id == company_id,
+                OwnerPersona.is_default.is_(True),
+                OwnerPersona.content != content,
+            )
+            .values(content=content, version=OwnerPersona.version + 1, updated_at=datetime.now(UTC))
+        )
+
+
 def _row(session: Session, company_id: UUID, *, lock: bool = False) -> OwnerPersona:
-    """The company's row; created from the bundled mock on first use (a concurrent first use inserts once)."""
+    """The company's row; created from the bundled file on first use (a concurrent first use inserts once)."""
+    _follow_bundled(session, company_id)
     session.execute(
         insert(OwnerPersona)
         .values(

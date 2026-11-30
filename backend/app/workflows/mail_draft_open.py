@@ -4,6 +4,8 @@ History mail is never drafted on its own. This looks at every open case and draf
 it is recent, needs an answer and nobody has given one. "Answered" also means: Harjot's own mail came after it, or a
 later mail quotes his reply (he answers from his own mailbox, so the quote is often the only record). The owner gets no
 cards or messages for these; the drafts wait in the dashboard like any other, and nothing is sent without his approval.
+A waiting draft for an earlier mail of the conversation is replaced once the newest has its own (see
+`mail_draft_replace`); a case with a reply Harjot edited, asked for or approved is skipped.
 """
 
 from collections.abc import Callable
@@ -17,14 +19,14 @@ from sqlalchemy.orm import Session
 
 from app.channels.gmail.quoted import quoted_owner_reply
 from app.context.message_origin import full_text, is_owner_authored
-from app.contracts import ActionType, Channel, Direction
+from app.contracts import Channel, Direction
 from app.core.logging import get_logger
 from app.core.settings import Settings
-from app.db.enums import ApprovalStatus
-from app.db.models import ActionRow, Approval, Case, CaseLink, MessageRow, UnderstandingRow
+from app.db.models import ActionRow, Case, CaseLink, MessageRow, UnderstandingRow
 from app.ingestion.process import owner_addresses
 from app.pipeline.case_repo import OPEN_STATES
 from app.pipeline.propose import propose_for_message
+from app.workflows.mail_draft_replace import owner_acted, replace_older
 from app.workflows.mail_purge_scope import mailbox_company
 from app.workflows.mail_reload import require_history_done
 
@@ -61,6 +63,7 @@ class _Candidate:
     case_id: UUID
     message_id: UUID
     person_id: UUID | None
+    proposed: bool = False  # the newest mail already has its proposal: nothing to draft, perhaps to tidy
 
 
 def no_memory_refresh(_engine: Engine, _settings: Settings, _company_id: UUID, _person_id: UUID) -> None:
@@ -104,23 +107,6 @@ def _needs_reply(session: Session, company_id: UUID, message_id: UUID) -> bool:
     return bool(body and body.get("requires_reply"))
 
 
-def _live_reply(session: Session, company_id: UUID, case_id: UUID) -> bool:
-    return (
-        session.scalar(
-            select(Approval.id)
-            .join(ActionRow, (ActionRow.id == Approval.action_id) & (ActionRow.company_id == company_id))
-            .where(
-                Approval.company_id == company_id,
-                ActionRow.case_id == case_id,
-                ActionRow.type == ActionType.reply_draft,
-                Approval.status.in_([ApprovalStatus.pending, ApprovalStatus.approved]),
-            )
-            .limit(1)
-        )
-        is not None
-    )
-
-
 def _proposed(session: Session, company_id: UUID, message_id: UUID) -> bool:
     return (
         session.scalar(
@@ -148,11 +134,26 @@ def _consider(
         return SkipReason.answered_in_quote if quoted else SkipReason.no_reply_needed
     if newest.sent_at < cutoff:
         return SkipReason.too_old
-    if _live_reply(session, company_id, case_id):
+    if owner_acted(session, company_id, case_id):
         return SkipReason.draft_waiting
-    if _proposed(session, company_id, newest.id):
+    return _Candidate(case_id, newest.id, newest.person_id, _proposed(session, company_id, newest.id))
+
+
+def _replace(engine: Engine, company_id: UUID, found: _Candidate) -> bool:
+    with Session(engine) as session, session.begin():
+        return replace_older(session, company_id, found.case_id, found.message_id)
+
+
+def _handle(
+    engine: Engine, settings: Settings, company_id: UUID, found: _Candidate, prepare: Prepare, memory: RefreshMemory,
+    dry_run: bool,
+) -> SkipReason | None:  # fmt: skip
+    """What happens to one candidate; None means a draft now waits (in a dry run: would be drafted)."""
+    if found.proposed:
+        if not dry_run:
+            _replace(engine, company_id, found)  # a run cut short between drafting and replacing is finished here
         return SkipReason.already_proposed
-    return _Candidate(case_id, newest.id, newest.person_id)
+    return None if dry_run else _draft(engine, settings, company_id, found, prepare, memory)
 
 
 def _draft(
@@ -173,7 +174,13 @@ def _draft(
     except Exception as exc:
         log.error("mail_reload.draft_failed", case_id=str(found.case_id), reason=type(exc).__name__)
         return SkipReason.failed
-    return None if result.approval_ids else SkipReason.no_draft
+    if not result.approval_ids:
+        return SkipReason.no_draft
+    try:
+        return None if _replace(engine, company_id, found) else SkipReason.no_draft
+    except Exception as exc:  # both drafts stay; a rerun finishes the replacement
+        log.error("mail_reload.replace_failed", case_id=str(found.case_id), reason=type(exc).__name__)
+        return SkipReason.failed
 
 
 def draft_open(
@@ -204,7 +211,7 @@ def draft_open(
         if isinstance(found, SkipReason):
             skipped.append((case_id, found))
             continue
-        failed = None if dry_run else _draft(engine, settings, company_id, found, prepare, refresh_memory)
+        failed = _handle(engine, settings, company_id, found, prepare, refresh_memory, dry_run)
         if failed is None:
             drafted.append(case_id)
         else:

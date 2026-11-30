@@ -346,14 +346,17 @@ def _supersede(session: Session, company_id: UUID, action_ids: list[UUID]) -> No
     session.flush()
 
 
-def expire_card(session: Session, company_id: UUID, action_id: UUID) -> None:
-    """Expire one action's pending card (a chaser or escalation that was answered or replaced)."""
+def expire_card(session: Session, company_id: UUID, action_id: UUID, *, draft_version: int | None = None) -> None:
+    """Expire one action's pending card (a chaser or escalation that was answered or replaced). With `draft_version`,
+    only the card of that version: one he edited meanwhile stays."""
+    version = [] if draft_version is None else [Approval.draft_version == draft_version]
     expired = session.scalars(
         update(Approval)
         .where(
             Approval.company_id == company_id,
             Approval.action_id == action_id,
             Approval.status == ApprovalStatus.pending,
+            *version,
         )
         .values(status=ApprovalStatus.expired)
         .returning(Approval.action_id)

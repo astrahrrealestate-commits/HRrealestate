@@ -11,12 +11,14 @@ from sqlalchemy.orm import Session
 
 from app.channels.gmail.fake import FakeMailbox, MemoryMailboxStore
 from app.channels.whatsapp.media import FakeWhatsAppMedia
-from app.contracts import CaseState, Channel, Direction
+from app.contracts import ActionType, CaseState, Channel, Direction
 from app.core.settings import Settings
 from app.core.workflow_names import HISTORY_QUEUE
-from app.db.enums import DocumentStatus, MessageIndexStatus, PipelineStatus
+from app.db.enums import ActionStatus, ApprovalStatus, DocumentStatus, MessageIndexStatus, PipelineStatus
 from app.db.models import (
+    ActionRevision,
     ActionRow,
+    Approval,
     AttachmentRow,
     Case,
     Company,
@@ -26,11 +28,15 @@ from app.db.models import (
     RawEvent,
 )
 from app.ingestion.process import IngestDeps
+from app.llm import fakes
 from app.pipeline import work_repo
+from app.pipeline.case_repo import expire_card
 from app.pipeline.documents import file_document
+from app.pipeline.propose import propose_for_message
 from app.storage.drive import CONTENT_PROPERTY, MemoryDrive, content_value
 from app.storage.memory import MemoryStorage
 from app.workflows.mail_draft_open import SkipReason, draft_open
+from app.workflows.mail_draft_replace import replace_older
 from app.workflows.mail_reload import (
     HistoryNotDoneError,
     history_status,
@@ -203,6 +209,148 @@ def test_draft_open_drafts_only_the_newest_unanswered_mail_of_open_cases(
     with Session(migrated_engine) as s:
         refs = list(s.scalars(select(ActionRow.context_ref).where(ActionRow.case_id == c_open)).all())
         assert refs == [[newest.message_id]]
+
+
+def _older_draft_then_newer_mail(engine: Engine, cid: UUID, settings: Settings) -> tuple[UUID, UUID, UUID]:
+    """(case, the draft for the first mail, the newer mail that has none)."""
+    connect(engine, cid)
+    p = person(engine, cid)
+    c_id = case(engine, cid, p)
+    first = mail(engine, cid, person_id=p, case_id=c_id, thread="od", at=NOW - timedelta(days=5),
+                 text="Mijn cv-ketel doet het niet.", understood=understanding_body())  # fmt: skip
+    propose_for_message(engine, settings, first.message_id)
+    newest = mail(engine, cid, person_id=p, case_id=c_id, thread="od", at=NOW - timedelta(days=1),
+                  text="Nu is er ook geen warm water, wie komt er?", understood=understanding_body())  # fmt: skip
+    with Session(engine) as s:
+        replies = select(ActionRow.id).where(ActionRow.case_id == c_id, ActionRow.type == ActionType.reply_draft)
+        return c_id, s.scalars(replies).one(), newest.message_id
+
+
+def _pending_replies(engine: Engine, case_id: UUID) -> list[list[UUID]]:
+    with Session(engine) as s:
+        return list(s.scalars(
+            select(ActionRow.context_ref)
+            .join(Approval, Approval.action_id == ActionRow.id)
+            .where(ActionRow.case_id == case_id, ActionRow.type == ActionType.reply_draft,
+                   Approval.status == ApprovalStatus.pending)
+        ))  # fmt: skip
+
+
+def test_draft_open_replaces_an_unedited_draft_for_an_older_mail(
+    test_settings: Settings, migrated_engine: Engine, committed_company: Company
+) -> None:
+    c_id, old, newest = _older_draft_then_newer_mail(migrated_engine, committed_company.id, test_settings)
+    report = draft_open(migrated_engine, test_settings, MAILBOX, dry_run=False, prepare=_no_prepare)
+    assert report.drafted == (c_id,)
+    assert _pending_replies(migrated_engine, c_id) == [[newest]]
+    with Session(migrated_engine) as s:
+        assert s.scalars(select(ActionRow.status).where(ActionRow.id == old)).one() is ActionStatus.superseded
+
+
+@pytest.mark.parametrize("touched", [ApprovalStatus.edited, ApprovalStatus.approved])
+def test_draft_open_leaves_a_draft_harjot_acted_on(
+    touched: ApprovalStatus, test_settings: Settings, migrated_engine: Engine, committed_company: Company
+) -> None:
+    c_id, old, _ = _older_draft_then_newer_mail(migrated_engine, committed_company.id, test_settings)
+    with Session(migrated_engine) as s, s.begin():
+        s.scalars(select(Approval).where(Approval.action_id == old)).one().status = touched
+    report = draft_open(migrated_engine, test_settings, MAILBOX, dry_run=False, prepare=_no_prepare)
+    assert report.skipped == ((c_id, SkipReason.draft_waiting),)
+
+
+def test_draft_open_keeps_the_older_draft_when_the_newer_mail_gets_none(
+    test_settings: Settings, migrated_engine: Engine, committed_company: Company, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    c_id, _, _ = _older_draft_then_newer_mail(migrated_engine, committed_company.id, test_settings)
+    before = _pending_replies(migrated_engine, c_id)
+
+    def escalate_only(prompt: str) -> dict[str, object]:
+        case_id = prompt.split("case_id: ", 1)[1].split("\n", 1)[0]
+        return {"actions": [{"type": "escalate", "case_id": case_id, "rationale": "r", "context_ref": [],
+                             "draft_version": 1, "payload": {"kind": "escalate", "reason": "Lek"}}]}  # fmt: skip
+
+    monkeypatch.setattr(fakes, "fake_proposer", escalate_only)
+    report = draft_open(migrated_engine, test_settings, MAILBOX, dry_run=False, prepare=_no_prepare)
+    assert report.skipped == ((c_id, SkipReason.no_draft),)
+    assert _pending_replies(migrated_engine, c_id) == before
+
+
+def _waiting_draft(engine: Engine, cid: UUID, case_id: UUID, refs: list[UUID]) -> UUID:
+    with Session(engine) as s, s.begin():
+        row = ActionRow(
+            company_id=cid, case_id=case_id, type=ActionType.reply_draft, rationale="r", context_ref=refs,
+            payload={"kind": "reply_draft", "channel": "gmail", "subject": None, "body_variants": ["a", "b"]},
+            draft_version=1, status=ActionStatus.pending_approval,
+        )  # fmt: skip
+        s.add(row)
+        s.flush()
+        s.add(Approval(company_id=cid, action_id=row.id, draft_version=1, status=ApprovalStatus.pending))
+        return row.id
+
+
+def _status(engine: Engine, action_id: UUID) -> ActionStatus:
+    with Session(engine) as s:
+        return s.scalars(select(ActionRow.status).where(ActionRow.id == action_id)).one()
+
+
+def test_draft_open_leaves_drafts_that_do_not_answer_an_earlier_mail_of_the_same_conversation(
+    test_settings: Settings, migrated_engine: Engine, committed_company: Company
+) -> None:
+    cid = committed_company.id
+    c_id, old, _ = _older_draft_then_newer_mail(migrated_engine, cid, test_settings)
+    other = mail(migrated_engine, cid, case_id=c_id, thread="contractor", sender="jan@bouw.test",
+                 at=NOW - timedelta(days=3), text="Offerte volgt.")  # fmt: skip
+    chaser = _waiting_draft(migrated_engine, cid, c_id, [])
+    contractor = _waiting_draft(migrated_engine, cid, c_id, [other.message_id])
+    draft_open(migrated_engine, test_settings, MAILBOX, dry_run=False, prepare=_no_prepare)
+    assert _status(migrated_engine, old) is ActionStatus.superseded
+    assert _status(migrated_engine, chaser) is ActionStatus.pending_approval
+    assert _status(migrated_engine, contractor) is ActionStatus.pending_approval
+
+
+def test_a_draft_for_a_later_mail_is_never_replaced(
+    test_settings: Settings, migrated_engine: Engine, committed_company: Company
+) -> None:
+    cid = committed_company.id
+    c_id, old, newest = _older_draft_then_newer_mail(migrated_engine, cid, test_settings)
+    propose_for_message(migrated_engine, test_settings, newest)
+    with Session(migrated_engine) as s, s.begin():
+        first = s.scalars(select(ActionRow.context_ref).where(ActionRow.id == old)).one()[0]
+        assert replace_older(s, cid, c_id, first)
+    assert len(_pending_replies(migrated_engine, c_id)) == 2
+
+
+def test_a_rerun_finishes_a_replacement_that_was_cut_short(
+    test_settings: Settings, migrated_engine: Engine, committed_company: Company
+) -> None:
+    c_id, _, newest = _older_draft_then_newer_mail(migrated_engine, committed_company.id, test_settings)
+    propose_for_message(migrated_engine, test_settings, newest)
+    report = draft_open(migrated_engine, test_settings, MAILBOX, dry_run=False, prepare=_no_prepare)
+    assert report.skipped == ((c_id, SkipReason.already_proposed),)
+    assert _pending_replies(migrated_engine, c_id) == [[newest]]
+
+
+def test_draft_open_leaves_a_draft_written_for_harjot_on_request(
+    test_settings: Settings, migrated_engine: Engine, committed_company: Company
+) -> None:
+    cid = committed_company.id
+    c_id, old, _ = _older_draft_then_newer_mail(migrated_engine, cid, test_settings)
+    with Session(migrated_engine) as s, s.begin():
+        s.add(ActionRevision(company_id=cid, action_id=old, draft_version=1, payload={}, edited_by="concierge:t"))
+    report = draft_open(migrated_engine, test_settings, MAILBOX, dry_run=False, prepare=_no_prepare)
+    assert report.skipped == ((c_id, SkipReason.draft_waiting),)
+
+
+def test_expiring_one_draft_version_leaves_a_later_one_waiting(
+    test_settings: Settings, migrated_engine: Engine, committed_company: Company
+) -> None:
+    cid = committed_company.id
+    c_id, old, _ = _older_draft_then_newer_mail(migrated_engine, cid, test_settings)
+    with Session(migrated_engine) as s, s.begin():
+        s.scalars(select(Approval).where(Approval.action_id == old)).one().draft_version = 2
+    with Session(migrated_engine) as s, s.begin():
+        expire_card(s, cid, old, draft_version=1)
+    assert len(_pending_replies(migrated_engine, c_id)) == 1
 
 
 def test_draft_open_skips_a_case_harjot_answered_in_quoted_history(

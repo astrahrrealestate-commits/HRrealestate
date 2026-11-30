@@ -14,7 +14,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from app.api.v1.auth import COOKIE, CSRF_HEADER, CSRF_VALUE, Principal, issue_session
-from app.context.persona import DEFAULT_NAME
+from app.context.persona import DEFAULT_NAME, DEFAULT_PATH, get_persona_row, load_persona, save_persona
 from app.core.ids import new_id
 from app.core.settings import Settings
 from app.db.models import ActionRow, Company, OwnerAccount
@@ -210,3 +210,23 @@ def test_inbox_shows_the_agents_draft_even_for_an_english_message(
     [mine] = [t for t in threads if t.get("draftPersona")]
     assert [d["text"] for d in mine["gmailDrafts"]] == ["A", "B"]  # not a canned English template
     assert mine["draftPersona"]["actingAs"] == "Harjot"
+
+
+def test_a_company_still_on_the_sample_follows_the_bundled_file(
+    migrated_engine: Engine, committed_company: Company
+) -> None:
+    cid = committed_company.id
+    with Session(migrated_engine) as s, s.begin():
+        get_persona_row(s, cid).content = "an older sample"
+    current = DEFAULT_PATH.read_text(encoding="utf-8")
+    first, again = load_persona(migrated_engine, cid), load_persona(migrated_engine, cid)
+    assert (first.text, first.version) == (current, 2)
+    assert (again.text, again.version) == (current, 2)
+
+
+def test_a_persona_harjot_wrote_is_never_overwritten(migrated_engine: Engine, committed_company: Company) -> None:
+    cid = committed_company.id
+    with Session(migrated_engine) as s, s.begin():
+        save_persona(s, cid, MARK)
+    loaded = load_persona(migrated_engine, cid)
+    assert (loaded.text, loaded.version) == (MARK, 2)

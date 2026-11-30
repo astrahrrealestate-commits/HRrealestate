@@ -552,6 +552,10 @@ bidirectional translation controls onto the new unified Composer, and fixed what
 - [ ] Reloaded mail is still drafted only by `scripts/mail_reload.sh <env> draft-open`, 14 days unless a number is given
 - [ ] A case with an older waiting draft is skipped by `draft-open`, so its newest mail stays undrafted
 - [ ] Mail triaged "no reply needed" is not reviewed for wrong verdicts
+- [x] `draft-open` replaces an unedited waiting draft for an older mail once the newest has its own (supersedes the skip above); edited or approved drafts are left alone
+- [x] A company still on the bundled persona follows the bundled file (stage held an older, shorter sample)
+- [ ] Web research is off on stage (`PRICE_SEARCH_PROVIDER` unset): drafts made so far had none
+- [ ] Drafts made with the old sample persona are not yet redrafted
 
 ## Dashboard, filters, categories and follow-ups (2026-11-29; [ADR 0020](adr/0020-one-thread-index-for-inbox.md))
 - [x] Start-up: Today reads counts from `/api/inbox/stats` (was 100 hydrated threads, capped counts), refreshes every 30 s, and a failed call keeps what is shown
