@@ -1004,20 +1004,19 @@ export function InboxConversationView({
             data={
               thread.aiUnderstanding
                 ? {
-                    ticketNumber: thread.ticketNumber,
                     urgency: thread.urgency,
                     contractorName: thread.aiUnderstanding.suggestedContractor || undefined,
-                    facts: thread.aiUnderstanding.customFacts?.map((f) => ({
-                      label: f.label,
-                      value: f.value,
-                      isAlert: f.isAlert,
-                    })),
+                    facts: thread.aiUnderstanding.customFacts
+                      ?.filter((f) => f.label !== "Ticket" || !f.value?.startsWith("#"))
+                      ?.map((f) => ({
+                        label: f.label,
+                        value: f.value,
+                        isAlert: f.isAlert,
+                      })),
                   }
                 : {
-                    ticketNumber: thread.ticketNumber,
                     urgency: thread.urgency,
                     facts: [
-                      { label: "Ticket", value: thread.ticketNumber || "—" },
                       { label: "Category", value: thread.category.toUpperCase() },
                       { label: "Priority", value: (thread.urgency || "normal").toUpperCase(), isAlert: thread.urgency === "emergency" || thread.urgency === "high" },
                       ...(thread.unitLabel ? [{ label: "Unit", value: thread.unitLabel }] : []),

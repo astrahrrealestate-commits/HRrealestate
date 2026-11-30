@@ -172,8 +172,17 @@ def _build_custom_facts(
         custom_facts.append(
             {"label": "Amount", "value": f"€ {amt.get('amount')} {amt.get('currency', 'EUR')}", "checked": True}
         )
-    for d in und_entities.get("dates") or ():
-        custom_facts.append({"label": "Date Mentioned", "value": str(d), "checked": True})
+    raw_dates = [str(d).strip() for d in (und_entities.get("dates") or ()) if str(d).strip()]
+    deduped_dates: list[str] = []
+    seen_d: set[str] = set()
+    for d in raw_dates:
+        low = d.lower()
+        if low not in seen_d:
+            seen_d.add(low)
+            deduped_dates.append(d)
+    if deduped_dates:
+        label = "Date Mentioned" if len(deduped_dates) == 1 else "Dates Mentioned"
+        custom_facts.append({"label": label, "value": ", ".join(deduped_dates), "checked": True})
     if und_entities.get("people"):
         custom_facts.append({"label": "People", "value": ", ".join(und_entities["people"]), "checked": True})
     if is_unregistered_sender and matched_tenant_info:

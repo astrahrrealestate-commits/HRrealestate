@@ -43,10 +43,11 @@ export function AiInsight({ data, className }: AiInsightProps) {
 
   if (!data) return null;
 
+  const hasRealTicket = data.ticketNumber && !data.ticketNumber.startsWith("#");
   const defaultFacts: InsightFact[] =
     data.facts ||
     [
-      data.ticketNumber && { label: "Ticket", value: data.ticketNumber },
+      hasRealTicket && { label: "Ticket", value: data.ticketNumber },
       data.urgency && { label: "Priority", value: data.urgency.toUpperCase(), isAlert: true },
       data.contractorName && { label: "Contractor", value: data.contractorName },
       data.arrivalTime && { label: "Arrival window", value: data.arrivalTime },
@@ -54,7 +55,7 @@ export function AiInsight({ data, className }: AiInsightProps) {
 
   const defaultSteps: string[] = data.whatWillHappen || [];
 
-  const summaryParts = [data.ticketNumber, data.urgency, data.contractorName, data.arrivalTime].filter(Boolean);
+  const summaryParts = [data.urgency, data.contractorName, data.arrivalTime].filter(Boolean);
 
   const handleToggle = () => {
     // On small screens, open bottom sheet; on desktop, expand inline
