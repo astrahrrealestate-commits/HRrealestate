@@ -1,10 +1,8 @@
 "use client";
 
 import React, { useState, useEffect, useRef, Suspense } from "react";
-import { TopCommandBar } from "@/components/layout/TopCommandBar";
-import { MobileTabBar } from "@/components/layout/MobileTabBar";
+import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
 import { Button } from "@/components/ui/Button";
-import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
 import {
   BookOpen,
   FileText,
@@ -138,7 +136,6 @@ function KnowledgeContent() {
   const [loading, setLoading] = useState(persona === null);
   const [busy, setBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<"edit" | "preview">("edit");
-  const [isAskAgentOpen, setIsAskAgentOpen] = useState(false);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -247,18 +244,14 @@ function KnowledgeContent() {
   };
 
   return (
-    <div className="flex h-dvh bg-[var(--bg)] text-[var(--ink)] overflow-hidden">
-
-      {/* Main View Area */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
-        <TopCommandBar
-          pageTitle="Knowledge Base"
-          hideSearch
-          onAskAgent={() => setIsAskAgentOpen(true)}
-        />
-
-        {/* Scrollable Page Body */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-6 pb-24 md:pb-8">
+    <WorkspaceShell
+      pageTitle="Knowledge Base"
+      agentPageName="Knowledge Base"
+      hideSearch
+      cardClassName="bg-[var(--bg)]"
+    >
+      {/* Scrollable Page Body */}
+      <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-6 pb-24 md:pb-8">
           <div className="max-w-5xl mx-auto space-y-6">
             {/* Page Header */}
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-[var(--line)]">
@@ -489,17 +482,7 @@ function KnowledgeContent() {
             <DocumentLibrarySection />
           </div>
         </main>
-      </div>
-
-      {/* Mobile Bottom Tab Bar */}
-      <MobileTabBar />
-
-      {/* Floating Ask Astra Panel */}
-      <AskEstateOSPanel
-        isOpen={isAskAgentOpen}
-        onClose={() => setIsAskAgentOpen(false)}
-      />
-    </div>
+    </WorkspaceShell>
   );
 }
 

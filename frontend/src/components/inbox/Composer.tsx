@@ -140,6 +140,7 @@ export function Composer({
   const [lastEnhance, setLastEnhance] = useState<{ from: string; to: string } | null>(null);
   const [enhancedDraftsState, setEnhancedDraftsState] = useState<{ threadKey: string; drafts: DraftOption[] } | null>(null);
   const [isPersonaModalOpen, setIsPersonaModalOpen] = useState(false);
+  const [mobileOpenPopover, setMobileOpenPopover] = useState<"commitments" | "sources" | null>(null);
   const desktopTextareaRef = useRef<HTMLTextAreaElement>(null);
   const mobileExpandedTextareaRef = useRef<HTMLTextAreaElement>(null);
   const collapsedTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -823,7 +824,7 @@ export function Composer({
                         onClick={() => setIsPersonaModalOpen(true)}
                         title={`Acting as ${draftPersona.actingAs} · ${draftPersona.name} v${draftPersona.version}. Click to view persona & knowledge base.`}
                         aria-label={`Acting as ${draftPersona.actingAs}`}
-                        className="w-5 h-5 rounded-full bg-zinc-100 dark:bg-zinc-800 border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 flex items-center justify-center shrink-0 hover:bg-zinc-200 dark:hover:bg-zinc-700 cursor-pointer transition-colors"
+                        className="w-5 h-5 rounded-full bg-[var(--pane)] border border-[var(--line-2)] text-[var(--ink-2)] flex items-center justify-center shrink-0 hover:bg-[var(--selected)] hover:text-[var(--ink)] cursor-pointer transition-colors"
                       >
                         <UserCheck className="w-3 h-3 stroke-[2.2]" />
                       </button>
@@ -842,9 +843,21 @@ export function Composer({
                     </button>
                   </div>
                 )}
-                <DraftCommitments commitments={activeCommitments} />
+                <DraftCommitments
+                  commitments={activeCommitments}
+                  dropUp={true}
+                  align="left"
+                  open={mobileOpenPopover === "commitments"}
+                  onOpenChange={(v) => setMobileOpenPopover(v ? "commitments" : null)}
+                />
                 {hasDraft && (
-                  <DraftSourcesToggle sources={currentSources} />
+                  <DraftSourcesToggle
+                    sources={currentSources}
+                    dropUp={true}
+                    align="right"
+                    open={mobileOpenPopover === "sources"}
+                    onOpenChange={(v) => setMobileOpenPopover(v ? "sources" : null)}
+                  />
                 )}
               </div>
             )}
@@ -1350,12 +1363,12 @@ export function Composer({
                 </div>
               )}
 
-              {/* Click-to-open floating Commitments pill */}
-              <DraftCommitments commitments={activeCommitments} />
+              {/* Click-to-open floating Commitments pill (opens upward) */}
+              <DraftCommitments commitments={activeCommitments} dropUp={true} align="left" />
 
-              {/* Single unified See sources button for latest drafted message */}
+              {/* Single unified See sources button for latest drafted message (opens downward so both can be open without overlapping) */}
               {hasDraft && (
-                <DraftSourcesToggle sources={currentSources} />
+                <DraftSourcesToggle sources={currentSources} dropUp={false} align="left" />
               )}
             </div>
 
@@ -1365,10 +1378,10 @@ export function Composer({
                   type="button"
                   onClick={() => setIsPersonaModalOpen(true)}
                   title={`Drafted using "${draftPersona.name}" (v${draftPersona.version}). Click to view or edit persona & knowledge base.`}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 px-2 py-1 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--selected)] px-2 py-1 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  <UserCheck className="w-3 h-3 text-zinc-600 dark:text-zinc-400 shrink-0" />
-                  <span>Acting as <strong className="font-semibold text-zinc-900 dark:text-zinc-100">{draftPersona.actingAs}</strong></span>
+                  <UserCheck className="w-3 h-3 text-[var(--ink-2)] shrink-0" />
+                  <span>Acting as <strong className="font-semibold text-[var(--ink)]">{draftPersona.actingAs}</strong></span>
                 </button>
               )}
               {detectedLanguage && (

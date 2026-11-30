@@ -19,6 +19,8 @@ export interface DraftSourcesToggleProps {
   className?: string;
   align?: "left" | "right";
   dropUp?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 export function DraftSourcesToggle({
@@ -27,9 +29,19 @@ export function DraftSourcesToggle({
   className,
   align = "left",
   dropUp = true, // By default open upwards so it never clips on bottom-docked composers
+  open: controlledOpen,
+  onOpenChange,
 }: DraftSourcesToggleProps) {
-  const [isOpen, setIsOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const isControlled = controlledOpen !== undefined;
+  const isOpen = isControlled ? controlledOpen : internalOpen;
+  const setIsOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === "function" ? next(isOpen) : next;
+    if (!isControlled) setInternalOpen(resolved);
+    onOpenChange?.(resolved);
+  };
 
   // Close popover when clicking outside or pressing Escape
   useEffect(() => {
@@ -110,7 +122,12 @@ export function DraftSourcesToggle({
         lower.includes("overeenkomst")
       ) {
         const clean = s.replace(/^(document|attachment):\s*/i, "").trim();
-        docs.push(clean);
+        // Split comma-separated file names so each document is displayed on its own clean row
+        const parts = clean
+          .split(/,\s+(?=[^,]*\.[a-zA-Z0-9]{2,5}\b)/)
+          .map((p) => p.trim())
+          .filter(Boolean);
+        docs.push(...(parts.length > 0 ? parts : [clean]));
       } else if (lower.startsWith("database:") || lower.startsWith("db:")) {
         const clean = s.replace(/^(database|db):\s*/i, "").trim();
         db.push(clean);
@@ -132,6 +149,54 @@ export function DraftSourcesToggle({
   // Render ONLY if actual sources were used while drafting
   if (totalSources === 0) return null;
 
+  const sections: {
+    key: string;
+    label: string;
+    icon: React.ReactNode;
+    items: { text: string; url?: string }[];
+  }[] = [];
+
+  if (categorized.tickets.length > 0) {
+    sections.push({
+      key: "tickets",
+      label: "Linked Case / Ticket",
+      icon: <Ticket className="w-3.5 h-3.5 shrink-0" />,
+      items: categorized.tickets.map((t) => ({ text: t })),
+    });
+  }
+  if (categorized.mail.length > 0) {
+    sections.push({
+      key: "mail",
+      label: "Email Thread History",
+      icon: <Mail className="w-3.5 h-3.5 shrink-0" />,
+      items: categorized.mail.map((m) => ({ text: m })),
+    });
+  }
+  if (categorized.db.length > 0) {
+    sections.push({
+      key: "db",
+      label: "Database & Portfolio Records",
+      icon: <Database className="w-3.5 h-3.5 shrink-0" />,
+      items: categorized.db.map((d) => ({ text: d })),
+    });
+  }
+  if (categorized.docs.length > 0) {
+    sections.push({
+      key: "docs",
+      label: "Documents & Contracts",
+      icon: <FileText className="w-3.5 h-3.5 shrink-0" />,
+      items: categorized.docs.map((d) => ({ text: d })),
+    });
+  }
+  if (categorized.web.length > 0) {
+    sections.push({
+      key: "web",
+      label: "External Web Research",
+      icon: <Globe className="w-3.5 h-3.5 shrink-0" />,
+      items: categorized.web.map((w) => ({ text: w.label, url: w.url })),
+    });
+  }
+
   return (
     <div
       ref={containerRef}
@@ -143,139 +208,130 @@ export function DraftSourcesToggle({
         onClick={() => setIsOpen((prev) => !prev)}
         aria-expanded={isOpen}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-all cursor-pointer shadow-2xs border",
-          isOpen
-            ? "border-zinc-300 dark:border-zinc-600 bg-zinc-100 dark:bg-zinc-700 text-zinc-900 dark:text-zinc-100"
-            : cardDark
-            ? "border-zinc-700 bg-zinc-800/90 hover:bg-zinc-700 text-zinc-200"
-            : "border-zinc-200 bg-white hover:bg-zinc-50 hover:border-zinc-300 text-zinc-700"
+          "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer border",
+          cardDark
+            ? isOpen
+              ? "border-zinc-500 bg-zinc-700 text-zinc-100"
+              : "border-zinc-700 bg-zinc-800/90 hover:bg-zinc-700 text-zinc-200"
+            : isOpen
+            ? "border-[var(--line-2)] bg-[var(--selected)] text-[var(--ink)]"
+            : "border-[var(--line)] bg-[var(--pane)] hover:bg-[var(--selected)] text-[var(--ink-2)]"
         )}
         title="View data sources and verified research used for drafting this message"
       >
-        <Layers className="w-3.5 h-3.5 text-zinc-500 dark:text-zinc-400 shrink-0" />
+        <Layers className={cn("w-3.5 h-3.5 shrink-0", cardDark ? "text-zinc-300" : "text-[var(--ink-3)]")} />
         <span>Sources ({totalSources})</span>
         <ChevronDown
           className={cn(
-            "w-3 h-3 text-zinc-400 transition-transform duration-150 shrink-0",
+            "w-3 h-3 transition-transform duration-150 shrink-0",
+            cardDark ? "text-zinc-400" : "text-[var(--ink-3)]",
             isOpen && (dropUp ? "rotate-0" : "rotate-180")
           )}
         />
       </button>
 
-      {/* Floating Dropdown Popover (opens upward by default on bottom-docked composer) */}
+      {/* Simple Unboxed Dropdown List (no colored cards or nested boxes) */}
       {isOpen && (
         <div
           className={cn(
-            "absolute z-50 w-80 max-w-[calc(100vw-32px)] rounded-xl border p-3 shadow-xl backdrop-blur-sm space-y-2 text-[11.5px]",
+            "absolute z-50 w-80 sm:w-96 max-w-[calc(100vw-32px)] rounded-xl border px-3.5 py-2.5 shadow-xl text-[12px]",
             dropUp ? "bottom-full mb-1.5" : "top-full mt-1.5",
             align === "right" ? "right-0" : "left-0",
             cardDark
-              ? "border-zinc-700/90 bg-[#1a1f26] text-zinc-100 shadow-black/40"
-              : "border-zinc-200 bg-white text-zinc-800 shadow-zinc-900/10"
+              ? "border-zinc-700 bg-[#1a1f26] text-zinc-100 shadow-black/40"
+              : "border-[var(--line)] bg-[var(--pane)] text-[var(--ink)] shadow-black/10"
           )}
         >
           {/* Popover Header */}
-          <div className="flex items-center justify-between pb-1.5 border-b border-zinc-100 dark:border-zinc-800">
-            <span className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-              Information Sources & Logic
+          <div
+            className={cn(
+              "flex items-center justify-between pb-2 mb-1 border-b",
+              cardDark ? "border-zinc-800" : "border-[var(--line)]"
+            )}
+          >
+            <span
+              className={cn(
+                "text-[10.5px] font-semibold uppercase tracking-wider",
+                cardDark ? "text-zinc-400" : "text-[var(--ink-3)]"
+              )}
+            >
+              Information Sources ({totalSources})
             </span>
             <button
               type="button"
               onClick={() => setIsOpen(false)}
-              className="p-1 rounded-md text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+              className={cn(
+                "p-1 rounded-md transition-colors cursor-pointer",
+                cardDark
+                  ? "text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800"
+                  : "text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--selected)]"
+              )}
               aria-label="Close sources"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {/* Categorized Source Items - Clean monochrome style (no loud rainbow colors) */}
-          <div className="space-y-1.5 max-h-[300px] overflow-y-auto pr-0.5">
-            {categorized.tickets.length > 0 && (
-              <div className="flex items-start gap-2 p-2 rounded-lg bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/70 dark:border-zinc-700/60">
-                <Ticket className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-400 mt-0.5 shrink-0" />
-                <div className="leading-snug min-w-0">
-                  <div className="font-semibold text-zinc-900 dark:text-zinc-100">
-                    Linked Case / Ticket
-                  </div>
-                  <div className="text-zinc-700 dark:text-zinc-300 break-words mt-0.5">
-                    {categorized.tickets.join(", ")}
-                  </div>
-                </div>
-              </div>
+          {/* Unboxed, divided list of source categories and individual items */}
+          <div
+            className={cn(
+              "max-h-[300px] overflow-y-auto divide-y",
+              cardDark ? "divide-zinc-800" : "divide-[var(--line)]"
             )}
+          >
+            {sections.map((section) => (
+              <div key={section.key} className="py-2 first:pt-1 last:pb-1">
+                <div
+                  className={cn(
+                    "flex items-center gap-1.5 text-[11px] font-semibold",
+                    cardDark ? "text-zinc-200" : "text-[var(--ink)]"
+                  )}
+                >
+                  <span className={cardDark ? "text-zinc-400" : "text-[var(--ink-3)]"}>
+                    {section.icon}
+                  </span>
+                  <span>{section.label}</span>
+                  {section.items.length > 1 && (
+                    <span
+                      className={cn(
+                        "text-[10px] font-normal ml-auto",
+                        cardDark ? "text-zinc-500" : "text-[var(--ink-3)]"
+                      )}
+                    >
+                      {section.items.length}
+                    </span>
+                  )}
+                </div>
 
-            {categorized.mail.length > 0 && (
-              <div className="flex items-start gap-2 p-2 rounded-lg bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/70 dark:border-zinc-700/60">
-                <Mail className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-400 mt-0.5 shrink-0" />
-                <div className="leading-snug min-w-0">
-                  <div className="font-semibold text-zinc-900 dark:text-zinc-100">
-                    Email Thread History
-                  </div>
-                  <div className="text-zinc-700 dark:text-zinc-300 break-words mt-0.5">
-                    {categorized.mail.join(", ")}
-                  </div>
-                </div>
+                <ul className="mt-1 space-y-1 pl-5">
+                  {section.items.map((item, idx) => (
+                    <li
+                      key={idx}
+                      className={cn(
+                        "text-[11.5px] leading-snug break-words list-disc",
+                        cardDark ? "text-zinc-300 marker:text-zinc-600" : "text-[var(--ink-2)] marker:text-[var(--ink-3)]"
+                      )}
+                    >
+                      {item.url ? (
+                        <a
+                          href={item.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={cn(
+                            "underline underline-offset-2 font-medium transition-colors",
+                            cardDark ? "hover:text-white" : "hover:text-[var(--ink)]"
+                          )}
+                        >
+                          {item.text}
+                        </a>
+                      ) : (
+                        <span>{item.text}</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
               </div>
-            )}
-
-            {categorized.db.length > 0 && (
-              <div className="flex items-start gap-2 p-2 rounded-lg bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/70 dark:border-zinc-700/60">
-                <Database className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-400 mt-0.5 shrink-0" />
-                <div className="leading-snug min-w-0">
-                  <div className="font-semibold text-zinc-900 dark:text-zinc-100">
-                    Database & Portfolio Records
-                  </div>
-                  <div className="text-zinc-700 dark:text-zinc-300 break-words mt-0.5">
-                    {categorized.db.join(", ")}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {categorized.docs.length > 0 && (
-              <div className="flex items-start gap-2 p-2 rounded-lg bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/70 dark:border-zinc-700/60">
-                <FileText className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-400 mt-0.5 shrink-0" />
-                <div className="leading-snug min-w-0">
-                  <div className="font-semibold text-zinc-900 dark:text-zinc-100">
-                    Documents & Contracts
-                  </div>
-                  <div className="text-zinc-700 dark:text-zinc-300 break-words mt-0.5">
-                    {categorized.docs.join(", ")}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {categorized.web.length > 0 && (
-              <div className="flex items-start gap-2 p-2 rounded-lg bg-zinc-50 dark:bg-zinc-800/50 border border-zinc-200/70 dark:border-zinc-700/60">
-                <Globe className="w-3.5 h-3.5 text-zinc-600 dark:text-zinc-400 mt-0.5 shrink-0" />
-                <div className="leading-snug min-w-0">
-                  <div className="font-semibold text-zinc-900 dark:text-zinc-100">
-                    External Web Research
-                  </div>
-                  <div className="text-zinc-700 dark:text-zinc-300 break-words mt-0.5">
-                    {categorized.web.map((w, idx) => (
-                      <span key={idx}>
-                        {w.url ? (
-                          <a
-                            href={w.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="underline hover:text-zinc-900 dark:hover:text-white font-medium"
-                          >
-                            {w.label}
-                          </a>
-                        ) : (
-                          w.label
-                        )}
-                        {idx < categorized.web.length - 1 ? ", " : ""}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
+            ))}
           </div>
         </div>
       )}
