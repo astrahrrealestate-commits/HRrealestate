@@ -9,6 +9,7 @@ import { StatLine, StatItem } from "@/components/ui/StatLine";
 import { CategoryDesk } from "@/components/today/CategoryDesk";
 import { CalendarApprovalsCard } from "@/components/today/CalendarApprovalsCard";
 import { BrixxAttentionCard } from "@/components/today/BrixxAttentionCard";
+import { bindAskAstraContext, clearAskAstraContext } from "@/lib/askAstraContext";
 import { formatLongDay } from "@/lib/clock";
 import { cn, formatCurrency } from "@/lib/utils";
 import {
@@ -46,6 +47,13 @@ interface BriefingPayload {
 export default function TodayPage() {
   const router = useRouter();
   const superAgent = useSuperAgent();
+  const { setCurrentPageName, setSelectedContext, setActivePageItem, setActiveDrawerInfo } = superAgent;
+  useEffect(
+    // Leaving the dashboard forgets the item Astra was asked about, or the next page would ask about it.
+    () => () =>
+      clearAskAstraContext({ setCurrentPageName, setSelectedContext, setActivePageItem, setActiveDrawerInfo }),
+    [setCurrentPageName, setSelectedContext, setActivePageItem, setActiveDrawerInfo]
+  );
   const { user, canAccess } = useAuth();
   const { t } = useLanguage();
 
@@ -385,20 +393,7 @@ export default function TodayPage() {
         {/* M13 Live 6-Category Desk + All (BRIXX & Calendar) */}
         <CategoryDesk
           onAskAstra={(action) => {
-            const threadParam = action.target_url?.includes("?")
-              ? new URLSearchParams(action.target_url.split("?")[1]).get("thread")
-              : null;
-            const threadId = threadParam && !threadParam.startsWith("case-") ? threadParam : null;
-            superAgent.setCurrentPageName(`Dashboard (${action.category})`);
-            superAgent.setActiveDrawerInfo({ title: action.title, kind: "Mail / Action" });
-            superAgent.setSelectedContext(
-              `Page: Dashboard (${action.category} tab) | Item: ${action.title} | Urgency: ${action.urgency}${action.case_id ? ` | case_id: ${action.case_id}` : ""}${action.why ? ` | Details: ${action.why}` : ""}${action.target_url ? ` | Link: ${action.target_url}` : ""}`
-            );
-            superAgent.setActivePageItem({
-              caseId: action.case_id || null,
-              threadId,
-              approvalId: action.approval_id || null,
-            });
+            bindAskAstraContext(superAgent, action);
             superAgent.setIsOpen(true);
           }}
           allCount={attentionTotal}

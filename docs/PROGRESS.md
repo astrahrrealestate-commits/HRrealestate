@@ -636,3 +636,6 @@ Open:
 - Open (security re-check, nits): an address with odd Unicode can still be cut after normalisation; padded sender
   metadata can silently push waits and lease facts out of the research prompt; block-tag spam in a body can take that
   prompt a few hundred characters past 12,000
+- Follow-up to `687413ad`: the vector distance limit is now an opt-in `max_distance`, set only by inbox search with a
+  real embedding model (it had applied to every search caller and failed two tests); the dashboard's "Ask Astra" item
+  is cleared when the page is left

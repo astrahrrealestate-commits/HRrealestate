@@ -247,3 +247,17 @@ def test_reindexing_a_message_does_not_repeat_its_text(
     assert chunk.text.count("De lekkage is verholpen.") == 1
     assert chunk.text.count("Dank u wel.") == 1
     assert chunk.message_ids == [first, second]
+
+
+def test_a_distance_limit_drops_meaning_only_hits_but_never_a_word_match(
+    migrated_engine: Engine, settings: Settings, committed_company: Company
+) -> None:
+    cid = committed_company.id
+    _indexed(migrated_engine, settings, cid, "De schilder komt maandag.")
+    with Session(migrated_engine) as s:
+        unrelated = search_messages(s, cid, "voetbal uitslag", EMBED, max_distance=0.45)
+        by_word = search_messages(s, cid, "schilder", EMBED, max_distance=0.45)
+        unlimited = search_messages(s, cid, "voetbal uitslag", EMBED)
+    assert unrelated == []
+    assert len(by_word) == 1
+    assert len(unlimited) == 1  # without a limit the vector side returns whatever is nearest

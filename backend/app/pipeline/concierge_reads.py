@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.contracts import Channel, PlanStep
 from app.core import rent_data
+from app.core.settings import Settings
 from app.db.enums import TaskStatus, WaitStatus
 from app.db.models import MessageRow, TaskRow
 from app.db.models.ingestion import not_chat_only
@@ -252,6 +253,14 @@ def _format_thread_summary(noun: str, rows: list[dict[str, Any]]) -> str:
     return f"Found {len(lines)} matching {noun}:\n" + "\n".join(lines)
 
 
+MEANING_ONLY_DISTANCE = 0.45  # cosine; a chunk further than this from the question is not an answer
+
+
+def distance_limit(settings: Settings) -> float | None:
+    """The limit for meaning-only inbox hits; the fake embedding model has no real distances, so it gets none."""
+    return None if settings.embedding_model == "fake" else MEANING_ONLY_DISTANCE
+
+
 def search_inbox(ctx: Ctx, step: PlanStep) -> StepResult:
     """Hybrid RAG and substring match over message text and conversation chunks, with optional date/channel filters."""
     query, date_from, date_to, channel = _extract_inbox_search_filters(step.text or "")
@@ -290,6 +299,7 @@ def search_inbox(ctx: Ctx, step: PlanStep) -> StepResult:
                     date_from=date_from,
                     date_to=date_to,
                     limit=MAX_HITS,
+                    max_distance=distance_limit(ctx.settings),
                 ):
                     if hit.chunk_id not in seen_chunks:
                         seen_chunks.add(hit.chunk_id)
@@ -308,6 +318,7 @@ def search_inbox(ctx: Ctx, step: PlanStep) -> StepResult:
                 date_from=date_from,
                 date_to=date_to,
                 limit=MAX_HITS,
+                max_distance=distance_limit(ctx.settings),
             )
         if chunk_hits:
             rows = [

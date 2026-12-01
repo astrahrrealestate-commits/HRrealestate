@@ -167,8 +167,13 @@ def search_messages(
     date_from: date | None = None,
     date_to: date | None = None,
     limit: int = 8,
+    max_distance: float | None = None,
 ) -> list[MessageChunkHit]:
-    """Hybrid full-text and vector search across message_chunks using RRF fusion."""
+    """Hybrid full-text and vector search across message_chunks using RRF fusion.
+
+    `max_distance` (cosine) drops meaning-only hits that are not close, but only when no chunk matches the words:
+    a word match keeps the vector side as it is. Unset, the vector side returns whatever is nearest and callers
+    that need relevance rerank (`rerank_hits`)."""
     conds = _filter_conditions(company_id, person_id, unit_id, case_id, channel, direction, date_from, date_to)
 
     clean_q = query.strip()
@@ -189,8 +194,8 @@ def search_messages(
         try:
             vec = embedder.embed_query(clean_q)
             vec_conds = [*conds, MessageChunk.embedding.is_not(None)]
-            if not all_ids and not any_ids and type(embedder).__name__ != "FakeEmbedder":
-                vec_conds.append(MessageChunk.embedding.cosine_distance(vec) <= 0.45)
+            if max_distance is not None and not all_ids and not any_ids:
+                vec_conds.append(MessageChunk.embedding.cosine_distance(vec) <= max_distance)
             stmt = (
                 select(MessageChunk.id)
                 .where(*vec_conds)
