@@ -435,7 +435,8 @@ def test_gemini_is_never_asked_for_a_retired_model():
         assert _call_gemini("q", settings) is None
     asked = [call.args[0] for call in post.call_args_list]
     assert asked
-    assert not any("gemini-2.0" in url for url in asked)
+    assert not any("gemini-2." in url for url in asked)  # 2.0 and 2.5 both answer 404 now
+    assert "gemini-3.5-flash-lite" in asked[-1]
 
 
 def test_gemini_prefers_configured_google_model_before_fallback():

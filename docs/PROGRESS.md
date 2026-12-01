@@ -609,3 +609,15 @@ Open:
 Open:
 - [ ] Old pending approval rows stay in the database, and the daily digest (`pipeline/briefing.py`, `owner/digest.py`)
   and the unused `/pulse` `needsYouCount` still count them raw
+
+## 2026-12-01 Prod DB timeouts and Super Agent failures (code done, not deployed)
+- [x] DB connect timeout 3 s → 10 s; `concierge`, `owner_qa`, `query_agent` never time out under 60 s; query agent's
+      retired `gemini-2.5-*` fallbacks replaced by `gemini-3.5-flash-lite`; greetings answer without a model call; when
+      every provider fails the Super Agent says so at once (exact commands still run). G1: "4194 passed".
+- [ ] Live prod task definition: `LLM_FALLBACK_MODELS` still names `openai:gpt-4.1-mini` (key empty) and the retired
+      `gemini-2.5-flash-lite`
+- [ ] Connect timeouts, cause not yet proven: they are not an RDS size or connection-limit problem (RDS CPU 9% in the
+      bad hours vs 11% in quiet ones, same swap, peak 71 of 81). They follow a busier worker (memory 92% vs 84%, CPU
+      29% vs 17%), and DBOS connections time out too although they already wait 10 s. Next: profile the worker, starting
+      with BRIXX sync (HTTP error tracebacks, schema lookups). RDS memory headroom (tfvars `db.t4g.small`) is a later,
+      separate step

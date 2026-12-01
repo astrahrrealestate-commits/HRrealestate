@@ -29,7 +29,7 @@ from app.db.models import ModelCall
 from app.llm.budget import check_budget
 from app.llm.prompts import LoadedPrompt, load_prompt
 from app.llm.runtime import build_model, describe_model_error, model_name_for, output_for
-from app.llm.tiers import READ_BY_OWNER, SLOW_AGENTS, tier_of
+from app.llm.tiers import INTERACTIVE_AGENTS, INTERACTIVE_TIMEOUT_SEC, READ_BY_OWNER, SLOW_AGENTS, tier_of
 
 AGENT_RETRIES = 2  # re-asks on contract validation failure, inside one run
 
@@ -128,6 +128,8 @@ def model_settings(settings: Settings, spec: AgentSpec[Any]) -> ModelSettings:
     default = settings.llm_quality_thinking if spec.name in READ_BY_OWNER else settings.llm_fast_thinking
     thinking = default if spec.thinking is None else spec.thinking
     timeout = settings.llm_quality_timeout_sec if spec.name in SLOW_AGENTS else settings.llm_timeout_sec
+    if spec.name in INTERACTIVE_AGENTS:
+        timeout = max(timeout, INTERACTIVE_TIMEOUT_SEC)
     return ModelSettings(timeout=timeout, max_tokens=settings.llm_max_output_tokens, thinking=thinking)
 
 

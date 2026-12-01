@@ -1,5 +1,6 @@
 """Two model tiers, Gemini only (M13 T5): quality agents think hard on the strongest model, the rest stay fast."""
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -70,6 +71,14 @@ def test_quality_calls_get_the_longer_timeout_and_token_cap() -> None:
     assert (s.llm_quality_timeout_sec, s.llm_quality_max_output_tokens) == (180, 16000)
     fast = model_settings(s, UNDERSTANDING)
     assert (fast["timeout"], fast["max_tokens"]) == (s.llm_timeout_sec, s.llm_max_output_tokens)
+
+
+@pytest.mark.parametrize("name", ["concierge", "owner_qa", "query_agent"])
+def test_an_agent_the_owner_waits_for_is_not_cut_off_by_a_short_timeout(name: str) -> None:
+    """Prod sets LLM_TIMEOUT_SEC=30 and the planner takes 19 to 28 s: Gemini answered 504 Deadline expired."""
+    spec = replace(UNDERSTANDING, name=name)
+    assert model_settings(_s(llm_model=FLASH, llm_timeout_sec=30), spec)["timeout"] == 60
+    assert model_settings(_s(llm_model=FLASH, llm_timeout_sec=90), spec)["timeout"] == 90
 
 
 GEMINI_PROD: dict[str, Any] = {**REAL, "llm_model": FLASH, "llm_quality_model": PRO, "gemini_api_key": "g"}

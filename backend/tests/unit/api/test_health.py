@@ -132,6 +132,7 @@ def test_engine_has_connect_timeout() -> None:
         make_engine("postgresql+psycopg://u:p@localhost:1/db")
     kwargs = create.call_args.kwargs
     assert kwargs["connect_args"]["connect_timeout"] == CONNECT_TIMEOUT_SEC
+    assert CONNECT_TIMEOUT_SEC == 10  # 3 s dropped handshakes on a busy container or database; DBOS uses 10 too
     assert kwargs["pool_timeout"] == POOL_TIMEOUT_SEC
     assert kwargs["pool_pre_ping"] is True
 

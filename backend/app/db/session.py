@@ -5,7 +5,7 @@ import os
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session, sessionmaker
 
-CONNECT_TIMEOUT_SEC = 3  # psycopg default is ~130s: readiness probes must answer, not hang
+CONNECT_TIMEOUT_SEC = 10  # psycopg default is ~130s; under 10 s a busy container or database misses the handshake
 POOL_TIMEOUT_SEC = 15
 POOL_SIZE = 8
 MAX_OVERFLOW = 12

@@ -96,14 +96,15 @@ def test_the_owners_own_thread_replays(threads: Threads) -> None:
     assert any("secret of Mine" in t["text"] or "reply Mine" in t["text"] for t in body["turns"])
 
 
+@pytest.mark.parametrize("query", ["hello", "what is open?"])  # the greeting short-circuit and the full ask path
 @pytest.mark.parametrize("which", ["colleague", "foreign"])
 def test_asking_with_someone_elses_thread_id_starts_a_new_thread_and_leaves_theirs_alone(
-    threads: Threads, which: str
+    threads: Threads, which: str, query: str
 ) -> None:
     target = getattr(threads, which)
     with Session(threads.engine) as s:
         before = len(s.scalars(select(AgentTurn).where(AgentTurn.conversation_id == target)).all())
-    r = threads.client.post("/api/agent/ask", json={"query": "hello", "conversation_id": str(target)})
+    r = threads.client.post("/api/agent/ask", json={"query": query, "conversation_id": str(target)})
     assert r.status_code == 200
     assert r.json()["conversation_id"] not in ("", str(target))
     with Session(threads.engine) as s:

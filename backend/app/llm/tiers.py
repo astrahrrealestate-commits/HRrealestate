@@ -12,6 +12,10 @@ READ_BY_OWNER: frozenset[str] = frozenset({"concierge", "owner_qa", "doc_qa"})
 # Long inputs on the fast tier: they keep the long timeout (a deployment sets the short one to 30 s, and Gemini then
 # answers a scanned or long document with 504 Deadline expired).
 SLOW_AGENTS: frozenset[str] = frozenset({"person_memory", "doc_reader", "doc_ocr", "doc_classifier", "quote_reader"})
+# The owner waits on these. A deployment's shorter LLM_TIMEOUT_SEC never cuts them below this: the planner takes 19 to
+# 28 s in prod, and Gemini answers 504 Deadline expired at 30 s.
+INTERACTIVE_AGENTS: frozenset[str] = frozenset({"concierge", "owner_qa", "query_agent"})
+INTERACTIVE_TIMEOUT_SEC = 60.0
 
 
 def tier_of(agent_name: str) -> Tier:

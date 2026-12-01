@@ -30,6 +30,7 @@ from app.api.agent.cards import CardActionData as CardActionData  # re-exported:
 from app.api.agent.draft_requests import channel_note
 from app.api.agent.fallback import domain_fallback_answer
 from app.api.agent.focus import new_chat_fact, next_focus
+from app.api.agent.instant import PLANNER_DOWN, greeting_reply
 from app.api.agent.intent_responses import (
     STAGES,
     Segment,
@@ -83,7 +84,7 @@ from app.llm.agents.calendar import TimeNotStatedError, propose_calendar_event
 from app.llm.agents.concierge import CONCIERGE, MAX_HISTORY, NAMED_BLOCKS, concierge_prompt
 from app.llm.agents.owner_qa import CaseBrief
 from app.llm.budget import CONCIERGE_PURPOSE
-from app.llm.calls import CallContext, run_agent
+from app.llm.calls import CallContext, is_transient, run_agent
 from app.llm.embeddings import build_embedder
 from app.llm.fakes_concierge import fake_concierge
 from app.llm.runtime import describe_model_error
@@ -1457,6 +1458,29 @@ def _api_steps(
     return {Intent.remember: remember, Intent.calendar: calendar}
 
 
+def _plain_reply(
+    engine: Engine, conv_id: UUID, req: AskAgentRequest, text: str, stage: str, reason: str | None, now: datetime
+) -> AskAgentResponse:
+    """A stored turn that is only a sentence: no cards or actions (the usual suggestion pills still show)."""
+    return _finish_agent_response(
+        engine=engine,
+        conv_id=conv_id,
+        req=req,
+        ans_text=text,
+        case_refs=[],
+        suggested_action=None,
+        action_buttons=[],
+        step_descriptions=[],
+        preview_card=None,
+        cards_list=[],
+        pipeline_stage=stage,
+        fallback_reason=reason,
+        suggestions=[],
+        now=now,
+        briefs=[],
+    )
+
+
 def _finish_agent_response(
     engine: Engine,
     conv_id: UUID,
@@ -1641,6 +1665,8 @@ def ask_agent(
             session.refresh(conv)
 
         conv_id = conv.id
+        if greeting := greeting_reply(req.query):  # before any query or model call
+            return _plain_reply(engine, conv_id, req, greeting, "greeting", None, now)
         history = (req.history or [])[-MAX_HISTORY:]
 
         q_low = req.query.strip().strip("\"'“”`").lower()
@@ -1981,6 +2007,10 @@ def ask_agent(
                 plan = None
         else:
             plan = None
+            # Every provider failed: further model calls would take minutes to fail the same way. An exact command
+            # still runs below without the planner.
+            if is_transient(exc) and owner_commands.fallback_command(req.query) is None:
+                return _plain_reply(engine, conv_id, req, PLANNER_DOWN, pipeline_stage, fallback_reason, now)
 
     # 2. Guard plan steps, compute property scope, expand multi-drafts, understand un-triaged messages, and dispatch
     turn_id = new_id()
