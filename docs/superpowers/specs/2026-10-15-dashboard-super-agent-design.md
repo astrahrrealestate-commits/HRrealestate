@@ -256,6 +256,15 @@ streaming** in this round.
   newest-biased, direction and time), the case summary and timeline, lease/unit/person facts from the directory, open
   waits, earlier drafts and the owner's edits and decisions. Authoritative server facts, company-scoped, tenant text
   escaped like all untrusted text, bounded token budget; stored resolved on the turn like other facts.
+  - *Amended 2026-12-01 (open mail):* a message line is
+    `msg NN | direction | channel | time | from … | subject … | files … | text …`; `from`, `subject` and `files` only
+    when known. The newest 3 messages keep up to 3,000 characters (older ones 600) within the same 12,000-character
+    budget. `from` is inbound only: for mail the header name with the whole address, for chats the profile name, never
+    a number. Values are normalised first, then lose `|` (and `<`, `>` outside the text). Attachment names list
+    documents before images, at most 5, then `+N more`. The research prompt stays under 12,000 characters: with an
+    open mail the facts get up to 6,000 (the case list 800), cut by importance: open page and approval, newest message,
+    people and waits, the message before, then older messages, timeline, earlier drafts and visible rows. The Inbox
+    clears the open item and page name when it is left.
   - *As built (Task 1, 2026-10-22):* a thread page reads that thread's messages only; a case page (no thread) reads
     the case's linked messages on every channel. One window query numbers the conversation and keeps all messages up
     to 30, else the first 6 and newest 24; each is one line `msg NN | direction | channel | time UTC | text` (600

@@ -8,11 +8,13 @@ stored text only follows it on the same line.
 from collections.abc import Sequence
 
 from app.pipeline.page_memory import (
+    LATEST_FULL,
     MAX_ABOUT,
     MAX_CODE,
     MAX_DRAFTS,
     MAX_EARLIER_DRAFT,
     MAX_EVENTS,
+    MAX_LATEST_MESSAGE,
     MAX_LEASES,
     MAX_MESSAGE,
     MAX_MESSAGES,
@@ -78,6 +80,12 @@ def memory_lines(memory: CaseMemory) -> list[Line]:
     return lines
 
 
+def _about(message: MemoryMessage) -> list[str]:
+    """Who sent it, its subject and its files: only what is known."""
+    named = (("from", message.sender), ("subject", message.subject), ("files", ", ".join(message.files)))
+    return [f"{label} {value}" for label, value in named if value]
+
+
 def conversation_lines(conversation: Conversation) -> list[Line]:
     """A header, then one line per message, oldest first; the newest KEEP_NEWEST are dropped last."""
     messages: Sequence[MemoryMessage] = conversation.messages[-MAX_MESSAGES:]
@@ -88,5 +96,6 @@ def conversation_lines(conversation: Conversation) -> list[Line]:
     for m in messages:
         head = f"  msg {m.seq:0{width}d} | {m.direction[:MAX_CODE]} | {m.channel[:MAX_CODE]} | {m.at[:MAX_CODE]}"
         group = NEWEST_MESSAGES if m.seq in newest else OLD_MESSAGES
-        lines.append(Line(f"{head} | {m.text[:MAX_MESSAGE] or '(no text)'}", group, m.seq, m.seq))
+        cap = MAX_LATEST_MESSAGE if m.seq > conversation.total - LATEST_FULL else MAX_MESSAGE
+        lines.append(Line(" | ".join([head, *_about(m), f"text {m.text[:cap] or '(no text)'}"]), group, m.seq, m.seq))
     return lines

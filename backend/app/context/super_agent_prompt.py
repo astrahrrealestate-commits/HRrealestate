@@ -22,6 +22,13 @@ RULE_CHARS = 250
 MAX_RULES = 10
 FACTS_CHARS = 2800
 SUMMARY_CHARS = 1100
+# With an open mail too long for FACTS_CHARS, the case list gives up room so the total stays under MAX_SYSTEM_CHARS.
+OPEN_MAIL_FACTS_CHARS = 6000
+OPEN_MAIL_CASES_CHARS = 800
+OLDER_MESSAGE_CHARS = 700
+_MESSAGE_LINE = "  msg "  # the rest are server anchors from `page_facts` / `page_memory_lines` too
+_OPEN_LINES = ("view: ", "open ", "  case: ", "  summary: ", "  draft ", "conversation (")
+_OPTIONAL_LINES = ("  event: ", "  earlier draft: ", "- ", "visible rows")
 
 _INTRO = (
     "You are Astra, the executive estate-intelligence copilot of EstateOS (shown to the owner as Super Agent).\n"
@@ -56,6 +63,41 @@ _RULES = (
 )
 
 
+def _rank(line: str, messages: list[str]) -> int:
+    """What a long page gives up last: 0 the open page and its approval, 1 the newest message, 2 the people, waits and
+    notes around it, 3 the message before, 4 older messages, timeline, earlier drafts and visible rows."""
+    if line in messages:
+        return {1: 1, 2: 3}.get(len(messages) - messages.index(line), 4)
+    if line.startswith(_OPEN_LINES):
+        return 0
+    return 4 if line.startswith(_OPTIONAL_LINES) else 2
+
+
+def _fit_page(facts: str, limit: int) -> str:
+    """Page facts cut by importance rather than at the end, where the messages are. Lines are taken by `_rank` and keep
+    their order; every message but the newest is shortened to `OLDER_MESSAGE_CHARS`."""
+    lines = facts.splitlines()
+    messages = [line for line in lines if line.startswith(_MESSAGE_LINE)]
+    kept: dict[int, str] = {}
+    room = limit
+    for i in sorted(range(len(lines)), key=lambda i: (_rank(lines[i], messages), i)):
+        rank = _rank(lines[i], messages)
+        older = lines[i] in messages and rank > 1
+        line = lines[i][:OLDER_MESSAGE_CHARS] if older else lines[i]
+        if len(line) + 1 > room:
+            if rank != 1:
+                continue
+            line = line[: max(0, room - 1)]
+        kept[i] = line
+        room -= len(line) + 1
+    return "\n".join(kept[i] for i in sorted(kept))
+
+
+def _has_open_mail(facts: str) -> bool:
+    """Server page facts (not a document passed in their place) that carry messages and need more than the usual cap."""
+    return len(facts) > FACTS_CHARS and facts.startswith("view: ") and f"\n{_MESSAGE_LINE}" in facts
+
+
 def build_super_agent_system_prompt(
     *,
     cases: Sequence[CaseBrief] | None,
@@ -68,17 +110,22 @@ def build_super_agent_system_prompt(
     """Intro, ranked case context, owner rules, page facts and thread summary, each capped, then the answer rules.
     `cases=None` leaves the case block out (the caller has no case list and the model has tools to look cases up);
     an empty list states that the database has none."""
+    facts = page_facts.strip()
+    cases_chars, facts_chars = CASES_CHARS, FACTS_CHARS
+    if _has_open_mail(facts):
+        cases_chars, facts_chars = OPEN_MAIL_CASES_CHARS, OPEN_MAIL_FACTS_CHARS
+        facts = _fit_page(facts, facts_chars)
     parts = [_INTRO]
     if cases is not None:
         ranked = rank_cases(cases, query, focus_case_id)
-        case_text = "\n".join(render_case_lines(ranked, max_chars=CASES_CHARS)) or "no open cases in the database"
-        parts.append(data_block("data", clip(case_text, CASES_CHARS)))
+        case_text = "\n".join(render_case_lines(ranked, max_chars=cases_chars)) or "no open cases in the database"
+        parts.append(data_block("data", clip(case_text, cases_chars)))
     rules = "\n".join(f"- {clip(' '.join(r.split()), RULE_CHARS)}" for r in list(memory_rules)[:MAX_RULES])
     if rules:
         parts.append(data_block("owner_preferences", clip(rules, RULES_CHARS)))
     if thread_summary.strip():
         parts.append(data_block("history", clip(thread_summary.strip(), SUMMARY_CHARS)))
-    if page_facts.strip():
-        parts.append(data_block("page_facts", clip(page_facts.strip(), FACTS_CHARS)))
+    if facts:
+        parts.append(data_block("page_facts", clip(facts, facts_chars)))
     parts.append(_RULES)
     return "\n".join(parts)

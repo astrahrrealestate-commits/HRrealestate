@@ -68,6 +68,10 @@ the architectural invariants in [CLAUDE.md](../../CLAUDE.md). A **blocker** fail
 **nit** (hardening or clarity).
 
 ## Known gaps (2026-11-09; remove an item when it is fixed)
+- **Erasure does not reach stored page facts** (2026-12-01): `erase_person` leaves `agent_turns.page_context` and
+  `agent_page_state.resolved`, which hold message text and, for an open mail, sender name and address, subject and
+  attachment names. `meta.contact_name` and `meta.subject` on messages also survive it. Fix: blank both stores and
+  those keys in `pipeline/gdpr*.py`, with a test that erases a person after a turn on their thread.
 - Web research (stage, 2026-11-30, needs the owner's decision): research questions and price lookups go to Google Search
   through the Gemini key. `search_query` strips links, addresses of mail, IBANs and long digit runs, not names, street
   addresses or postcodes; the price lookup (`item_key`) is not stripped at all. Web search calls carry no message ids.
@@ -166,6 +170,13 @@ Closed on 2026-11-26 (M13):
   `purge_text` blanks its text, the call that found it, every call tagged with its mail (OCR, proposer, memory) and the
   sender's memory. `GET /api/dashboard/categories` and `/{cat}` filter all queries by
   `company_id` and redact contact names (`safe_name`) and summaries for profiles lacking `inbox` or `money` sections.
+
+- Open-mail facts (2026-12-01): the open thread's or case's message lines now give the model the sender (inbound only;
+  mail as name plus address, chats as profile name, never a number), subject and attachment names, and up to 3,000
+  characters of the newest 3 messages. All are sender-chosen data inside `<page_facts>`: one line each, normalised
+  first and then stripped of the field separator `|` (and of `<`, `>` outside the text), behind a server anchor,
+  escaped by `data_block`. A mail address is shown whole. Nothing new is logged. The facts are stored with the page
+  state and turns, which erasure does not reach (see Known gaps).
 
 - Search and Astra (M13 lane C review): message search, the reranker and Astra's tools only ever return rows of the
   caller's company and filters; the reranker sees the matching stretch of a chunk under that line's real

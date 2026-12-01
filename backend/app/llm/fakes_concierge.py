@@ -41,7 +41,7 @@ _PAGE_TASK = re.compile(r"^open task: #([0-9a-f]{6,8}) ", re.M)
 _FIRST_VISIBLE = re.compile(r"^- (\w+) #?(\S+) (.*)$", re.M)  # the first row, whatever its kind
 _ROW_CASE = re.compile(rf"\| case ({_UUID})$")
 _CONVERSATION = re.compile(r"\b(say|said|says|wrote|asks?|asked|message|messages|conversation|thread|latest|last)\b")
-_MSG = re.compile(r"^  msg \d+ \| (\w+) \| (\w+) \| [^|]+\| (.+)$", re.M)
+_MSG = re.compile(r"^  msg \d+ \| (\w+) \| (\w+) \| [^|]+\| (?:(?:[^|\n]*\| )*?text )?(.+)$", re.M)
 _AMOUNT_Q = re.compile(r"\b(how much|owes?|amount|arrears|bedrag|achterstand)\b")
 _HAS_AMOUNT = re.compile(r"(?:€|\beur\b)\s?\d|\d\s?(?:€|eur\b|euros?\b)", re.I)
 # concierge/v8 intents: keyword doubles of the model, test-only (the real planner decides by meaning, not by word)

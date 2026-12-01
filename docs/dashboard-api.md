@@ -213,8 +213,11 @@ stored on the turn, and its facts are resolved once, so a retried turn answers f
 What the agent reads for an open thread or case (the memory pack, server facts in the same `<page_facts>` block):
 - **Messages:** with `thread_key`, that thread's messages only (never another thread's, even of the same case);
   with only `case_id`, the messages linked to the case on any channel. Up to 30: all of them when there are 30 or
-  fewer, else the first 6 and the newest 24. Each is one line `msg NN | direction | channel | time (UTC) | text`
-  with the text's first 600 characters, whitespace collapsed (tenant text can never start a line of its own).
+  fewer, else the first 6 and the newest 24. Each is one line
+  `msg NN | direction | channel | time (UTC) | from … | subject … | files … | text …`, with
+  the text's first 600 characters (the newest 3 keep 3000), whitespace collapsed (tenant text can never start a line
+  of its own). `from`, `subject` and `files` appear only when known: `from` for inbound messages (mail as name and
+  address, chats as profile name, never a number), up to 5 attachment names (documents first, then `+N more`).
 - **Case memory** (the open case, else the open thread's case): summary (800 chars), the person's name and kind, the
   person's lease parties (role, unit, the directory version's validity, `current` or `not current since <date>`,
   current versions first; at most 3), open waits (who, what in 200 chars, expected

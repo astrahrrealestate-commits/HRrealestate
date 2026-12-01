@@ -76,6 +76,8 @@ def test_documented_memory_pack_limits_match_the_code() -> None:
         f"Up to {pm.MAX_MESSAGES}: all of them when there are {pm.MAX_MESSAGES} or",
         f"else the first {pm.FIRST} and the newest {pm.NEWEST}",
         f"the text's first {pm.MAX_MESSAGE} characters",
+        f"the newest {pm.LATEST_FULL} keep {pm.MAX_LATEST_MESSAGE}",
+        "`from`, `subject` and `files`",
         f"summary ({MAX_SUMMARY} chars)",
         f"at most {pm.MAX_LEASES})",
         f"what in {pm.MAX_ABOUT} chars, expected",

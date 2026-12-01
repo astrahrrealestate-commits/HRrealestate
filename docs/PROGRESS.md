@@ -621,3 +621,18 @@ Open:
       29% vs 17%), and DBOS connections time out too although they already wait 10 s. Next: profile the worker, starting
       with BRIXX sync (HTTP error tracebacks, schema lookups). RDS memory headroom (tfvars `db.t4g.small`) is a later,
       separate step
+
+### 2026-12-01 Open mail in Astra, stale mail context, BRIXX column cache
+- Leaving the Inbox now clears the open mail; before, the next page still asked about it
+- Astra's page facts for an open mail name sender, subject and attachment names and keep 3,000 characters of the
+  newest 3 messages. Review then found, and this slice fixed: look-alike characters could forge fields; the research
+  prompt still cut a long newest mail and had started to drop the approval, waits and lease facts
+- BRIXX sync reads a mirror table's columns from the Postgres catalog once per 6 hours per process, not every tick
+- Open: no check with a real model that "what does this mail say" is answered directly; no browser check; connection
+  pool settings and the 15-minute full fetch are unchanged
+- Open: `concierge/v12` still describes the message line without the new fields (published prompts are immutable: v13
+  with an eval); erasure does not reach stored page facts (security.md Known gaps); three 3,000-character mails can
+  push timeline and earlier drafts out of the planner's facts
+- Open (security re-check, nits): an address with odd Unicode can still be cut after normalisation; padded sender
+  metadata can silently push waits and lease facts out of the research prompt; block-tag spam in a body can take that
+  prompt a few hundred characters past 12,000

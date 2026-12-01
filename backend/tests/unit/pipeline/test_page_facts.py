@@ -40,7 +40,7 @@ def test_case_facts_render_on_fixed_lines() -> None:
         f"open case: {CASE} | Sanne · maintenance | open | urgency high",
         "  summary: Leak under the sink",
         "conversation (case, 1 message, oldest first, times UTC):",
-        "  msg 01 | inbound | gmail | 2026-10-20 09:00Z | Er lekt water",
+        "  msg 01 | inbound | gmail | 2026-10-20 09:00Z | text Er lekt water",
     ]
 
 

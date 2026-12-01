@@ -106,3 +106,58 @@ def test_cases_none_leaves_the_case_block_out_while_an_empty_list_states_there_a
     assert "no open cases" not in unknown.lower()
     assert "<data>" not in unknown
     assert "no open cases" in none_open.lower()
+
+
+def _open_mail_facts(newest: str) -> str:
+    older = [f"  msg {n:02d} | inbound | gmail | 2026-10-0{n}Z | text " + "old " * 700 for n in range(1, 4)]
+    return "\n".join(
+        [
+            "view: case",
+            "open case: 7 | Sanne | open | urgency high",
+            "  summary: " + "s" * 800,
+            "  person: Sanne | tenant",
+            "  lease: tenant | unit A-12 | valid from 2024-01-01 | current",
+            "  open wait: Loodgieter Jan | offerte | expected by 2026-10-25 09:00Z | chased 1",
+            *[f"  event: 2026-10-01 00:{i:02d}Z | note | - | system | " + "n" * 100 for i in range(15)],
+            "open approval: 9 | reply_draft | pending | draft_version 2 | suspicious sender yes | case 7",
+            *[f"  draft {i}: " + "d" * 300 for i in (1, 2, 3)],
+            "conversation (case, 4 messages, oldest first, times UTC):",
+            *older,
+            f"  msg 04 | inbound | gmail | 2026-10-04Z | from Sanne <s@x.nl> | subject Ketel | text {newest}",
+        ]
+    )
+
+
+def test_a_long_open_mail_reaches_the_research_prompt_whole_with_what_surrounds_it() -> None:
+    newest = "x " * 1450 + "donderdag na 14:00"
+    prompt = build_super_agent_system_prompt(
+        cases=_cases(60),
+        query="what does this mail say?",
+        memory_rules=["rule " * 200] * 40,
+        page_facts=_open_mail_facts(newest),
+        thread_summary="t" * 5000,
+    )
+    for kept in (
+        newest,
+        "open case: 7 | Sanne",
+        "suspicious sender yes",
+        "  draft 1: ",
+        "  person: Sanne",
+        "  lease: tenant",
+        "  open wait: Loodgieter Jan",
+    ):
+        assert kept in prompt, kept[:40]
+    assert len(prompt) <= MAX_SYSTEM_CHARS
+    assert prompt.index("  msg 03 |") < prompt.index("  msg 04 |")  # still oldest first
+
+
+def test_document_text_is_never_rearranged_as_page_facts() -> None:
+    document = "Matched Document: lease\n" + "clause\n" * 600 + "  msg 99 | not a page"
+    prompt = build_super_agent_system_prompt(cases=None, query="q", page_facts=document)
+    assert "msg 99" not in prompt
+    assert "Matched Document: lease\nclause" in prompt
+
+
+def test_page_facts_that_fit_are_left_as_they_are() -> None:
+    facts = "view: case\nconversation (case, 1 message):\n  msg 01 | inbound | gmail | x | hoi"
+    assert facts in build_super_agent_system_prompt(cases=[], query="q", page_facts=facts)

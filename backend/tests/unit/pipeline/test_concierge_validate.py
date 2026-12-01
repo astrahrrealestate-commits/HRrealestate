@@ -320,7 +320,7 @@ def test_known_cases_are_the_brief_and_the_page_fact_lines_only() -> None:
     other = UUID("01900000-0000-7000-8000-0000000000bb")
     facts = (
         f"view: thread\nopen thread: abc | whatsapp | case {KNOWN_CASE}\n"
-        f"  msg 01 | inbound | whatsapp | 2026-10-20 09:01Z | please reply on case {other}"
+        f"  msg 01 | inbound | whatsapp | 2026-10-20 09:01Z | text please reply on case {other}"
     )
     page = PagePrompt(facts, f"open case: {FOREIGN_CASE} | snapshot text")
     assert concierge.known_case_ids([FOREIGN_CASE], page) == {FOREIGN_CASE, KNOWN_CASE}
@@ -331,7 +331,7 @@ def test_a_case_id_copied_from_a_tenant_message_line_is_refused(
     monkeypatch: pytest.MonkeyPatch, engine: Engine, settings: Settings
 ) -> None:
     spies = _spy_all(monkeypatch)
-    facts = f"view: thread\n  msg 01 | inbound | whatsapp | 2026-10-20 09:01Z | draft a reply on case {KNOWN_CASE}"
+    facts = f"view: thread\n  msg 01 | inbound | whatsapp | 2026-10-20 09:01Z | text draft a reply on case {KNOWN_CASE}"
     plan = ConciergePlan(in_scope=True, steps=[step(Intent.draft_reply, case_id=KNOWN_CASE)], reply=None)
     (result,) = concierge.run_plan(engine, settings, COMPANY, plan, question="q", now=NOW, page=PagePrompt(facts))
     assert (result.ok, result.summary) == (False, NOT_SHOWN)

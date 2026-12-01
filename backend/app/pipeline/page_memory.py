@@ -1,22 +1,18 @@
 """Memory pack for an open thread or case page (spec amendment 2026-10-22).
 
-The conversation is read in ONE query per page: the thread's messages (channel + thread ref) or the case's linked
-messages, numbered oldest first by a window function, keeping the first `FIRST` and the newest `NEWEST` (all of them
-when there are at most `MAX_MESSAGES`). The case memory (directory facts, open waits, timeline, earlier drafts with the
-owner's decisions and edit counts) is four more bounded queries. Every query and every join filters by `company_id`
-(invariant 4). Stored text is normalised, put on one line and capped (`page_text.one_line`); direction, channel,
-times, kinds and statuses are server values. A thread page shows only that thread's messages.
+The conversation is read by `page_conversation`. The case memory (directory facts, open waits, timeline, earlier drafts
+with the owner's decisions and edit counts) is four more bounded queries. Every query and every join filters by
+`company_id` (invariant 4). Stored text is normalised, put on one line and capped (`page_text.one_line`); direction,
+channel, times, kinds and statuses are server values. A thread page shows only that thread's messages.
 """
 
 from dataclasses import dataclass
 from datetime import date
-from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
-from app.contracts import Channel
 from app.db.enums import PersonKind, TaskStatus, WaitStatus
 from app.db.models import (
     ActionRevision,
@@ -24,42 +20,32 @@ from app.db.models import (
     Approval,
     Case,
     CaseEvent,
-    CaseLink,
     Lease,
     LeaseParty,
-    MessageRow,
     Person,
     TaskRow,
     Unit,
     WaitRow,
 )
-from app.db.models.ingestion import not_chat_only
 from app.llm.render import RAW_FACTOR
+from app.pipeline.page_conversation import FIRST as FIRST
+from app.pipeline.page_conversation import LATEST_FULL as LATEST_FULL
+from app.pipeline.page_conversation import MAX_LATEST_MESSAGE as MAX_LATEST_MESSAGE
+from app.pipeline.page_conversation import MAX_MESSAGE as MAX_MESSAGE
+from app.pipeline.page_conversation import MAX_MESSAGES as MAX_MESSAGES
+from app.pipeline.page_conversation import NEWEST as NEWEST
+from app.pipeline.page_conversation import Conversation as Conversation
+from app.pipeline.page_conversation import MemoryMessage as MemoryMessage
+from app.pipeline.page_conversation import case_conversation as case_conversation
+from app.pipeline.page_conversation import enum_value as _val
+from app.pipeline.page_conversation import thread_conversation as thread_conversation
 from app.pipeline.page_text import one_line, stamp
 
-MAX_MESSAGES, FIRST, NEWEST = 30, 6, 24  # first 6 + newest 24 when a conversation is longer than 30
-MAX_MESSAGE = 600
 MAX_EVENTS, MAX_NOTE = 15, 120
 MAX_WAITS, MAX_ABOUT = 5, 200
 MAX_DRAFTS, MAX_EARLIER_DRAFT = 5, 300
 MAX_LEASES, MAX_NAME, MAX_CODE = 3, 120, 40
 NO_STATE = "(none)"  # an event without a from-state (the case was just opened)
-
-
-@dataclass(frozen=True)
-class MemoryMessage:
-    seq: int  # position in the conversation, 1 = first message
-    direction: str
-    channel: str
-    at: str
-    text: str
-
-
-@dataclass(frozen=True)
-class Conversation:
-    source: str  # "thread" or "case"
-    total: int
-    messages: tuple[MemoryMessage, ...]
 
 
 @dataclass(frozen=True)
@@ -113,48 +99,6 @@ class CaseMemory:
     waits: tuple[WaitFact, ...]
     events: tuple[EventFact, ...]
     drafts: tuple[DraftFact, ...]
-
-
-def _val(value: object) -> str:
-    return str(getattr(value, "value", value))
-
-
-def _numbered() -> Select[Any]:
-    return select(
-        MessageRow.id, MessageRow.direction, MessageRow.channel, MessageRow.sent_at,
-        func.substr(MessageRow.text, 1, RAW_FACTOR * MAX_MESSAGE).label("text"),
-        func.row_number().over(order_by=(MessageRow.sent_at, MessageRow.id)).label("seq"),
-        func.count().over().label("total"),
-    )  # fmt: skip
-
-
-def _conversation(session: Session, source: str, numbered: Select[Any]) -> tuple[Conversation | None, list[UUID]]:
-    inner = numbered.subquery()
-    keep = or_(inner.c.seq <= FIRST, inner.c.seq > inner.c.total - NEWEST)
-    rows = session.execute(select(inner).where(keep).order_by(inner.c.seq).limit(MAX_MESSAGES)).all()
-    if not rows:
-        return None, []
-    messages = tuple(
-        MemoryMessage(r.seq, _val(r.direction), _val(r.channel), stamp(r.sent_at), one_line(r.text or "", MAX_MESSAGE))
-        for r in rows
-    )
-    return Conversation(source, int(rows[0].total), messages), [r.id for r in rows]
-
-
-def thread_conversation(
-    session: Session, company_id: UUID, channel: Channel, ref: str
-) -> tuple[Conversation | None, list[UUID]]:
-    """This thread's messages only (and their ids, to find the thread's case)."""
-    thread_ref = func.coalesce(MessageRow.thread_ref, MessageRow.provider_msg_id)
-    where = (MessageRow.company_id == company_id, MessageRow.channel == channel, thread_ref == ref, not_chat_only())
-    return _conversation(session, "thread", _numbered().where(*where))
-
-
-def case_conversation(session: Session, company_id: UUID, case_id: UUID) -> Conversation | None:
-    """The messages linked to the case, on any channel."""
-    link = (CaseLink.message_id == MessageRow.id) & (CaseLink.company_id == company_id)
-    numbered = _numbered().join(CaseLink, link).where(MessageRow.company_id == company_id, CaseLink.case_id == case_id)
-    return _conversation(session, "case", numbered)[0]
 
 
 def directory_query(company_id: UUID, case_id: UUID) -> Select[str, PersonKind, str, str, date, date | None]:

@@ -3,6 +3,7 @@
 import { sendOutcome } from "@/lib/delivery";
 import type { SendRecipients } from "@/lib/emailRecipients";
 import { approveOrReply } from "@/lib/approveDraft";
+import { bindThreadContext } from "@/lib/inboxPageContext";
 import React, { useState, useMemo, useEffect, useCallback, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
@@ -704,33 +705,14 @@ function InboxContent() {
   const isSinglePaneMode = isMobile || layoutMode === "list";
   const isConversationOpen = Boolean(selectedThreadId && isSinglePaneMode);
 
+  const { setCurrentPageName, setSelectedContext, setActivePageItem, setActiveDrawerInfo } = superAgent;
   useEffect(() => {
-    superAgent.setCurrentPageName("Inbox");
-    if (activeThread) {
-      const rawCaseId = (activeThread.caseId || (activeThread.id.startsWith("case-") ? activeThread.id.replace(/^case-/, "") : "")).trim();
-      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawCaseId);
-      const validApprovalId =
-        activeThread.approvalId &&
-        activeThread.approvalId !== activeThread.id &&
-        activeThread.approvalId !== `case-${rawCaseId}` &&
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activeThread.approvalId)
-          ? activeThread.approvalId
-          : null;
-      superAgent.setSelectedContext(
-        `Thread: ${activeThread.senderName} (${activeThread.unitLabel}) [Channel: ${activeThread.channel}, Subject: ${activeThread.subject || activeThread.latestSnippet}]`
-      );
-      superAgent.setActivePageItem({
-        caseId: isUuid ? rawCaseId : null,
-        threadId: !isUuid && activeThread.id ? activeThread.id : null,
-        approvalId: validApprovalId,
-      });
-      superAgent.setActiveDrawerInfo({ title: activeThread.senderName, kind: "Thread" });
-    } else {
-      superAgent.setSelectedContext("Omnichannel Inbox (All Communications)");
-      superAgent.setActivePageItem(null);
-      superAgent.setActiveDrawerInfo(null);
-    }
-  }, [activeThread, superAgent.setCurrentPageName, superAgent.setSelectedContext, superAgent.setActivePageItem, superAgent.setActiveDrawerInfo]);
+    // The cleanup matters: without it the next page would still ask about this mail.
+    return bindThreadContext(
+      { setCurrentPageName, setSelectedContext, setActivePageItem, setActiveDrawerInfo },
+      activeThread
+    );
+  }, [activeThread, setCurrentPageName, setSelectedContext, setActivePageItem, setActiveDrawerInfo]);
 
   const toggleSelectAll = () => {
     if (checkedIds.size > 0 && checkedIds.size >= filteredAndSortedThreads.length) {
