@@ -55,6 +55,10 @@ LEGAL_DOMAINS = (
     "wooninfo.nl",
     "kvk.nl",
     "notaris.nl",
+    "omgevingswet.overheid.nl",
+    "waarderingskamer.nl",
+    "autoriteitpersoonsgegevens.nl",
+    "nvwa.nl",
 )
 MARKET_DOMAINS = (
     "funda.nl",
