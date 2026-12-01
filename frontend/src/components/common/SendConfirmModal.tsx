@@ -10,6 +10,7 @@ export interface SendConfirmModalProps {
   /** The address itself, when `recipient` is a label with a name in it. */
   toAddress?: string;
   editableRecipient?: boolean;
+  editableSubject?: boolean;
   isOpen: boolean;
   channel: string;
   recipient?: string;
@@ -29,6 +30,7 @@ export function SendConfirmModal({
   recipient,
   toAddress,
   editableRecipient = true,
+  editableSubject = false,
   subject,
   body,
   attachmentCount = 0,
@@ -41,6 +43,7 @@ export function SendConfirmModal({
   const [toInput, setToInput] = useState<string | null>(null); // null = untouched, show the prefilled address
   const [ccInput, setCcInput] = useState("");
   const [bccInput, setBccInput] = useState("");
+  const [subjectInput, setSubjectInput] = useState<string | null>(null);
   const [recipientError, setRecipientError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -48,6 +51,7 @@ export function SendConfirmModal({
       setToInput(null);
       setCcInput("");
       setBccInput("");
+      setSubjectInput(null);
       setRecipientError(null);
       return;
     }
@@ -78,7 +82,10 @@ export function SendConfirmModal({
       bcc: bccInput,
     });
     setRecipientError(checked.error ?? null);
-    if (checked.recipients) cb(checked.recipients);
+    if (checked.recipients) {
+      const sub = editableSubject ? (subjectInput ?? subject ?? "").trim() : "";
+      cb(sub ? { ...checked.recipients, subject: sub } : checked.recipients);
+    }
   };
 
   return (
@@ -178,6 +185,21 @@ export function SendConfirmModal({
                   className="flex-1 bg-transparent text-[11.5px] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none"
                 />
               </label>
+              {editableSubject && (
+                <>
+                  <div className="border-t border-[var(--line)]" />
+                  <label className="flex items-center gap-2">
+                    <span className="w-11 text-[11px] font-medium text-[var(--ink-3)]">Subject</span>
+                    <input
+                      type="text"
+                      value={subjectInput ?? subject ?? ""}
+                      onChange={(e) => setSubjectInput(e.target.value)}
+                      placeholder="Email subject"
+                      className="flex-1 bg-transparent text-[11.5px] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none"
+                    />
+                  </label>
+                </>
+              )}
               {recipientError && (
                 <div className="text-[11px] font-medium text-red-600 dark:text-red-400">{recipientError}</div>
               )}

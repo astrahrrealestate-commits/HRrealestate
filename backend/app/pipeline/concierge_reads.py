@@ -4,6 +4,7 @@ import re
 from dataclasses import asdict
 from datetime import UTC, date, timedelta
 from typing import Any
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_, select
@@ -262,28 +263,52 @@ def search_inbox(ctx: Ctx, step: PlanStep) -> StepResult:
     from app.tools.message_rag import search_messages
 
     with Session(ctx.engine) as session:
-        resolved_person_id = None
+        resolved_person_ids: list[UUID] = []
+        matched_names: list[str] = []
         resolved_case_id = step.case_id
         rag_query = query
         if query and resolved_case_id is None:
-            ents = concierge_entities.resolve_entities(session, ctx.company_id, query, limit=2)
+            ents = concierge_entities.resolve_entities(session, ctx.company_id, query, limit=4)
             if ents.people:
-                resolved_person_id = ents.people[0].id
-                if query.lower() in ents.people[0].label.lower():
+                resolved_person_ids = [p.id for p in ents.people]
+                matched_names = [_shown_sender(p.label) for p in ents.people]
+                if any(query.lower() in p.label.lower() for p in ents.people):
                     rag_query = ""
         embedder = build_embedder(ctx.settings) if rag_query else None
-        chunk_hits = search_messages(
-            session,
-            ctx.company_id,
-            query=rag_query,
-            embedder=embedder,
-            person_id=resolved_person_id,
-            case_id=resolved_case_id,
-            channel=channel,
-            date_from=date_from,
-            date_to=date_to,
-            limit=MAX_HITS,
-        )
+        if len(resolved_person_ids) > 1:
+            seen_chunks: set[UUID] = set()
+            chunk_hits = []
+            for pid in resolved_person_ids:
+                for hit in search_messages(
+                    session,
+                    ctx.company_id,
+                    query=rag_query,
+                    embedder=embedder,
+                    person_id=pid,
+                    case_id=resolved_case_id,
+                    channel=channel,
+                    date_from=date_from,
+                    date_to=date_to,
+                    limit=MAX_HITS,
+                ):
+                    if hit.chunk_id not in seen_chunks:
+                        seen_chunks.add(hit.chunk_id)
+                        chunk_hits.append(hit)
+            chunk_hits.sort(key=lambda h: h.last_sent_at, reverse=True)
+            chunk_hits = chunk_hits[:MAX_HITS]
+        else:
+            chunk_hits = search_messages(
+                session,
+                ctx.company_id,
+                query=rag_query,
+                embedder=embedder,
+                person_id=resolved_person_ids[0] if resolved_person_ids else None,
+                case_id=resolved_case_id,
+                channel=channel,
+                date_from=date_from,
+                date_to=date_to,
+                limit=MAX_HITS,
+            )
         if chunk_hits:
             rows = [
                 {
@@ -299,6 +324,8 @@ def search_inbox(ctx: Ctx, step: PlanStep) -> StepResult:
                 for h in chunk_hits
             ]
             summary = _format_thread_summary("conversation(s)", rows)
+            if len(matched_names) > 1:
+                summary = f"Multiple contacts matched ({', '.join(matched_names)}).\n{summary}"
             return StepResult(step.intent, True, summary, {"messages": rows, "chunks": rows}, "inbox")
 
         msg_stmt = select(

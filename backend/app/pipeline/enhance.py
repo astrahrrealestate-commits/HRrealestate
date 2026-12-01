@@ -10,15 +10,15 @@ from sqlalchemy.orm import Session
 
 from app.context.message_origin import is_owner_authored
 from app.context.persona import load_persona
-from app.contracts import Category, Direction, Understanding
+from app.contracts import ActionType, Category, Direction, Understanding
 from app.contracts.enhance import EnhancePlan
 from app.contracts.research import Finding
 from app.core.errors import AgentFailedError, EstateOSError
 from app.core.ids import new_id
 from app.core.logging import get_logger
 from app.core.settings import Settings
-from app.db.enums import DocLinkKind
-from app.db.models import Case, CaseLink, MessageRow, UnderstandingRow
+from app.db.enums import ActionStatus, ApprovalStatus, DocLinkKind
+from app.db.models import ActionRow, Approval, Case, CaseLink, MessageRow, UnderstandingRow
 from app.db.models.ingestion import not_chat_only
 from app.llm.agents.doc_qa import Passage
 from app.llm.agents.enhance_planner import ENHANCE_PLANNER, enhance_planner_prompt
@@ -320,6 +320,79 @@ def _fast_style_rewrite(
     )
 
 
+def _enhance_compose_draft(
+    engine: Engine,
+    settings: Settings,
+    company_id: UUID,
+    case_id: UUID,
+    instruction: str,
+    current_text: str,
+    now: datetime,
+) -> EnhanceResult | None:
+    """Redraft a pending brand-new `compose: True` email draft (no inbound message yet)."""
+    with Session(engine) as session:
+        row = session.execute(
+            select(ActionRow, Approval.id, Case.urgency)
+            .join(Approval, Approval.action_id == ActionRow.id)
+            .join(Case, Case.id == ActionRow.case_id)
+            .where(
+                ActionRow.company_id == company_id,
+                ActionRow.case_id == case_id,
+                ActionRow.type == ActionType.reply_draft,
+                ActionRow.status == ActionStatus.pending_approval,
+                Approval.company_id == company_id,
+                Approval.status == ApprovalStatus.pending,
+            )
+            .order_by(ActionRow.draft_version.desc(), ActionRow.id.desc())
+            .limit(1)
+        ).first()
+        if row is None:
+            return None
+        action, pending_approval_id, urgency = row
+        payload = action.payload or {}
+        if not payload.get("compose") or not payload.get("compose_to"):
+            return None
+        existing = tuple(str(v) for v in (payload.get("body_variants") or ()) if str(v).strip())
+        base_text = current_text.strip() or (existing[0] if existing else "")
+
+    prompt = enhance_style_prompt(instruction or "Improve clarity and tone", base_text, channel="gmail")
+    variants: tuple[str, ...]
+    if settings.llm_model == "fake":
+        variants = tuple(f"{v}\n\n({instruction.strip()})" if instruction.strip() else v for v in existing[:2])
+    else:
+        try:
+            out = run_agent(engine, settings, ENHANCE_STYLE, prompt, CallContext(company_id, "enhance_style")).output
+            variants = tuple(v.strip() for v in out.variants if v and v.strip())[:2]
+        except Exception as exc:
+            if not (isinstance(exc, EstateOSError) or is_transient(exc)):
+                raise
+            return None
+    if not variants:
+        return None
+    turn_key = f"enhance:{new_id()}"
+    persona = load_persona(engine, company_id)
+    with Session(engine) as session, session.begin():
+        revision = supersede_draft(
+            session,
+            company_id,
+            pending_approval_id,
+            list(variants),
+            editor=turn_key,
+            urgency=urgency,
+            now=now,
+            persona=persona,
+        )
+        if revision is None:
+            return None
+        dashboard_decisions.resolve_feed(session, company_id, pending_approval_id, at=now)
+    return EnhanceResult(
+        ok=True,
+        variants=variants,
+        approval_id=revision.approval_id,
+        draft_version=revision.draft_version,
+    )
+
+
 def enhance_draft(
     engine: Engine,
     settings: Settings,
@@ -340,7 +413,8 @@ def enhance_draft(
             return EnhanceResult(ok=False, problem="Case not found.")
         msg = _target_message(session, company_id, case_id, message_id)
         if msg is None:
-            return EnhanceResult(ok=False, problem=NO_INCOMING)
+            composed = _enhance_compose_draft(engine, settings, company_id, case_id, instruction, current_text, now)
+            return composed if composed is not None else EnhanceResult(ok=False, problem=NO_INCOMING)
         target_id = msg.id
     _analyse_if_new(engine, settings, company_id, target_id)  # held or failed old mail is read now
     with Session(engine) as session:

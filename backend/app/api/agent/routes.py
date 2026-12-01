@@ -29,7 +29,7 @@ from app.api.agent.cards import ActionButtonData, AssistantCardData, PreviewCard
 from app.api.agent.cards import CardActionData as CardActionData  # re-exported: callers import the card shapes here
 from app.api.agent.draft_requests import channel_note
 from app.api.agent.fallback import domain_fallback_answer
-from app.api.agent.focus import new_chat_fact, next_focus
+from app.api.agent.focus import new_chat_fact, next_focus, switch_focus
 from app.api.agent.instant import PLANNER_DOWN, greeting_reply
 from app.api.agent.intent_responses import (
     STAGES,
@@ -588,7 +588,8 @@ def _resolve_draft_card(
             # Strict reply_draft cards
             # A typed To or a new mail's own address wins over what the case would suggest.
             resolved_recipient = next(
-                (payload[k] for k in ("owner_to", "compose_to", "to", "recipient") if payload.get(k)), None
+                (payload[k] for k in ("owner_to", "compose_to", "suggested_to", "to", "recipient") if payload.get(k)),
+                None,
             )
             channel = payload.get("channel", "whatsapp")
             resolved_thread_ref = None
@@ -1540,6 +1541,7 @@ def _finish_agent_response(
     preview_cards: list[PreviewCardData] | None = None,
     turn_id: UUID | None = None,
     sources: Sequence[Source] = (),
+    open_case_id: UUID | None = None,
 ) -> AskAgentResponse:
     ans_text = _clean_executive_answer(ans_text)
     effective_preview_cards = (
@@ -1556,7 +1558,12 @@ def _finish_agent_response(
         if not conv.title or conv.title == "New Chat":
             conv.title = _generate_thread_title(req.query, ans_text, briefs)
 
-        current_focus = next_focus(conv.focus_state or {}, preview_card.model_dump() if preview_card else None)
+        base_focus, _ = switch_focus(
+            conv.focus_state or {},
+            open_case_id=str(open_case_id) if open_case_id else None,
+            open_thread_key=req.thread_key.strip() if req.thread_key and req.thread_key.strip() else None,
+        )
+        current_focus = next_focus(base_focus, preview_card.model_dump() if preview_card else None)
 
         conv.focus_state = current_focus
         conv.last_turn_at = now
@@ -1732,7 +1739,6 @@ def ask_agent(
         page_facts_text = req_facts_text
         if not page_facts_text and page_row and isinstance(page_row.resolved, dict):
             page_facts_text = page_row.resolved.get("facts", "") or ""
-        if page_row and isinstance(page_row.resolved, dict):
             trail_line = page_row.resolved.get("focus_trail", "") or ""
             if trail_line:
                 page_facts_text = f"{page_facts_text}\n{trail_line}".strip() if page_facts_text else trail_line
@@ -1974,13 +1980,19 @@ def ask_agent(
     entities = _entities(engine, company_id, req.query) if NAMED_BLOCKS else NO_ENTITIES
     summary_line: list[str] = []
     thread_summary = ""
+    open_tkey = req.thread_key.strip() if req.thread_key and req.thread_key.strip() else None
+    effective_focus, switched_context = switch_focus(
+        (conv.focus_state or {}) if conv else {},
+        open_case_id=str(open_case_id) if open_case_id else None,
+        open_thread_key=open_tkey,
+    )
     focus_cid: str | None = str(open_case_id) if open_case_id else None
     try:
         if conv:
             thread_summary = conv.summary or ""
             summary_line = [f"{SUMMARY_PREFIX}{thread_summary}"] if thread_summary.strip() else []
             if focus_cid is None:
-                focus_cid = str((conv.focus_state or {}).get("case_id") or "") or None
+                focus_cid = str(effective_focus.get("case_id") or "") or None
     except Exception as focus_err:  # a detached thread only costs the focus hint
         log.warning("api.superagent.focus_read_failed", error=type(focus_err).__name__)
     try:
@@ -1989,17 +2001,25 @@ def ask_agent(
         f_lines: list[str] = []
         if open_case_id is not None:
             f_lines.append(f"• Open Screen Case: #{short_case_ref(str(open_case_id))}")
-        if conv and conv.focus_state:
-            if conv.focus_state.get("unit_label"):
-                f_lines.append(f"• Property / Unit: {conv.focus_state['unit_label']}")
-            if conv.focus_state.get("recipient"):
-                f_lines.append(f"• Active Contact: {conv.focus_state['recipient']}")
-            if conv.focus_state.get("contractor"):
-                f_lines.append(f"• Assigned Contractor: {conv.focus_state['contractor']}")
-            if conv.focus_state.get("case_id") and str(conv.focus_state["case_id"]) != (
+        elif open_tkey:
+            f_lines.append(f"• Open Screen Thread: {open_tkey}")
+        if effective_focus:
+            if effective_focus.get("unit_label"):
+                f_lines.append(f"• Property / Unit: {effective_focus['unit_label']}")
+            if effective_focus.get("recipient"):
+                f_lines.append(f"• Active Contact: {effective_focus['recipient']}")
+            if effective_focus.get("contractor"):
+                f_lines.append(f"• Assigned Contractor: {effective_focus['contractor']}")
+            if effective_focus.get("case_id") and str(effective_focus["case_id"]) != (
                 str(open_case_id) if open_case_id else ""
             ):
-                f_lines.append(f"• Active Ticket: #{short_case_ref(conv.focus_state['case_id'])}")
+                f_lines.append(f"• Active Ticket: #{short_case_ref(effective_focus['case_id'])}")
+        if switched_context:
+            f_lines.append(
+                "• Context Switched: The owner just selected a DIFFERENT item on screen than earlier in this "
+                "conversation. Pronouns like 'this mail', 'this email', 'it', or 'this' refer STRICTLY to the "
+                "currently open item in <page_facts>, NOT earlier items in recent_messages."
+            )
         if f_lines:
             focus_text = (
                 "\n\nActive Thread Focus (Pronouns like 'he', 'him', 'this email', 'that ticket' "
@@ -2231,6 +2251,7 @@ def ask_agent(
             briefs=briefs,
             preview_cards=preview_cards(segments),
             turn_id=turn_id,
+            open_case_id=open_case_id,
         )
 
     # If the response is empty or an unhandled placeholder, invoke Gemini or clean executive domain generator
@@ -2851,6 +2872,7 @@ def ask_agent(
         preview_cards=target_cards,
         turn_id=turn_id,
         sources=sources,
+        open_case_id=open_case_id,
     )
 
 

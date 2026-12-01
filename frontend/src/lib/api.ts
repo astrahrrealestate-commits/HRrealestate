@@ -350,6 +350,7 @@ export async function approveInboxDraft(
         shown_to: recipients?.shownTo ?? null,
         cc: recipients?.cc ?? [],
         bcc: recipients?.bcc ?? [],
+        subject: recipients?.subject ?? null,
       }),
       signal: AbortSignal.timeout(25000), // Real Gmail API dispatch takes 5-8s
     });

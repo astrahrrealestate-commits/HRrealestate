@@ -7,6 +7,8 @@ export interface SendRecipients {
   shownTo?: string;
   cc: string[];
   bcc: string[];
+  /** Optional edited subject for brand-new emails (ignored on thread replies). */
+  subject?: string;
 }
 
 const EMAIL_ADDR_RE = /^[^@\s<>"',;]+@[^@\s<>"',;]+\.[^@\s<>"',;]+$/;

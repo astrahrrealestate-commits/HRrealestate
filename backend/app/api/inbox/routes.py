@@ -123,6 +123,7 @@ class ApprovalDecideRequest(BaseModel):
     shown_to: str | None = Field(default=None, max_length=320, description="The untouched To the dialog showed")
     cc: list[AddressField] = Field(default_factory=list, max_length=20, description="Optional Cc addresses (Gmail)")
     bcc: list[AddressField] = Field(default_factory=list, max_length=20, description="Optional Bcc addresses (Gmail)")
+    subject: str | None = Field(default=None, max_length=300, description="Optional edited subject for new mail")
 
 
 # Rich default seeds so the frontend displays complete live data even before first email webhook arrives
@@ -1168,6 +1169,7 @@ class ThreadReplyRequest(BaseModel):
     shown_to: str | None = Field(default=None, max_length=320, description="The untouched To the dialog showed")
     cc: list[AddressField] = Field(default_factory=list, max_length=20, description="Optional Cc addresses (Gmail)")
     bcc: list[AddressField] = Field(default_factory=list, max_length=20, description="Optional Bcc addresses (Gmail)")
+    subject: str | None = Field(default=None, max_length=300, description="Optional edited subject for new mail")
 
 
 @router.post(
@@ -1444,7 +1446,24 @@ def decide_approval(
             if req.send_mode in ("send", "draft"):  # after an edit, which drops the old version's choice
                 target.action.payload = {**target.action.payload, "send_mode": req.send_mode}
             if first_decision and approved and choice is not ButtonChoice.rej:
+                if (
+                    (target.action.payload or {}).get("compose")
+                    and not (target.action.payload or {}).get("compose_to")
+                    and not recipients.get("owner_to")
+                    and recipients.get("shown_to")
+                    and recipients.get("shown_to") == (target.action.payload or {}).get("suggested_to")
+                ):
+                    recipients = {**recipients, "owner_to": recipients["shown_to"]}
+                    recipients.pop("shown_to", None)
                 set_recipients(target.action, recipients)  # after an edit: a new draft version starts without any
+                if (
+                    req.subject
+                    and (target.action.payload or {}).get("compose")
+                    and (target.action.payload or {}).get("channel") == Channel.gmail.value
+                ):
+                    clean_sub = "".join(ch for ch in req.subject if ord(ch) >= 32).strip()[:200]
+                    if clean_sub:
+                        target.action.payload = {**target.action.payload, "subject": clean_sub}
             company = session.get(Company, principal.company_id)
             action_channel = (target.action.payload or {}).get("channel") if target.action else None
             is_gmail_reply = (

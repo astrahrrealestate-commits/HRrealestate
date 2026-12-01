@@ -2955,6 +2955,10 @@ export function AskEstateOSPanel({
         channel={pendingDraftConfirm?.channel ?? "whatsapp"}
         recipient={pendingDraftConfirm?.recipient}
         editableRecipient={pendingDraftConfirm?.recipientsEditable !== false}
+        editableSubject={Boolean(
+          pendingDraftConfirm?.recipientsEditable !== false &&
+            !(pendingDraftConfirm?.subject || "").toLowerCase().startsWith("re:")
+        )}
         subject={pendingDraftConfirm?.subject}
         body={pendingDraftConfirm?.body ?? ""}
         isSending={sendingCardId !== null && sendingCardId === pendingDraftConfirm?.cardStateKey}

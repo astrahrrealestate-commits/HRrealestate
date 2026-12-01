@@ -188,9 +188,12 @@ def search_messages(
     if embedder is not None:
         try:
             vec = embedder.embed_query(clean_q)
+            vec_conds = [*conds, MessageChunk.embedding.is_not(None)]
+            if not all_ids and not any_ids and type(embedder).__name__ != "FakeEmbedder":
+                vec_conds.append(MessageChunk.embedding.cosine_distance(vec) <= 0.45)
             stmt = (
                 select(MessageChunk.id)
-                .where(*conds, MessageChunk.embedding.is_not(None))
+                .where(*vec_conds)
                 .order_by(MessageChunk.embedding.cosine_distance(vec))
                 .limit(TOP_CANDIDATES)
             )

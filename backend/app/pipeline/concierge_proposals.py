@@ -17,19 +17,26 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.contracts import ActionType, Category, Channel, Direction, PlanStep, ReplyDraftPayload, Urgency
-from app.db.enums import ActionStatus, ApprovalStatus, PersonKind
+from app.db.enums import ActionStatus, ApprovalStatus, DocLinkKind, PersonKind
 from app.db.models import (
     ActionRow,
     Approval,
+    Case,
     CaseLink,
     ChannelIdentity,
+    DocumentLink,
+    DocumentRow,
     MessageRow,
     Person,
     UnderstandingRow,
+    Unit,
 )
+from app.llm.agents.enhance_style import ENHANCE_STYLE, enhance_style_prompt
+from app.llm.calls import CallContext, run_agent
 from app.llm.embeddings import build_embedder
 from app.pipeline import approvals, case_repo, concierge_entities, enhance, propose, redraft
 from app.pipeline.concierge_base import NEED_DETAIL, Ctx, StepResult, failed, log_change
+from app.pipeline.concierge_sanitize import sanitize
 from app.pipeline.draft_guidance import (
     READY,
     Guidance,
@@ -194,7 +201,49 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
     with Session(ctx.engine) as session:
         message_id = _latest_inbound(session, ctx, step.case_id)
         if message_id is None:
-            return failed(step, NOTHING_TO_REPLY)
+            compose_row = session.execute(
+                select(ActionRow, Approval.id)
+                .join(Approval, Approval.action_id == ActionRow.id)
+                .where(
+                    ActionRow.company_id == ctx.company_id,
+                    ActionRow.case_id == step.case_id,
+                    ActionRow.type == ActionType.reply_draft,
+                    ActionRow.status == ActionStatus.pending_approval,
+                    Approval.company_id == ctx.company_id,
+                    Approval.status == ApprovalStatus.pending,
+                )
+                .order_by(ActionRow.draft_version.desc(), ActionRow.id.desc())
+                .limit(1)
+            ).first()
+            if compose_row is None or not (compose_row[0].payload or {}).get("compose"):
+                return failed(step, NOTHING_TO_REPLY)
+            c_action, c_approval_id = compose_row
+            c_variants = tuple(str(v) for v in ((c_action.payload or {}).get("body_variants") or ()))
+            c_version = c_action.draft_version
+            if not _has_steering_instruction(ctx.question):
+                views = draft_views(c_variants, "")
+                data = _data(step, [c_approval_id], c_version, views, guidance_for(ctx.question))
+                return StepResult(
+                    step.intent,
+                    True,
+                    drafted_summary(EXISTING_DRAFT_PROMPT, views, details_removed=False),
+                    data,
+                    "approvals",
+                )
+            enh = enhance.enhance_draft(
+                ctx.engine,
+                ctx.settings,
+                ctx.company_id,
+                step.case_id,
+                instruction=ctx.question or "",
+            )
+            if enh.ok and enh.approval_id is not None:
+                views = draft_views(enh.variants, "")
+                guidance = guidance_for(ctx.question)
+                data = _data(step, [enh.approval_id], enh.draft_version, views, guidance)
+                summary = drafted_summary(REDRAFTED, views, details_removed=guidance.redacted)
+                return StepResult(step.intent, True, summary, data, "approvals")
+            return failed(step, enh.problem or NOTHING_TO_REPLY)
 
         is_contractor = any(w in (ctx.question or "").lower() for w in _CONTRACTOR_WORDS)
         if is_contractor:
@@ -417,52 +466,287 @@ def _ask(step: PlanStep, question: str, **data: Any) -> StepResult:
     return StepResult(step.intent, True, question, {"needs_recipient": True, **data}, None)
 
 
+_COMPOSE_FILLER = frozenset(
+    {
+        "draft",
+        "write",
+        "compose",
+        "send",
+        "create",
+        "make",
+        "new",
+        "an",
+        "a",
+        "the",
+        "email",
+        "mail",
+        "e-mail",
+        "message",
+        "bericht",
+        "schrijf",
+        "maak",
+        "stuur",
+        "een",
+        "nieuwe",
+        "voor",
+        "aan",
+        "to",
+        "for",
+        "him",
+        "her",
+        "them",
+        "me",
+        "about",
+        "regarding",
+        "re",
+        "over",
+        "met",
+        "please",
+        "pls",
+        "astra",
+        "at",
+    }
+)
+_EMAIL_TOKEN_RE = re.compile(r"\S+@\S+")
+_VALID_EMAIL_RE = re.compile(r"^[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;]+$")
+
+
+def _extract_owner_email(words: str) -> str | None:
+    """Return a single valid email explicitly typed in the owner's own question, or None."""
+    from email.utils import parseaddr
+
+    found: list[str] = []
+    seen: set[str] = set()
+    for raw in _EMAIL_TOKEN_RE.findall(words):
+        _, addr = parseaddr(raw.strip(".,;:!?()[]<>"))
+        addr = addr.strip()
+        if _VALID_EMAIL_RE.fullmatch(addr) and addr.lower() not in seen:
+            seen.add(addr.lower())
+            found.append(addr)
+    return found[0] if len(found) == 1 else None
+
+
+def _extract_compose_topic(words: str, person_name: str) -> str:
+    cleaned = _EMAIL_TOKEN_RE.sub("", words)
+    name_parts = {p.casefold() for p in re.findall(r"\w+", person_name)}
+    kept = [
+        tok
+        for tok in re.findall(r"[^\s,.;:!?]+", cleaned)
+        if tok.casefold() not in _COMPOSE_FILLER and tok.casefold() not in name_parts
+    ]
+    return " ".join(kept).strip()
+
+
+def _open_person_case(session: Session, company_id: UUID, person_id: UUID) -> tuple[UUID, str] | None:
+    case = session.scalar(
+        select(Case)
+        .where(
+            Case.company_id == company_id,
+            Case.primary_person_id == person_id,
+            Case.state.in_(case_repo.OPEN_STATES),
+        )
+        .order_by(Case.opened_at.desc(), Case.id.desc())
+        .limit(1)
+    )
+    if case is None:
+        return None
+    has_in = session.scalar(
+        select(MessageRow.id)
+        .join(CaseLink, CaseLink.message_id == MessageRow.id)
+        .where(
+            CaseLink.company_id == company_id,
+            CaseLink.case_id == case.id,
+            MessageRow.direction == Direction.inbound,
+        )
+        .limit(1)
+    )
+    if has_in is None:
+        return None
+    return case.id, (case.summary or "active thread")[:80]
+
+
+def _person_compose_context(session: Session, company_id: UUID, person_id: UUID) -> str:
+    parts: list[str] = []
+    unit = session.scalar(
+        select(Unit)
+        .join(Case, Case.unit_id == Unit.id)
+        .where(Case.company_id == company_id, Case.primary_person_id == person_id)
+        .order_by(Case.opened_at.desc())
+        .limit(1)
+    )
+    if unit is not None:
+        parts.append(f"Property: {unit.address or unit.label}")
+    msgs = session.execute(
+        select(MessageRow.sent_at, MessageRow.text)
+        .where(MessageRow.company_id == company_id, MessageRow.person_id == person_id)
+        .order_by(MessageRow.sent_at.desc())
+        .limit(3)
+    ).all()
+    for sent_at, text in msgs:
+        snippet = sanitize(" ".join((text or "").split()))[:160]
+        if snippet:
+            parts.append(f"Prior mail ({sent_at.date().isoformat()}): {snippet}")
+    docs = session.execute(
+        select(DocumentRow.title, DocumentRow.doc_type)
+        .join(DocumentLink, DocumentLink.document_id == DocumentRow.id)
+        .where(
+            DocumentLink.company_id == company_id,
+            DocumentLink.kind == DocLinkKind.person,
+            DocumentLink.ref_id == person_id,
+        )
+        .limit(3)
+    ).all()
+    for title, doc_type in docs:
+        parts.append(f"Document ({doc_type}): {sanitize(title)[:80]}")
+    return "\n".join(parts)
+
+
+def _ai_compose_variants(ctx: Ctx, person_name: str, topic: str, dossier: str, fallback: list[str]) -> list[str]:
+    if ctx.settings.llm_model == "fake":
+        return fallback
+    instruction = f"Write a concise, direct email from Harjot Singh to {person_name} about: {topic}"
+    if dossier:
+        instruction += f"\nUse relevant verified context only:\n{dossier}"
+    prompt = enhance_style_prompt(instruction[:200], fallback[0], channel="gmail")
+    try:
+        out = run_agent(
+            ctx.engine, ctx.settings, ENHANCE_STYLE, prompt, CallContext(ctx.company_id, "compose_mail")
+        ).output
+        cleaned = [v.strip() for v in out.variants if v and v.strip()][:2]
+        return cleaned if cleaned else fallback
+    except Exception:
+        return fallback
+
+
+def _owner_turns(ctx: Ctx) -> list[str]:
+    """Recent owner-authored messages from `ctx.history` (newest first); never model output."""
+    turns: list[str] = []
+    for line in reversed(ctx.history or ()):
+        if line.startswith("Owner:"):
+            text = line.partition(":")[2].strip()
+            if text:
+                turns.append(text)
+            if len(turns) >= 4:
+                break
+    return turns
+
+
 def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
     """Draft a brand-new outbound email to a directory contact even when no inbound mail exists yet."""
     words = (ctx.question or "").strip()
     if not words:
         return failed(step, NEED_DETAIL)
+    prev_turns = _owner_turns(ctx)
     guidance = guidance_for(words)
     with Session(ctx.engine) as session, session.begin():
         person = _named_contact(session, ctx.company_id, words)
-        if person is None:
+        typed_email = _extract_owner_email(words) if person is None else None
+        if person is None and typed_email is None:
+            for prev in prev_turns:
+                person = _named_contact(session, ctx.company_id, prev)
+                if person is not None:
+                    break
+                typed_email = _extract_owner_email(prev)
+                if typed_email is not None:
+                    break
+        if person is None and typed_email is None:
             return _ask(step, "Who should this email go to? Name one saved contact, with their full name.")
-        email_addr = session.scalar(
-            select(ChannelIdentity.identity)
-            .where(
-                ChannelIdentity.company_id == ctx.company_id,
-                ChannelIdentity.person_id == person.id,
-                ChannelIdentity.channel == Channel.gmail,
-                ChannelIdentity.valid_to.is_(None),
+        if person is not None:
+            topic = _extract_compose_topic(words, person.display_name)
+            if len(topic) < 2:
+                for prev in prev_turns:
+                    candidate = _extract_compose_topic(prev, person.display_name)
+                    if len(candidate) >= 2:
+                        topic = candidate
+                        guidance = guidance_for(prev)
+                        break
+            if len(topic) < 2:
+                open_case = _open_person_case(session, ctx.company_id, person.id)
+                if open_case is not None:
+                    return _ask(
+                        step,
+                        f"{person.display_name} already has an open thread ({open_case[1]}). "
+                        "Should I draft a reply to that thread, or what should the new email be about?",
+                        person_id=str(person.id),
+                        case_id=str(open_case[0]),
+                    )
+                return _ask(
+                    step,
+                    f"What should the email to {person.display_name} be about? "
+                    "(Or mention a property, case, or document to reference.)",
+                    person_id=str(person.id),
+                )
+            email_addr = session.scalar(
+                select(ChannelIdentity.identity)
+                .where(
+                    ChannelIdentity.company_id == ctx.company_id,
+                    ChannelIdentity.person_id == person.id,
+                    ChannelIdentity.channel == Channel.gmail,
+                    ChannelIdentity.valid_to.is_(None),
+                )
+                .order_by(ChannelIdentity.created_at.desc(), ChannelIdentity.id.desc())
+                .limit(1)
             )
-            .order_by(ChannelIdentity.created_at.desc(), ChannelIdentity.id.desc())
-            .limit(1)
-        )
-        if not email_addr:
-            missing = f"I found {person.display_name} in your contacts, but there is no email address on file for them."
-            return _ask(step, f"{missing} Add it to their contact, then ask again.", person_id=str(person.id))
-        # Always its own case: attached to an older thread it would be shown there as that thread's reply.
-        case_id = case_repo.create_case(session, ctx.company_id, person.id, Category.administration, Urgency.normal)
-        first_name = (person.display_name or "there").split()[0]
-        recipient_name = person.display_name
-        subject = f"HR Real Estate — {recipient_name}"
-        note = (guidance.text or words)[:350]
-        body_1 = f"Beste {first_name},\n\n{note}\n\nGroet,\n\nHarjot Singh"
-        body_2 = f"Hi {first_name},\n\n{note}\n\nBest regards,\n\nHarjot Singh"
+            if not email_addr:
+                missing = (
+                    f"I found {person.display_name} in your contacts, but there is no email address on file for them."
+                )
+                return _ask(step, f"{missing} Add it to their contact, then ask again.", person_id=str(person.id))
+            dossier = _person_compose_context(session, ctx.company_id, person.id)
+            case_id = case_repo.create_case(session, ctx.company_id, person.id, Category.administration, Urgency.normal)
+            recipient_name = person.display_name
+            compose_to: str | None = email_addr
+            suggested_to: str | None = None
+        elif typed_email is not None:
+            topic = _extract_compose_topic(words, "")
+            if len(topic) < 2:
+                for prev in prev_turns:
+                    candidate = _extract_compose_topic(prev, "")
+                    if len(candidate) >= 2:
+                        topic = candidate
+                        guidance = guidance_for(prev)
+                        break
+            if len(topic) < 2:
+                return _ask(
+                    step,
+                    f"What should the email to {typed_email} be about?",
+                )
+            dossier = ""
+            case_id = case_repo.create_case(session, ctx.company_id, None, Category.administration, Urgency.normal)
+            recipient_name = typed_email.split("@", 1)[0]
+            compose_to = None
+            suggested_to = typed_email
+        else:
+            return _ask(step, "Who should this email go to? Name one saved contact, with their full name.")
+
+        first_name = (recipient_name or "there").split()[0]
+        subject = f"HR Real Estate — {topic[:60]}" if topic else f"HR Real Estate — {recipient_name}"
+        note = (guidance.text or topic)[:350]
+        fallback = [
+            f"Beste {first_name},\n\n{note}\n\nGroet,\n\nHarjot Singh",
+            f"Hi {first_name},\n\n{note}\n\nBest regards,\n\nHarjot Singh",
+        ]
+        variants = _ai_compose_variants(ctx, recipient_name, topic, dossier, fallback)
         payload = ReplyDraftPayload(
             kind="reply_draft",
             channel=Channel.gmail,
             subject=subject,
-            body_variants=[body_1, body_2],
+            body_variants=variants,
             commitments=[],
         )
+        action_payload: dict[str, Any] = {
+            **payload.model_dump(mode="json"),
+            "compose": True,
+            "compose_to": compose_to,
+        }
+        if suggested_to is not None:
+            action_payload["suggested_to"] = suggested_to
         action = ActionRow(
             company_id=ctx.company_id,
             case_id=case_id,
             type=ActionType.reply_draft,
             status=ActionStatus.pending_approval,
-            # `compose`: a new mail, not a reply. `compose_to` is the directory's address, never model or typed text.
-            payload={**payload.model_dump(mode="json"), "compose": True, "compose_to": email_addr},
+            payload=action_payload,
             rationale="Owner-initiated compose mail via Super Agent.",
             draft_version=1,
             prompt_version="compose/v1",
@@ -473,7 +757,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
         approval_id = approvals.open_approval(
             session, ctx.company_id, action.id, 1, urgency=Urgency.normal, now=datetime.now(UTC)
         )
-    views = draft_views([body_1, body_2], note)
+    views = draft_views(variants, note)
     data = {
         "approval_ids": [str(approval_id)],
         "case_id": str(case_id),

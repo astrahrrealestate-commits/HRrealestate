@@ -37,6 +37,42 @@ def next_focus(current: Mapping[str, Any], card: Mapping[str, Any] | None) -> di
     return focus
 
 
+def switch_focus(
+    current: Mapping[str, Any],
+    *,
+    open_case_id: str | None = None,
+    open_thread_key: str | None = None,
+) -> tuple[dict[str, Any], bool]:
+    """Re-anchor conversation focus when the owner explicitly selects a different screen item.
+
+    Preserves conversation history while dropping stale entity hints (recipient, unit, contractor, old case)
+    from an earlier item so pronouns like 'this mail' resolve to the newly opened item.
+    """
+    prev_case = str(current.get("case_id") or "")
+    prev_thread = str(current.get("thread_key") or "")
+    new_case = (open_case_id or "").strip()
+    new_thread = (open_thread_key or "").strip()
+
+    if new_case:
+        switched = bool(prev_case and prev_case != new_case) or bool(
+            not prev_case and prev_thread and new_thread and prev_thread != new_thread
+        )
+        if switched or not current:
+            reanchored: dict[str, Any] = {"case_id": new_case}
+            if new_thread:
+                reanchored["thread_key"] = new_thread
+            return reanchored, switched
+        return dict(current), False
+
+    if new_thread:
+        switched = bool(prev_thread and prev_thread != new_thread) or bool(prev_case)
+        if switched or not current:
+            return {"thread_key": new_thread}, switched
+        return dict(current), False
+
+    return dict(current), False
+
+
 def new_chat_fact(prior_turns: int) -> str:
     """A line for the agent's context when nothing has been said in this conversation yet."""
     return NEW_CHAT_FACT if prior_turns == 0 else ""

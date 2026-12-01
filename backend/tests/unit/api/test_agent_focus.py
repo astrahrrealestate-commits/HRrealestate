@@ -1,6 +1,6 @@
 """A conversation's focus is only what the owner and the agent actually discussed, never the portfolio's top case."""
 
-from app.api.agent.focus import NEW_CHAT_FACT, new_chat_fact, next_focus
+from app.api.agent.focus import NEW_CHAT_FACT, new_chat_fact, next_focus, switch_focus
 
 
 def test_a_turn_without_a_card_leaves_an_empty_focus_empty() -> None:
@@ -57,3 +57,24 @@ def test_a_proposed_visit_card_still_sets_the_focus() -> None:
 def test_the_new_chat_fact_appears_only_before_the_first_turn() -> None:
     assert new_chat_fact(prior_turns=0) == NEW_CHAT_FACT
     assert new_chat_fact(prior_turns=2) == ""
+
+
+def test_switch_focus_clears_stale_fields_when_case_changes() -> None:
+    old = {"case_id": "c-1", "recipient": "Maarten van Haren", "unit_label": "Singel 412"}
+    new_focus, switched = switch_focus(old, open_case_id="c-2")
+    assert switched is True
+    assert new_focus == {"case_id": "c-2"}
+
+
+def test_switch_focus_preserves_focus_when_case_is_unchanged() -> None:
+    old = {"case_id": "c-1", "recipient": "Maarten van Haren"}
+    new_focus, switched = switch_focus(old, open_case_id="c-1")
+    assert switched is False
+    assert new_focus == old
+
+
+def test_switch_focus_handles_thread_switch_without_case() -> None:
+    old = {"case_id": "c-1", "recipient": "Maarten van Haren"}
+    new_focus, switched = switch_focus(old, open_thread_key="gmail-999")
+    assert switched is True
+    assert new_focus == {"thread_key": "gmail-999"}
