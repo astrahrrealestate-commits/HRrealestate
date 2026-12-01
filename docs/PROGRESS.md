@@ -599,3 +599,13 @@ Open:
 - [ ] `actions.payload.sources` holds tenancy labels that `erase_person` does not scrub
 - [ ] A `contacts`-only profile can trigger a portfolio lookup through enhance guidance (ADR 0012)
 - [ ] Eval `proposer/v17` on a real model (no key on the dev machine on 2026-11-30), then make it the default in `proposer_spec`
+
+## Dashboard "decisions waiting" count (2026-12-01)
+- [x] The briefing counted every pending approval row, so it could exceed the number of mails (681 reported against 271).
+  It now counts at most one per thread the inbox shows as "need you", current draft version only
+  (`api/dashboard/waiting.py`). `make quick` 4175 passed; integration 1637 passed.
+  By design, pending cards on answered threads (follow-up chasers) and on cases with no message are not counted.
+
+Open:
+- [ ] Old pending approval rows stay in the database, and the daily digest (`pipeline/briefing.py`, `owner/digest.py`)
+  and the unused `/pulse` `needsYouCount` still count them raw

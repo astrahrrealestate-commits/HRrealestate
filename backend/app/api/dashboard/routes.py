@@ -13,6 +13,7 @@ from sqlalchemy import Engine, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.dashboard.attention import AttentionItem, AttentionResponse, Viewer, attention_items, ticket_items
+from app.api.dashboard.waiting import waiting_decisions
 from app.api.deps import get_engine
 from app.api.inbox.summary import safe_name
 from app.api.v1.access import require_section
@@ -21,7 +22,7 @@ from app.contracts import CaseState
 from app.core.ids import case_ref
 from app.core.rent_data import RENT_DATA_AVAILABLE
 from app.db.enums import SendStatus
-from app.db.models import ActionRow, Approval, Case, Lease, Person, Send, TenantRentPayment, Unit, WaitRow
+from app.db.models import Approval, Case, Lease, Person, Send, TenantRentPayment, Unit, WaitRow
 from app.directory.brixx.sync import BRIXX_TZ
 
 router = APIRouter(
@@ -420,7 +421,7 @@ def _brixx_sections(items: list[AttentionItem]) -> list[BriefingSection]:
     dependencies=[Depends(require_section("dashboard"))],
     response_model=BriefingResponse,
     summary="Get Executive Morning Pulse / Weekly Briefing",
-    description="A short briefing built only from the company's own counts: urgent cases, pending approvals, cases.",
+    description="A short briefing built only from the company's own counts: urgent cases, waiting drafts, cases.",
 )
 def get_executive_briefing(
     engine: Annotated[Engine, Depends(get_engine)],
@@ -430,16 +431,8 @@ def get_executive_briefing(
     cid = principal.company_id
     now = datetime.now(UTC)
     with Session(engine) as session:
-        # 1. Immediate Action: Pending approvals (drafts waiting for review)
-        approvals_query = (
-            select(ActionRow, Case, Person.display_name)
-            .join(Approval, Approval.action_id == ActionRow.id)
-            .join(Case, Case.id == ActionRow.case_id)
-            .outerjoin(Person, Person.id == Case.primary_person_id)
-            .where(Approval.company_id == cid, Approval.status == "pending")
-            .order_by(Approval.created_at.desc())
-        )
-        pending_rows = session.execute(approvals_query).all()
+        # 1. Immediate Action: threads with a draft waiting for review
+        pending_rows = waiting_decisions(session, cid, now=now)
         pending_n = len(pending_rows)
 
         # 2. Urgent / Emergencies across all categories

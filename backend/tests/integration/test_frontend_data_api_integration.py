@@ -15,11 +15,12 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from app.api.v1.auth import Principal
-from app.contracts import ActionType, Category, Channel, Urgency
+from app.contracts import ActionType, CaseState, Category, Channel, Urgency
 from app.core.settings import Settings
-from app.db.enums import CaseEventKind, PersonKind, SendStatus, WaitStatus
+from app.db.enums import ActionStatus, ApprovalStatus, CaseEventKind, PersonKind, SendStatus, WaitStatus
 from app.db.models import (
     ActionRow,
+    Approval,
     Case,
     CaseEvent,
     ChannelIdentity,
@@ -200,6 +201,40 @@ def test_the_briefing_states_only_what_the_database_holds(portfolio: Portfolio) 
     assert "1 draft awaiting your review" in text
     for invented in ("94.5", "120.400", "Keizersgracht", "Pieter Floriszstraat", "FastFix"):
         assert invented not in text
+
+
+def test_the_briefing_counts_threads_waiting_for_him_not_approval_rows(portfolio: Portfolio) -> None:
+    """A second card on one thread, and a card on a resolved, snoozed or redrafted thread, add no decision."""
+    with Session(portfolio.engine) as s:
+        company = s.get(Company, portfolio.company)
+        assert company is not None
+        waiting = s.scalars(select(ActionRow).where(ActionRow.company_id == company.id)).one()
+        second = ActionRow(
+            company_id=company.id, case_id=waiting.case_id, type=ActionType.reply_draft, payload=waiting.payload,
+            rationale="r", context_ref=[], status=ActionStatus.pending_approval,
+        )  # fmt: skip
+        s.add(second)
+        done_case_id, _, _ = _seed(s, company, suspicious=False)
+        s.add(Approval(company_id=company.id, action_id=second.id, draft_version=1, status=ApprovalStatus.pending))
+        done = s.get(Case, done_case_id)
+        assert done is not None
+        done.state = CaseState.resolved
+        snoozed_case_id, _, _ = _seed(s, company, suspicious=False)
+        snoozed = s.get(Case, snoozed_case_id)
+        assert snoozed is not None
+        snoozed.snoozed_until = datetime.now(UTC) + timedelta(days=1)
+        _, redrafted_action_id, _ = _seed(s, company, suspicious=False)  # needs him, but its card is an old version
+        redrafted = s.get(ActionRow, redrafted_action_id)
+        assert redrafted is not None
+        redrafted.draft_version = 2
+        s.commit()
+
+    data = portfolio.client.get("/api/dashboard/briefing").json()
+    needs_you = portfolio.client.get("/api/inbox/stats").json()["needsYouCount"]
+
+    assert needs_you == 2  # the seeded thread and the redrafted one
+    assert data["summarySentence"] == "1 decision waiting on you."
+    assert "1 draft awaiting your review" in data["headline"]
 
 
 # ============================================================================
