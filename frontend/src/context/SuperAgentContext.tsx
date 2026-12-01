@@ -39,6 +39,13 @@ export interface ActiveDrawerInfo {
   kind: "Ticket" | "Invoice" | "Thread" | string;
 }
 
+export interface ActivePageItem {
+  caseId?: string | null;
+  threadId?: string | null;
+  approvalId?: string | null;
+  ticketNumber?: string | null;
+}
+
 interface SuperAgentContextType {
   isOpen: boolean;
   setIsOpen: (open: boolean) => void;
@@ -47,6 +54,8 @@ interface SuperAgentContextType {
   setCurrentPageName: (name: string) => void;
   selectedContext: string;
   setSelectedContext: (ctx: string) => void;
+  activePageItem: ActivePageItem | null;
+  setActivePageItem: (item: ActivePageItem | null) => void;
   panelMode: "center" | "docked";
   setPanelMode: (mode: "center" | "docked") => void;
   togglePanelMode: () => void;
@@ -95,6 +104,7 @@ export function SuperAgentProvider({ children }: { children: React.ReactNode }) 
   const [panelMode, setPanelModeState] = useState<"center" | "docked">("center");
   const [currentPageName, setCurrentPageName] = useState<string>("Today");
   const [selectedContext, setSelectedContext] = useState<string>("The whole page");
+  const [activePageItem, setActivePageItem] = useState<ActivePageItem | null>(null);
   const [messages, setMessages] = useState<AssistantMessage[]>([DEFAULT_INITIAL_MESSAGE]);
   const [activeDrawerInfo, setActiveDrawerInfo] = useState<ActiveDrawerInfo | null>(null);
   const [currentConversationId, setCurrentConversationIdState] = useState<string | null>(null);
@@ -198,10 +208,14 @@ export function SuperAgentProvider({ children }: { children: React.ReactNode }) 
     const timer = setTimeout(() => {
       prewarmAgentPage({
         pageName: currentPageName,
+        caseId: activePageItem?.caseId || undefined,
+        threadId: activePageItem?.threadId || undefined,
+        approvalId: activePageItem?.approvalId || undefined,
+        ticketNumber: activePageItem?.ticketNumber || undefined,
       });
     }, 350);
     return () => clearTimeout(timer);
-  }, [currentPageName]);
+  }, [currentPageName, activePageItem]);
 
   const setIsOpen = (open: boolean) => {
     setIsOpenState(open);
@@ -246,6 +260,8 @@ export function SuperAgentProvider({ children }: { children: React.ReactNode }) 
         setCurrentPageName,
         selectedContext,
         setSelectedContext,
+        activePageItem,
+        setActivePageItem,
         messages,
         setMessages,
         clearMessages,
@@ -285,6 +301,8 @@ export function useSuperAgent() {
       setCurrentPageName: () => {},
       selectedContext: "The whole page",
       setSelectedContext: () => {},
+      activePageItem: null,
+      setActivePageItem: () => {},
       messages: [],
       setMessages: () => {},
       clearMessages: () => {},

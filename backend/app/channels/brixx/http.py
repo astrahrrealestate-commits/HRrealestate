@@ -2,6 +2,8 @@
 
 import logging
 import re
+import threading
+import time
 from typing import Literal, cast
 from urllib.parse import urlparse
 
@@ -16,6 +18,15 @@ from app.core.errors import BrixxAuthError, BrixxError, BrixxNotFoundError
 _TABLE_NAME = re.compile(r"[A-Za-z0-9_]+")
 Json = dict[str, object]
 _QUIET_LOGGERS = ("httpx", "httpcore")
+_DESCRIBE_TTL_S = 6 * 3600.0
+_DESCRIBE_LOCK = threading.Lock()
+_DESCRIBE_CACHE: dict[tuple[str, str, str], tuple[float, BrixxTable]] = {}
+
+
+def clear_describe_cache() -> None:
+    """Clear the module-level `describe_table` schema cache (for tests)."""
+    with _DESCRIBE_LOCK:
+        _DESCRIBE_CACHE.clear()
 
 
 def _as_dict(value: object, what: str) -> Json:
@@ -64,6 +75,7 @@ class HttpBrixxApi:
             logging.getLogger(name).setLevel(logging.WARNING)
         self._base = base_url.rstrip("/")
         self._env = environment
+        self._use_describe_cache = client is None
         self._token = token
         self._scheme = auth_scheme
         self._client = client or httpx.Client(timeout=timeout_sec)
@@ -113,11 +125,23 @@ class HttpBrixxApi:
         return out
 
     def describe_table(self, name: str) -> BrixxTable:
-        body = _as_dict(self._json(f"metadata/{self._env}/tables/{self._segment(name)}"), "table description")
+        seg = self._segment(name)
+        cache_key = (self._base, self._env, seg)
+        if self._use_describe_cache:
+            now = time.monotonic()
+            with _DESCRIBE_LOCK:
+                cached = _DESCRIBE_CACHE.get(cache_key)
+                if cached is not None and now - cached[0] < _DESCRIBE_TTL_S:
+                    return cached[1]
+        body = _as_dict(self._json(f"metadata/{self._env}/tables/{seg}"), "table description")
         fields = tuple(_parse_field(f) for f in _as_list(body.get("fields", []), "field list"))
         if "primaryKeyField" not in body:
             raise BrixxError("BRIXX table description lacks primaryKeyField")
-        return BrixxTable(str(body.get("name", name)), str(body["primaryKeyField"]), fields)
+        table = BrixxTable(str(body.get("name", name)), str(body["primaryKeyField"]), fields)
+        if self._use_describe_cache:
+            with _DESCRIBE_LOCK:
+                _DESCRIBE_CACHE[cache_key] = (time.monotonic(), table)
+        return table
 
     def fetch_page(
         self,

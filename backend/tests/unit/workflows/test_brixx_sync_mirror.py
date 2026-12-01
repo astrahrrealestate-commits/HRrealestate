@@ -101,3 +101,15 @@ def test_failed_tables_still_fail_the_run_and_skips_are_not_listed() -> None:
     finish = _run_parent({"PRG_A": "failed:BrixxAuthError", "PRG_NEW": wf.SKIPPED})
     error = finish.call_args.args[2]
     assert error == "tables failed: PRG_A (BrixxAuthError)"
+
+
+def test_ignored_tables_are_filtered_from_list_tables_step() -> None:
+    fake_api = MagicMock()
+    fake_api.list_tables.return_value = [
+        ("PRG_PAND", "PRG_PANDID"),
+        ("SPATIAL_REF_SYS", "SRID"),
+        ("brixxie_chat", "BRIXXIE_CHATID"),
+        ("PRG_HUURDER", "PRG_HUURDERID"),
+    ]
+    with patch.object(wf, "brixx_api", return_value=fake_api):
+        assert inspect.unwrap(wf.list_tables_step)() == ["PRG_PAND", "PRG_HUURDER"]

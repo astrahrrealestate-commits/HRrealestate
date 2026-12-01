@@ -167,14 +167,16 @@ def _upsert_statement(table: sa.Table, pk: str) -> sa.Insert:
     return insert.on_conflict_do_update(
         index_elements=[table.c.company_id, table.c[pk]],
         set_=set_,
-        where=_write_guard(table, insert.excluded),
+        where=_write_guard(table, pk, insert.excluded),
     ).returning(table.c[pk])
 
 
-def _write_guard(table: sa.Table, excluded: Any) -> sa.ColumnElement[bool]:
-    """True when the incoming row may replace the stored one; tables without ordering columns always do.
+def _write_guard(table: sa.Table, pk: str, excluded: Any) -> sa.ColumnElement[bool]:
+    """True when the incoming row is not older AND actually changes a stored column or restores a soft-delete.
 
     NULL ranks as oldest, matching the in-page order: it loses to a non-NULL value but never to another NULL.
+    Skipping unchanged rows avoids millions of no-op Postgres updates and WAL churn; reconcile uses `key.not_in(seen)`
+    for live rows, so keeping `_synced_at` at the last real change is safe.
     """
     has_version = VERSION_COLUMN in table.c
     skips: list[sa.ColumnElement[bool]] = []
@@ -186,7 +188,13 @@ def _write_guard(table: sa.Table, excluded: Any) -> sa.ColumnElement[bool]:
             same_version = table.c[VERSION_COLUMN].is_not_distinct_from(excluded[VERSION_COLUMN])
             stale = sa.and_(same_version, stale)
         skips.append(stale)
-    return sa.not_(sa.or_(*skips)) if skips else sa.true()
+    not_older = sa.not_(sa.or_(*skips)) if skips else sa.true()
+    comparable = [c.name for c in table.c if c.name not in {"company_id", pk, "_synced_at", "_deleted_at"}]
+    changed = sa.or_(
+        table.c._deleted_at.is_not(None),
+        *(table.c[name].is_distinct_from(excluded[name]) for name in comparable),
+    )
+    return sa.and_(not_older, changed)
 
 
 def _older(stored: Any, incoming: Any) -> sa.ColumnElement[bool]:

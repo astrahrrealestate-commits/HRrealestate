@@ -67,11 +67,11 @@ export interface ComposerProps {
   isReply?: boolean;
   replyingTo?: { id: string; text: string; sender: string } | null;
   onClearReplyingTo?: () => void;
-  onAcceptAndSend?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[], sendMode?: "send" | "draft") => void | Promise<boolean | "draft_saved" | void>;
+  onAcceptAndSend?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[], sendMode?: "send" | "draft", recipients?: { cc?: string[]; bcc?: string[] }) => void | Promise<boolean | "draft_saved" | void>;
   onReject?: () => void;
   /** False (e.g. the thread is still refreshing) stops a send or reject before any text is cleared. */
   canSend?: () => boolean;
-  onSendManualReply?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[], sendMode?: "send" | "draft") => void | Promise<boolean | "draft_saved" | void>;
+  onSendManualReply?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[], sendMode?: "send" | "draft", recipients?: { cc?: string[]; bcc?: string[] }) => void | Promise<boolean | "draft_saved" | void>;
   onEnhanced?: () => void;
   onUndo?: () => void;
   isSent?: boolean;
@@ -613,13 +613,16 @@ export function Composer({
     });
   };
 
-  const handleConfirmSend = async (sendMode: "send" | "draft" = "send") => {
+  const handleConfirmSend = async (
+    sendMode: "send" | "draft" = "send",
+    recipients?: { cc?: string[]; bcc?: string[] }
+  ) => {
     if (!pendingConfirm) return;
     const { mode, text, channel: targetChannel, replyId, attachmentIds } = pendingConfirm;
     setPendingConfirm(null);
     const isDraftSave = sendMode === "draft";
     if (mode === "accept" && onAcceptAndSend) {
-      const result = await onAcceptAndSend(text, targetChannel, replyId, attachmentIds, sendMode);
+      const result = await onAcceptAndSend(text, targetChannel, replyId, attachmentIds, sendMode, recipients);
       if (isDraftSave || result === "draft_saved" || result === false) {
         return;
       }
@@ -630,7 +633,7 @@ export function Composer({
       setIsSent(true);
       setUndoSeconds(30);
     } else if (mode === "manual" && onSendManualReply) {
-      const result = await onSendManualReply(text, targetChannel, replyId, attachmentIds, sendMode);
+      const result = await onSendManualReply(text, targetChannel, replyId, attachmentIds, sendMode, recipients);
       if (isDraftSave || result === "draft_saved" || result === false) {
         return;
       }
@@ -1835,8 +1838,8 @@ export function Composer({
         subject={subject}
         body={pendingConfirm?.text ?? ""}
         attachmentCount={pendingConfirm?.attachmentIds.length ?? 0}
-        onConfirm={() => handleConfirmSend("send")}
-        onSaveDraft={() => handleConfirmSend("draft")}
+        onConfirm={(recipients) => handleConfirmSend("send", recipients)}
+        onSaveDraft={(recipients) => handleConfirmSend("draft", recipients)}
         onCancel={() => setPendingConfirm(null)}
       />
       <PersonaKnowledgeModal

@@ -53,6 +53,7 @@ from app.context.compiler import SUMMARY_PREFIX, compile_concierge_context
 from app.context.selection import rank_cases
 from app.context.super_agent_prompt import build_super_agent_system_prompt
 from app.contracts import ActionType, Channel, ConciergePlan, Direction, Intent, PlanStep, Urgency
+from app.contracts.page_context import PageContext, PageView
 from app.contracts.sourced_answer import Source
 from app.core.errors import AgentFailedError, NotFoundError
 from app.core.ids import case_ref as short_case_ref
@@ -93,7 +94,9 @@ from app.pipeline.concierge import StepResult, run_plan
 from app.pipeline.concierge_entities import NO_ENTITIES, Entities, resolve_entities
 from app.pipeline.concierge_outcome import task_brief
 from app.pipeline.concierge_reply import screen_reply
+from app.pipeline.concierge_sanitize import sanitize
 from app.pipeline.document_search import DocFilter
+from app.pipeline.page_facts import facts_text, resolve_page_facts
 from app.pipeline.rag import search_hybrid
 from app.superagent.chat import chat_answer
 from app.superagent.research import ResearchResult, run_research
@@ -109,6 +112,39 @@ class AskAgentRequest(BaseModel):
     context: str | None = Field(default=None, description="Optional page context e.g. Inbox, Maintenance, Money")
     conversation_id: str | None = Field(default=None, description="Existing conversation UUID or null for new thread")
     history: list[str] | None = Field(default=None, description="Recent conversation turns for context")
+    case_id: str | None = Field(default=None, description="Open case UUID on the active screen")
+    thread_key: str | None = Field(default=None, description="Open thread key on the active screen")
+    approval_id: str | None = Field(default=None, description="Open approval UUID on the active screen")
+    task_ref: str | None = Field(default=None, description="Open task ref on the active screen")
+
+
+def _parse_uuid(raw: str | None) -> UUID | None:
+    if not raw:
+        return None
+    try:
+        return UUID(raw.strip())
+    except ValueError:
+        return None
+
+
+def _resolve_request_page(session: Session, company_id: UUID, req: AskAgentRequest) -> tuple[str, UUID | None]:
+    """Resolve open-screen identifiers sent directly on the ask request (avoids pre-warm race conditions)."""
+    cid = _parse_uuid(req.case_id)
+    aid = _parse_uuid(req.approval_id)
+    tkey = req.thread_key.strip() if req.thread_key and req.thread_key.strip() else None
+    tref = req.task_ref.strip() if req.task_ref and req.task_ref.strip() else None
+    if not any((cid, aid, tkey, tref)):
+        return "", None
+    view = PageView.thread if tkey else (PageView.case if cid else (PageView.approvals if aid else PageView.tasks))
+    try:
+        page_ctx = PageContext(view=view, case_id=cid, thread_key=tkey, approval_id=aid, task_ref=tref)
+    except ValueError:
+        return "", None
+    resolved = resolve_page_facts(session, company_id, page_ctx)
+    open_case_id = (resolved.case.case_id if resolved.case else None) or (
+        resolved.thread_case.case_id if resolved.thread_case else None
+    )
+    return facts_text(resolved), open_case_id
 
 
 class DebugInfo(BaseModel):
@@ -1681,19 +1717,25 @@ def ask_agent(
             ).all()
         )
 
-        # Pull pre-warmed page facts if available
+        # Resolve open-screen identifiers directly first; fall back to owner-scoped pre-warmed page facts
+        req_facts_text, open_case_id = _resolve_request_page(session, company_id, req)
         page_row = session.scalars(
             select(AgentPageState)
-            .where(AgentPageState.company_id == company_id)
+            .where(AgentPageState.company_id == company_id, AgentPageState.owner_id == principal.owner_id)
             .order_by(AgentPageState.resolved_at.desc())
             .limit(1)
         ).first()
-        page_facts_text = ""
-        if page_row and isinstance(page_row.resolved, dict):
+        page_facts_text = req_facts_text
+        if not page_facts_text and page_row and isinstance(page_row.resolved, dict):
             page_facts_text = page_row.resolved.get("facts", "") or ""
+        if page_row and isinstance(page_row.resolved, dict):
             trail_line = page_row.resolved.get("focus_trail", "") or ""
             if trail_line:
                 page_facts_text = f"{page_facts_text}\n{trail_line}".strip() if page_facts_text else trail_line
+        if not page_facts_text and req.context:
+            ctx_clean = sanitize(req.context).strip()
+            if ctx_clean and not ctx_clean.endswith(("The whole page", "Omnichannel Inbox (All Communications)")):
+                page_facts_text = f"Active screen: {ctx_clean[:300]}"
         coverage_text = _message_coverage_fact(session, company_id, now)
         if coverage_text:
             page_facts_text = f"{page_facts_text}\n\n{coverage_text}".strip() if page_facts_text else coverage_text
@@ -1704,12 +1746,18 @@ def ask_agent(
             (Case.urgency == Urgency.normal, 2),
             else_=3,
         )
-        cases = session.scalars(
-            select(Case)
-            .where(Case.company_id == company_id, Case.state.in_(case_repo.OPEN_STATES))
-            .order_by(urgency_order.asc(), Case.opened_at.desc(), Case.id.desc())
-            .limit(20)
-        ).all()
+        cases = list(
+            session.scalars(
+                select(Case)
+                .where(Case.company_id == company_id, Case.state.in_(case_repo.OPEN_STATES))
+                .order_by(urgency_order.asc(), Case.opened_at.desc(), Case.id.desc())
+                .limit(20)
+            ).all()
+        )
+        if open_case_id is not None and all(c.id != open_case_id for c in cases):
+            open_case = session.scalar(select(Case).where(Case.company_id == company_id, Case.id == open_case_id))
+            if open_case is not None:
+                cases.insert(0, open_case)
 
         # Attach real conversation history (last 3 messages) to the top active cases
         case_ids = [c.id for c in cases[:6]]
@@ -1922,32 +1970,37 @@ def ask_agent(
     entities = _entities(engine, company_id, req.query) if NAMED_BLOCKS else NO_ENTITIES
     summary_line: list[str] = []
     thread_summary = ""
-    focus_cid: str | None = None
+    focus_cid: str | None = str(open_case_id) if open_case_id else None
     try:
         if conv:
             thread_summary = conv.summary or ""
             summary_line = [f"{SUMMARY_PREFIX}{thread_summary}"] if thread_summary.strip() else []
-            focus_cid = str((conv.focus_state or {}).get("case_id") or "") or None
+            if focus_cid is None:
+                focus_cid = str((conv.focus_state or {}).get("case_id") or "") or None
     except Exception as focus_err:  # a detached thread only costs the focus hint
         log.warning("api.superagent.focus_read_failed", error=type(focus_err).__name__)
     try:
         # Inject active thread focus if available
         focus_text = ""
+        f_lines: list[str] = []
+        if open_case_id is not None:
+            f_lines.append(f"• Open Screen Case: #{short_case_ref(str(open_case_id))}")
         if conv and conv.focus_state:
-            f_lines = []
             if conv.focus_state.get("unit_label"):
                 f_lines.append(f"• Property / Unit: {conv.focus_state['unit_label']}")
             if conv.focus_state.get("recipient"):
                 f_lines.append(f"• Active Contact: {conv.focus_state['recipient']}")
             if conv.focus_state.get("contractor"):
                 f_lines.append(f"• Assigned Contractor: {conv.focus_state['contractor']}")
-            if conv.focus_state.get("case_id"):
+            if conv.focus_state.get("case_id") and str(conv.focus_state["case_id"]) != (
+                str(open_case_id) if open_case_id else ""
+            ):
                 f_lines.append(f"• Active Ticket: #{short_case_ref(conv.focus_state['case_id'])}")
-            if f_lines:
-                focus_text = (
-                    "\n\nActive Thread Focus (Pronouns like 'he', 'him', 'that ticket' refer to these entities):\n"
-                    + "\n".join(f_lines)
-                )
+        if f_lines:
+            focus_text = (
+                "\n\nActive Thread Focus (Pronouns like 'he', 'him', 'this email', 'that ticket' "
+                "refer to these entities):\n" + "\n".join(f_lines)
+            )
 
         with Session(engine) as turn_session:
             prior_turns = turn_session.scalar(

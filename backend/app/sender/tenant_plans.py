@@ -15,7 +15,7 @@ from app.channels.whatsapp import payloads
 from app.contracts import Channel, OutboundMode
 from app.db.models import ActionRow, Company
 from app.sender.errors import SendBlockedError
-from app.sender.gmail_reply import assert_addressee, reply_plan, thread_subject
+from app.sender.gmail_reply import _email_tuple, assert_addressee, reply_plan, thread_subject
 from app.sender.plan import Plan
 from app.sender.recipient import tenant_recipient, whatsapp_window_open
 
@@ -67,7 +67,16 @@ def tenant_gmail(session: Session, action: ActionRow, body: str, key: str) -> Pl
     msg, to = tenant_recipient(session, action.company_id, action.case_id, Channel.gmail)
     assert_addressee(session, action, msg)
     subject = thread_subject(msg.meta.get("subject"))
-    plan = reply_plan(session, msg, to, subject, _checked_body(body, Channel.gmail), key)
+    plan = reply_plan(
+        session,
+        msg,
+        to,
+        subject,
+        _checked_body(body, Channel.gmail),
+        key,
+        cc=_email_tuple(action, "cc"),
+        bcc=_email_tuple(action, "bcc"),
+    )
     force_send = (action.payload or {}).get("send_mode") == "send"
     return replace(
         plan,

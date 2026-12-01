@@ -6,7 +6,7 @@ from datetime import UTC, date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.contracts import Channel, PlanStep
@@ -226,6 +226,23 @@ def _extract_inbox_search_filters(raw_query: str) -> tuple[str, date | None, dat
     return normalise_query(cleaned), date_from, date_to, channel
 
 
+def _format_thread_summary(noun: str, rows: list[dict[str, Any]]) -> str:
+    seen: set[str] = set()
+    lines: list[str] = []
+    for r in rows:
+        tkey = str(r.get("thread_key") or "")
+        if not tkey or tkey in seen:
+            continue
+        seen.add(tkey)
+        sender = str(r.get("sender") or "Contact")
+        sent = str(r.get("sent_at") or "")[:10]
+        snippet = str(r.get("snippet") or "")[:90]
+        lines.append(f"- {sender} ({sent}): {snippet} (/inbox?thread={tkey})")
+    if not lines:
+        return f"Found {len(rows)} matching {noun}."
+    return f"Found {len(lines)} matching {noun}:\n" + "\n".join(lines)
+
+
 def search_inbox(ctx: Ctx, step: PlanStep) -> StepResult:
     """Hybrid RAG and substring match over message text and conversation chunks, with optional date/channel filters."""
     query, date_from, date_to, channel = _extract_inbox_search_filters(step.text or "")
@@ -233,16 +250,27 @@ def search_inbox(ctx: Ctx, step: PlanStep) -> StepResult:
         return failed(step, NEED_DETAIL)
 
     from app.llm.embeddings import build_embedder
+    from app.pipeline import concierge_entities
     from app.tools.message_rag import search_messages
 
-    embedder = build_embedder(ctx.settings) if query else None
     with Session(ctx.engine) as session:
+        resolved_person_id = None
+        resolved_case_id = step.case_id
+        rag_query = query
+        if query and resolved_case_id is None:
+            ents = concierge_entities.resolve_entities(session, ctx.company_id, query, limit=2)
+            if ents.people:
+                resolved_person_id = ents.people[0].id
+                if query.lower() in ents.people[0].label.lower():
+                    rag_query = ""
+        embedder = build_embedder(ctx.settings) if rag_query else None
         chunk_hits = search_messages(
             session,
             ctx.company_id,
-            query=query,
+            query=rag_query,
             embedder=embedder,
-            case_id=step.case_id,
+            person_id=resolved_person_id,
+            case_id=resolved_case_id,
             channel=channel,
             date_from=date_from,
             date_to=date_to,
@@ -262,7 +290,7 @@ def search_inbox(ctx: Ctx, step: PlanStep) -> StepResult:
                 }
                 for h in chunk_hits
             ]
-            summary = f"Found {len(rows)} matching conversation(s)."
+            summary = _format_thread_summary("conversation(s)", rows)
             return StepResult(step.intent, True, summary, {"messages": rows, "chunks": rows}, "inbox")
 
         msg_stmt = select(
@@ -272,9 +300,15 @@ def search_inbox(ctx: Ctx, step: PlanStep) -> StepResult:
             MessageRow.provider_msg_id,
             MessageRow.sent_at,
             MessageRow.text,
+            MessageRow.sender_identity,
         ).where(MessageRow.company_id == ctx.company_id, not_chat_only())
         if query:
-            msg_stmt = msg_stmt.where(MessageRow.text.icontains(query, autoescape=True))
+            msg_stmt = msg_stmt.where(
+                or_(
+                    MessageRow.text.icontains(query, autoescape=True),
+                    MessageRow.sender_identity.icontains(query, autoescape=True),
+                )
+            )
         if channel is not None:
             msg_stmt = msg_stmt.where(MessageRow.channel == Channel(channel))
         if date_from is not None:
@@ -287,11 +321,12 @@ def search_inbox(ctx: Ctx, step: PlanStep) -> StepResult:
                 "message_id": str(mid),
                 "thread_key": encode_thread_key(channel, thread_ref or provider_msg_id),
                 "sent_at": sent_at.isoformat(),
+                "sender": sender_identity or "Contact",
                 "snippet": " ".join(text.split())[:SNIPPET],
             }
-            for mid, channel, thread_ref, provider_msg_id, sent_at, text in hits
+            for mid, channel, thread_ref, provider_msg_id, sent_at, text, sender_identity in hits
         ]
-        summary = f"Found {len(rows)} matching message(s)." if rows else "No messages match that search."
+        summary = _format_thread_summary("message(s)", rows) if rows else "No messages match that search."
         return StepResult(step.intent, True, summary, {"messages": rows}, "inbox")
 
 

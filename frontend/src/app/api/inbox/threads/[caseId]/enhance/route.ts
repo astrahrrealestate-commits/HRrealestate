@@ -11,14 +11,19 @@ export async function POST(
   context: { params: Promise<{ caseId: string }> }
 ): Promise<NextResponse> {
   const { caseId } = await context.params;
-  const backendHost = process.env.INTERNAL_BACKEND_URL || "http://127.0.0.1:8000";
+  const backendHost =
+    process.env.BACKEND_INTERNAL_URL ||
+    process.env.INTERNAL_BACKEND_URL ||
+    process.env.NEXT_PUBLIC_BACKEND_URL ||
+    "http://127.0.0.1:8000";
   const targetUrl = `${backendHost.replace(/\/+$/, "")}/api/inbox/threads/${encodeURIComponent(caseId)}/enhance`;
 
   const headers = new Headers();
   const contentType = request.headers.get("content-type");
   if (contentType) headers.set("content-type", contentType);
-  const accept = request.headers.get("accept");
-  if (accept) headers.set("accept", accept);
+  headers.set("accept", request.headers.get("accept") || "text/event-stream, application/json");
+  const auth = request.headers.get("authorization");
+  if (auth) headers.set("authorization", auth);
   const cookie = request.headers.get("cookie");
   if (cookie) headers.set("cookie", cookie);
   const clientHeader = request.headers.get("x-estateos-client");
@@ -31,13 +36,26 @@ export async function POST(
       method: "POST",
       headers,
       body,
-      signal: AbortSignal.timeout(185000),
+      cache: "no-store",
+      signal: AbortSignal.timeout(300000),
     });
+    const upstreamType = upstream.headers.get("content-type") || "";
+    if (upstream.ok && upstream.body && upstreamType.includes("text/event-stream")) {
+      return new NextResponse(upstream.body, {
+        status: upstream.status,
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+          "X-Accel-Buffering": "no",
+        },
+      });
+    }
     const text = await upstream.text();
     return new NextResponse(text, {
       status: upstream.status,
       headers: {
-        "content-type": upstream.headers.get("content-type") || "application/json",
+        "content-type": upstreamType || "application/json",
       },
     });
   } catch {

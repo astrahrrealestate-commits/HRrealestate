@@ -4,11 +4,14 @@ Feeds communications triage threads (Gmail & WhatsApp), AI multi-draft proposals
 audience filtering, and 1-click owner approval execution to the Next.js frontend.
 """
 
+import asyncio
 import hashlib
+import json
 import re
 import threading
 import urllib.parse
 from collections import defaultdict
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
@@ -16,8 +19,9 @@ from typing import Annotated, Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from fastapi.responses import Response
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
@@ -109,6 +113,36 @@ class ApprovalDecideRequest(BaseModel):
     )
     attachment_ids: list[str] = Field(default_factory=list, description="Optional uploaded attachment UUIDs")
     send_mode: str | None = Field(default=None, description="Optional explicit send mode: 'send' or 'draft'")
+    cc: list[str] = Field(default_factory=list, description="Optional Cc email addresses for Gmail")
+    bcc: list[str] = Field(default_factory=list, description="Optional Bcc email addresses for Gmail")
+
+
+_EMAIL_ADDR_RE = re.compile(r"^[^@\s<>\"']+@[^@\s<>\"']+\.[^@\s<>\"']+$")
+
+
+def _clean_email_list(raw: list[str], field_name: str) -> list[str]:
+    from email.utils import parseaddr
+
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        for part in str(item).split(","):
+            s = part.strip()
+            if not s:
+                continue
+            if any(ord(ch) < 32 for ch in s):
+                raise HTTPException(status_code=422, detail=f"Invalid {field_name} address")
+            _, addr = parseaddr(s)
+            addr = addr.strip()
+            if not addr or not _EMAIL_ADDR_RE.fullmatch(addr):
+                raise HTTPException(status_code=422, detail=f"Invalid {field_name} address: {s}")
+            low = addr.lower()
+            if low not in seen:
+                seen.add(low)
+                out.append(addr)
+    if len(out) > 20:
+        raise HTTPException(status_code=422, detail=f"Too many {field_name} addresses (max 20)")
+    return out
 
 
 # Rich default seeds so the frontend displays complete live data even before first email webhook arrives
@@ -1150,6 +1184,8 @@ class ThreadReplyRequest(BaseModel):
     confirm_suspicious: bool = False
     attachment_ids: list[str] = Field(default_factory=list)
     send_mode: str | None = Field(default=None, description="Optional explicit send mode: 'send' or 'draft'")
+    cc: list[str] = Field(default_factory=list, description="Optional Cc email addresses for Gmail")
+    bcc: list[str] = Field(default_factory=list, description="Optional Bcc email addresses for Gmail")
 
 
 @router.post(
@@ -1210,12 +1246,16 @@ def send_thread_reply(
             raise HTTPException(status_code=409, detail="confirm_suspicious_required")
         quoted_id = _quoted_inbound(session, company_id, c_uuid, chosen_channel, req.reply_to_message_id)
         owned_atts = _owned_attachment_ids(session, company_id, req.attachment_ids)
+        cc_list = _clean_email_list(req.cc, "cc") if req.cc else []
+        bcc_list = _clean_email_list(req.bcc, "bcc") if req.bcc else []
         payload: dict[str, Any] = {
             "kind": "reply_draft",
             "channel": chosen_channel.value,
             "body_variants": [body_text],
             **({"attachment_ids": owned_atts} if owned_atts else {}),
             **({"send_mode": req.send_mode} if req.send_mode in ("send", "draft") else {}),
+            **({"cc": cc_list} if cc_list else {}),
+            **({"bcc": bcc_list} if bcc_list else {}),
         }
         action = ActionRow(
             company_id=company_id,
@@ -1288,36 +1328,17 @@ class EnhanceDraftRequest(BaseModel):
     message_id: str | None = Field(default=None, description="Optional target message UUID on this thread")
 
 
-@router.post(
-    "/threads/{case_id}/enhance",
-    dependencies=[Depends(draft_limit)],
-    summary="Enhance or Redraft Reply with AI",
-    description=(
-        "Plans any missing RAG/mail/web/DB lookups from the owner's instruction, enriches the message dossier, "
-        "runs the quality proposer, and updates or creates the pending draft approval."
-    ),
-)
-def enhance_thread_draft(
-    case_id: str,
+def _run_enhance(
+    engine: Engine,
+    company_id: UUID,
+    c_uuid: UUID,
     req: EnhanceDraftRequest,
-    engine: Annotated[Engine, Depends(get_engine)],
-    principal: Annotated[Principal, Depends(require_session)],
+    m_uuid: UUID | None,
 ) -> dict[str, Any]:
-    """Instruction-aware redraft for Inbox Gmail and WhatsApp composers."""
-    try:
-        c_uuid = UUID(case_id.removeprefix("case-"))
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Thread not found") from None
-    m_uuid: UUID | None = None
-    if req.message_id:
-        try:
-            m_uuid = UUID(req.message_id.removeprefix("msg-"))
-        except ValueError:
-            m_uuid = None
     res = enhance_draft(
         engine,
         get_settings(),
-        principal.company_id,
+        company_id,
         c_uuid,
         instruction=req.instruction,
         current_text=req.current_text,
@@ -1337,6 +1358,61 @@ def enhance_thread_draft(
         "draftVersion": res.draft_version,
         "sourcesUsed": list(res.sources_used),
     }
+
+
+@router.post(
+    "/threads/{case_id}/enhance",
+    dependencies=[Depends(draft_limit)],
+    response_model=None,
+    summary="Enhance or Redraft Reply with AI",
+    description=(
+        "Plans any missing RAG/mail/web/DB lookups from the owner's instruction, enriches the message dossier, "
+        "runs the quality proposer, and updates or creates the pending draft approval."
+    ),
+)
+async def enhance_thread_draft(
+    case_id: str,
+    req: EnhanceDraftRequest,
+    request: Request,
+    engine: Annotated[Engine, Depends(get_engine)],
+    principal: Annotated[Principal, Depends(require_session)],
+) -> Any:
+    """Instruction-aware redraft for Inbox Gmail and WhatsApp composers (supports SSE keepalive streaming)."""
+    try:
+        c_uuid = UUID(case_id.removeprefix("case-"))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Thread not found") from None
+    m_uuid: UUID | None = None
+    if req.message_id:
+        try:
+            m_uuid = UUID(req.message_id.removeprefix("msg-"))
+        except ValueError:
+            m_uuid = None
+
+    if "text/event-stream" not in request.headers.get("accept", ""):
+        return await run_in_threadpool(_run_enhance, engine, principal.company_id, c_uuid, req, m_uuid)
+
+    async def _stream() -> AsyncIterator[str]:
+        yield f"data: {json.dumps({'type': 'status', 'stage': 'drafting'})}\n\n"
+        task = asyncio.create_task(run_in_threadpool(_run_enhance, engine, principal.company_id, c_uuid, req, m_uuid))
+        try:
+            while not task.done():
+                try:
+                    await asyncio.wait_for(asyncio.shield(task), timeout=10.0)
+                except TimeoutError:
+                    yield ": ping\n\n"
+            payload = await task
+            yield f"data: {json.dumps({'type': 'result', 'data': payload})}\n\n"
+        except HTTPException as exc:
+            yield f"data: {json.dumps({'type': 'error', 'detail': exc.detail, 'status': exc.status_code})}\n\n"
+        except Exception:
+            yield f"data: {json.dumps({'type': 'error', 'detail': 'Could not enhance draft.', 'status': 500})}\n\n"
+
+    return StreamingResponse(
+        _stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post(
@@ -1370,12 +1446,18 @@ def decide_approval(
             if early is not None:
                 return early
             owned_atts = _owned_attachment_ids(session, principal.company_id, req.attachment_ids)
+            cc_list = _clean_email_list(req.cc, "cc") if req.cc else []
+            bcc_list = _clean_email_list(req.bcc, "bcc") if req.bcc else []
             if target.action is not None:
                 patch_payload: dict[str, Any] = {}
                 if owned_atts:
                     patch_payload["attachment_ids"] = owned_atts
                 if req.send_mode in ("send", "draft"):
                     patch_payload["send_mode"] = req.send_mode
+                if cc_list:
+                    patch_payload["cc"] = cc_list
+                if bcc_list:
+                    patch_payload["bcc"] = bcc_list
                 if patch_payload:
                     target.action.payload = {**target.action.payload, **patch_payload}
             outcome = inbox_decide.decide(session, target, choice, req.edited_text, now)

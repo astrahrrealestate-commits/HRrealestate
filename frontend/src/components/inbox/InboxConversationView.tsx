@@ -49,7 +49,8 @@ interface InboxConversationViewProps {
     channel: "whatsapp" | "gmail",
     replyToMessageId?: string,
     attachmentIds?: string[],
-    sendMode?: "send" | "draft"
+    sendMode?: "send" | "draft",
+    recipients?: { cc?: string[]; bcc?: string[] }
   ) => void | Promise<boolean | "draft_saved">;
   onRejectDraft?: (threadId: string) => void;
   /** Asked before the composer sends or rejects, and before it clears anything; false keeps the text. */
@@ -59,7 +60,8 @@ interface InboxConversationViewProps {
     replyText: string,
     replyToMessageId?: string,
     attachmentIds?: string[],
-    sendMode?: "send" | "draft"
+    sendMode?: "send" | "draft",
+    recipients?: { cc?: string[]; bcc?: string[] }
   ) => void | Promise<boolean | "draft_saved">;
   onMarkDone?: (threadId: string) => void;
   onSnooze?: (threadId: string) => void;
@@ -316,7 +318,8 @@ export function InboxConversationView({
     replyToMessageId?: string,
     isManual = false,
     attachmentIds?: string[],
-    sendMode?: "send" | "draft"
+    sendMode?: "send" | "draft",
+    recipients?: { cc?: string[]; bcc?: string[] }
   ): Promise<boolean | "draft_saved"> => {
     if (!text.trim()) return false;
     const outboundChannel = (channel === "gmail" ? "gmail" : "whatsapp") as "whatsapp" | "gmail";
@@ -352,9 +355,9 @@ export function InboxConversationView({
     }
 
     const callback = isManual && onSendManualReply
-      ? () => onSendManualReply(thread.id, text, effectiveReplyId, attachmentIds, sendMode)
+      ? () => onSendManualReply(thread.id, text, effectiveReplyId, attachmentIds, sendMode, recipients)
       : onApproveDraft
-        ? () => onApproveDraft(thread.id, text, outboundChannel, effectiveReplyId, attachmentIds, sendMode)
+        ? () => onApproveDraft(thread.id, text, outboundChannel, effectiveReplyId, attachmentIds, sendMode, recipients)
         : null;
 
     if (callback) {
@@ -1140,12 +1143,12 @@ export function InboxConversationView({
         isReply={Boolean(replyingTo || (thread.messages && thread.messages.length > 0))}
         replyingTo={replyingTo}
         onClearReplyingTo={() => setReplyingTo(null)}
-        onAcceptAndSend={(text, channel, replyId, attachmentIds, sendMode) =>
-          handleAcceptAndSend(text, channel, replyId, false, attachmentIds, sendMode)
+        onAcceptAndSend={(text, channel, replyId, attachmentIds, sendMode, recipients) =>
+          handleAcceptAndSend(text, channel, replyId, false, attachmentIds, sendMode, recipients)
         }
         onReject={handleReject}
-        onSendManualReply={(text, channel, replyId, attachmentIds, sendMode) =>
-          handleAcceptAndSend(text, channel, replyId, true, attachmentIds, sendMode)
+        onSendManualReply={(text, channel, replyId, attachmentIds, sendMode, recipients) =>
+          handleAcceptAndSend(text, channel, replyId, true, attachmentIds, sendMode, recipients)
         }
         onUndo={handleUndo}
         isSent={isSent}

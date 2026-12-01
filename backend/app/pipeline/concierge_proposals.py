@@ -455,7 +455,8 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
                 Urgency.normal,
             )
         first_name = (person.display_name or "there").split()[0]
-        subject = f"HR Real Estate — {person.display_name}"
+        recipient_name = person.display_name
+        subject = f"HR Real Estate — {recipient_name}"
         note = (guidance.text or query)[:350]
         body_1 = f"Beste {first_name},\n\n{note}\n\nGroet,\n\nHarjot Singh"
         body_2 = f"Hi {first_name},\n\n{note}\n\nBest regards,\n\nHarjot Singh"
@@ -492,7 +493,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
         "superseded_approval_id": None,
     }
     summary = drafted_summary(
-        f"New email draft prepared for {person.display_name}. Tell me if you want to add or change anything, "
+        f"New email draft prepared for {recipient_name}. Tell me if you want to add or change anything, "
         f"or approve below to send.",
         views,
         details_removed=guidance.redacted,

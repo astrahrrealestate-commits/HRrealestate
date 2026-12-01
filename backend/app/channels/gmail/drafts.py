@@ -74,6 +74,10 @@ def build_mime(sender: str, request: DraftRequest) -> bytes:
     msg = EmailMessage()
     msg["From"] = sender
     msg["To"] = _single_recipient(clean_header(request.to) or "")
+    if request.cc:
+        msg["Cc"] = ", ".join(_single_recipient(clean_header(addr) or "") for addr in request.cc if addr)
+    if request.bcc:
+        msg["Bcc"] = ", ".join(_single_recipient(clean_header(addr) or "") for addr in request.bcc if addr)
     msg["Subject"] = clean_header(request.subject) or ""
     msg["Message-ID"] = request.rfc822_id
     msg["X-EstateOS-Key"] = request.key_token

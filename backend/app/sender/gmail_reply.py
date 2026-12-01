@@ -53,7 +53,22 @@ def _draft_subject(action: ActionRow, msg: MessageRow) -> str:
     return subject if subject.lower().startswith("re:") else f"Re: {subject}".strip()
 
 
-def reply_plan(session: Session, msg: MessageRow, to: str, subject: str, body: str, key: str) -> Plan:
+def _email_tuple(action: ActionRow, key: str) -> tuple[str, ...]:
+    raw = (action.payload or {}).get(key) or ()
+    return tuple(str(x).strip() for x in raw if str(x).strip())
+
+
+def reply_plan(
+    session: Session,
+    msg: MessageRow,
+    to: str,
+    subject: str,
+    body: str,
+    key: str,
+    *,
+    cc: tuple[str, ...] = (),
+    bcc: tuple[str, ...] = (),
+) -> Plan:
     """A reply to `msg` in its thread, addressed to `to` (the caller decides who that may be, and the subject)."""
     if not msg.thread_ref:
         raise SendBlockedError("no Gmail thread on this case to draft a reply in")
@@ -62,7 +77,7 @@ def reply_plan(session: Session, msg: MessageRow, to: str, subject: str, body: s
         raise SendBlockedError("the mailbox this Gmail thread arrived in is not one of the company's accounts")
     rfc_id = msg.meta.get("message_id")
     refs = " ".join(r for r in (msg.meta.get("references"), rfc_id) if r) or None
-    draft = DraftRequest(key, msg.thread_ref, to, subject, body, in_reply_to=rfc_id, references=refs)
+    draft = DraftRequest(key, msg.thread_ref, to, subject, body, in_reply_to=rfc_id, references=refs, cc=cc, bcc=bcc)
     return Plan(Channel.gmail, to, draft=draft, mailbox=mailbox)
 
 
@@ -105,7 +120,16 @@ def gmail_draft(session: Session, action: ActionRow, body: str, key: str) -> Pla
     if msg is None or not msg.thread_ref:
         raise SendBlockedError("no Gmail thread on this case to draft a reply in")
     assert_addressee(session, action, msg)
-    plan = reply_plan(session, msg, msg.sender_identity, _draft_subject(action, msg), body, key)
+    plan = reply_plan(
+        session,
+        msg,
+        msg.sender_identity,
+        _draft_subject(action, msg),
+        body,
+        key,
+        cc=_email_tuple(action, "cc"),
+        bcc=_email_tuple(action, "bcc"),
+    )
     raw_ids = (action.payload or {}).get("attachment_ids") or ()
     att_ids = tuple(UUID(str(x)) for x in raw_ids if str(x))
     return replace(plan, company_id=action.company_id, attachment_ids=att_ids) if att_ids else plan

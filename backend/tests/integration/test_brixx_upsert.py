@@ -81,7 +81,7 @@ def test_replay_same_page_is_noop_count(session: Session, table: sa.Table) -> No
     before = {pk: (r.naam, r.versienr, r.upddatetime, r._extra) for pk, r in _rows(session, table, company).items()}
     replay = _write(session, table, company, page)
     after = {pk: (r.naam, r.versienr, r.upddatetime, r._extra) for pk, r in _rows(session, table, company).items()}
-    assert (replay.written, replay.skipped_older) == (2, 0)
+    assert (replay.written, replay.skipped_older) == (0, 2)
     assert after == before
 
 

@@ -428,7 +428,8 @@ function InboxContent() {
     replyToMessageId?: string,
     forceManualReply = false,
     attachmentIds?: string[],
-    sendMode?: "send" | "draft"
+    sendMode?: "send" | "draft",
+    recipients?: { cc?: string[]; bcc?: string[] }
   ): Promise<boolean | "draft_saved"> => {
     if (notYetFresh()) return false;
     const targetThread = threads.find((t) => t.id === threadId);
@@ -449,9 +450,9 @@ function InboxContent() {
     const result = await approveOrReply({
       approve:
         hasPendingApproval && approvalId
-          ? () => approveInboxDraft(approvalId, "d1", draftText, effectiveMsg?.id, attachmentIds, sendMode)
+          ? () => approveInboxDraft(approvalId, "d1", draftText, effectiveMsg?.id, attachmentIds, sendMode, recipients)
           : undefined,
-      reply: () => sendThreadReply(caseId, draftText, outboundChannel, effectiveMsg?.id, attachmentIds, sendMode),
+      reply: () => sendThreadReply(caseId, draftText, outboundChannel, effectiveMsg?.id, attachmentIds, sendMode, recipients),
     });
 
     if (!result.ok || result.status === "rejected" || result.status === "held") {
@@ -707,15 +708,30 @@ function InboxContent() {
   useEffect(() => {
     superAgent.setCurrentPageName("Inbox");
     if (activeThread) {
+      const rawCaseId = (activeThread.caseId || (activeThread.id.startsWith("case-") ? activeThread.id.replace(/^case-/, "") : "")).trim();
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawCaseId);
+      const validApprovalId =
+        activeThread.approvalId &&
+        activeThread.approvalId !== activeThread.id &&
+        activeThread.approvalId !== `case-${rawCaseId}` &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activeThread.approvalId)
+          ? activeThread.approvalId
+          : null;
       superAgent.setSelectedContext(
         `Thread: ${activeThread.senderName} (${activeThread.unitLabel}) [Channel: ${activeThread.channel}, Subject: ${activeThread.subject || activeThread.latestSnippet}]`
       );
+      superAgent.setActivePageItem({
+        caseId: isUuid ? rawCaseId : null,
+        threadId: !isUuid && activeThread.id ? activeThread.id : null,
+        approvalId: validApprovalId,
+      });
       superAgent.setActiveDrawerInfo({ title: activeThread.senderName, kind: "Thread" });
     } else {
       superAgent.setSelectedContext("Omnichannel Inbox (All Communications)");
+      superAgent.setActivePageItem(null);
       superAgent.setActiveDrawerInfo(null);
     }
-  }, [activeThread, superAgent.setCurrentPageName, superAgent.setSelectedContext, superAgent.setActiveDrawerInfo]);
+  }, [activeThread, superAgent.setCurrentPageName, superAgent.setSelectedContext, superAgent.setActivePageItem, superAgent.setActiveDrawerInfo]);
 
   const toggleSelectAll = () => {
     if (checkedIds.size > 0 && checkedIds.size >= filteredAndSortedThreads.length) {
@@ -965,13 +981,13 @@ function InboxContent() {
             threadCount={filteredAndSortedThreads.length}
             isThreadsDrawerOpen={showThreadsDrawer}
             onToggleThreadsDrawer={() => setShowThreadsDrawer((v) => !v)}
-            onApproveDraft={(threadId, text, chan, replyToId, attachmentIds, sendMode) =>
-              handleApproveDraft(threadId, text, chan, replyToId, false, attachmentIds, sendMode)
+            onApproveDraft={(threadId, text, chan, replyToId, attachmentIds, sendMode, recipients) =>
+              handleApproveDraft(threadId, text, chan, replyToId, false, attachmentIds, sendMode, recipients)
             }
             onRejectDraft={handleRejectDraft}
-            onSendManualReply={(threadId, text, replyToId, attachmentIds, sendMode) => {
+            onSendManualReply={(threadId, text, replyToId, attachmentIds, sendMode, recipients) => {
               const chan = activeThread?.channel === "gmail" ? "gmail" : "whatsapp";
-              return handleApproveDraft(threadId, text, chan, replyToId, true, attachmentIds, sendMode);
+              return handleApproveDraft(threadId, text, chan, replyToId, true, attachmentIds, sendMode, recipients);
             }}
             onMarkDone={handleMarkDone}
             onSnooze={handleSnooze}

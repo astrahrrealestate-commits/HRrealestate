@@ -190,7 +190,11 @@ def search_messages(
             vec = embedder.embed_query(clean_q)
             stmt = (
                 select(MessageChunk.id)
-                .where(*conds, MessageChunk.embedding.is_not(None))
+                .where(
+                    *conds,
+                    MessageChunk.embedding.is_not(None),
+                    MessageChunk.embedding.cosine_distance(vec) <= 0.45,
+                )
                 .order_by(MessageChunk.embedding.cosine_distance(vec))
                 .limit(TOP_CANDIDATES)
             )

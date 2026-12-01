@@ -318,7 +318,8 @@ export async function approveInboxDraft(
   editedText?: string,
   replyToMessageId?: string,
   attachmentIds?: string[],
-  sendMode?: "send" | "draft"
+  sendMode?: "send" | "draft",
+  recipients?: { cc?: string[]; bcc?: string[] }
 ): Promise<ApprovalDecideResponse & { ok?: boolean }> {
   try {
     const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/approvals/${approvalId}/decide`, {
@@ -333,6 +334,8 @@ export async function approveInboxDraft(
         reply_to_message_id: replyToMessageId || null,
         attachment_ids: attachmentIds ?? [],
         send_mode: sendMode || null,
+        cc: recipients?.cc ?? [],
+        bcc: recipients?.bcc ?? [],
       }),
       signal: AbortSignal.timeout(25000), // Real Gmail API dispatch takes 5-8s
     });
@@ -373,7 +376,8 @@ export async function sendThreadReply(
   channel: "gmail" | "whatsapp",
   replyToMessageId?: string,
   attachmentIds?: string[],
-  sendMode?: "send" | "draft"
+  sendMode?: "send" | "draft",
+  recipients?: { cc?: string[]; bcc?: string[] }
 ): Promise<{ ok: boolean; status: string; deliveryMode?: "send" | "draft"; message: string }> {
   try {
     const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/threads/${encodeURIComponent(caseId)}/reply`, {
@@ -388,6 +392,8 @@ export async function sendThreadReply(
         reply_to_message_id: replyToMessageId || null,
         attachment_ids: attachmentIds ?? [],
         send_mode: sendMode || null,
+        cc: recipients?.cc ?? [],
+        bcc: recipients?.bcc ?? [],
       }),
       signal: AbortSignal.timeout(25000),
     });
@@ -1114,12 +1120,20 @@ export interface ConversationDetailResponse {
  * Sends a natural language query to the Super Agent (CONCIERGE) copilot.
  * POST /api/agent/ask
  */
+export interface AskAgentPageItem {
+  caseId?: string | null;
+  threadId?: string | null;
+  approvalId?: string | null;
+  ticketNumber?: string | null;
+}
+
 export async function askAgent(
   query: string,
   context?: string,
   history?: string[],
   conversationId?: string | null,
-  onStatus?: (status: { stage?: string; step?: string }) => void
+  onStatus?: (status: { stage?: string; step?: string }) => void,
+  pageItem?: AskAgentPageItem | null
 ): Promise<AskAgentResponse> {
   const buildErrorResponse = (
     answer: string,
@@ -1151,7 +1165,16 @@ export async function askAgent(
         "Content-Type": "application/json",
         Accept: "text/event-stream, application/json",
       },
-      body: JSON.stringify({ query, context, history, conversation_id: conversationId || null }),
+      body: JSON.stringify({
+        query,
+        context,
+        history,
+        conversation_id: conversationId || null,
+        case_id: pageItem?.caseId || null,
+        thread_key: pageItem?.threadId || null,
+        approval_id: pageItem?.approvalId || null,
+        task_ref: pageItem?.ticketNumber ? `#${pageItem.ticketNumber}` : null,
+      }),
       // A researched answer takes the planner plus SUPER_AGENT_DEADLINE_SEC (270 s backend, 300 s / 5 min client).
       signal: AbortSignal.timeout(300000),
     });
@@ -1513,6 +1536,7 @@ export async function resetOwnerPersona(): Promise<OwnerPersona | null> {
 export interface PrewarmPageParams {
   pageName: string;
   unitId?: string;
+  caseId?: string;
   ticketNumber?: string;
   threadId?: string;
   approvalId?: string;
@@ -1540,6 +1564,7 @@ export async function prewarmAgentPage(params: PrewarmPageParams): Promise<boole
       credentials: "include",
       body: JSON.stringify({
         view,
+        case_id: params.caseId || null,
         thread_key: params.threadId || null,
         approval_id: params.approvalId || null,
         task_ref: params.taskRef || (params.ticketNumber ? `#${params.ticketNumber}` : null),
@@ -1997,11 +2022,54 @@ export async function enhanceThreadDraft(
   try {
     const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/threads/${encodeURIComponent(caseId)}/enhance`, {
       method: "POST",
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      headers: { Accept: "text/event-stream, application/json", "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(180000),
+      signal: AbortSignal.timeout(300000),
     });
     if (res.ok) {
+      const contentType = res.headers.get("content-type") || "";
+      if (contentType.includes("text/event-stream") && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let finalResult: EnhanceDraftResult | null = null;
+        let streamError: string | null = null;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() ?? "";
+          for (const frame of frames) {
+            const dataLine = frame
+              .split("\n")
+              .find((l) => l.startsWith("data:"))
+              ?.slice(5)
+              .trim();
+            if (!dataLine) continue;
+            try {
+              const evt = JSON.parse(dataLine) as {
+                type?: string;
+                data?: EnhanceDraftResult;
+                detail?: string;
+              };
+              if (evt.type === "result" && evt.data) {
+                finalResult = evt.data;
+              } else if (evt.type === "error") {
+                streamError = evt.detail || "Could not enhance draft.";
+              }
+            } catch {}
+          }
+        }
+        if (finalResult) return finalResult;
+        return {
+          ok: false,
+          draftText: "",
+          variants: [],
+          commitments: [],
+          problem: streamError || "Could not enhance draft.",
+        };
+      }
       return (await res.json()) as EnhanceDraftResult;
     }
     const err = (await res.json().catch(() => ({}))) as { detail?: string };

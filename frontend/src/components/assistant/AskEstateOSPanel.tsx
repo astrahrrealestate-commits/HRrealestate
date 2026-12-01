@@ -379,7 +379,8 @@ export function AskEstateOSPanel({
           if (status.step) {
             setLiveSteps((prev) => (prev.includes(status.step!) ? prev : [...prev, status.step!]));
           }
-        }
+        },
+        superAgent.activePageItem
       );
 
       if (res.conversation_id) {
@@ -492,7 +493,8 @@ export function AskEstateOSPanel({
     caseId?: string | null,
     customChoice: "d1" | "d2" | "d3" | "ok" | "edit" | "rej" = "d1",
     editedText?: string,
-    sendMode?: "send" | "draft"
+    sendMode?: "send" | "draft",
+    recipients?: { cc?: string[]; bcc?: string[] }
   ) => {
     setSendingCardId(cardId);
     setSendErrorCardIds((prev) => {
@@ -506,7 +508,7 @@ export function AskEstateOSPanel({
         throw new Error("No approval action or ticket ID available for this draft.");
       }
       const cleanId = targetId.startsWith("case-") ? targetId.replace("case-", "") : targetId;
-      const res = await approveInboxDraft(cleanId, customChoice, editedText, undefined, undefined, sendMode);
+      const res = await approveInboxDraft(cleanId, customChoice, editedText, undefined, undefined, sendMode, recipients);
       if (res && res.status === "rejected") {
         throw new Error(res.message || "Approval was rejected by server.");
       }
@@ -2933,17 +2935,17 @@ export function AskEstateOSPanel({
         subject={pendingDraftConfirm?.subject}
         body={pendingDraftConfirm?.body ?? ""}
         isSending={sendingCardId !== null && sendingCardId === pendingDraftConfirm?.cardStateKey}
-        onConfirm={async () => {
+        onConfirm={async (recipients) => {
           if (!pendingDraftConfirm) return;
           const target = pendingDraftConfirm;
           setPendingDraftConfirm(null);
-          await handleApproveDraft(target.cardStateKey, target.actionId, target.caseId, target.choiceKey, target.body, "send");
+          await handleApproveDraft(target.cardStateKey, target.actionId, target.caseId, target.choiceKey, target.body, "send", recipients);
         }}
-        onSaveDraft={async () => {
+        onSaveDraft={async (recipients) => {
           if (!pendingDraftConfirm) return;
           const target = pendingDraftConfirm;
           setPendingDraftConfirm(null);
-          await handleApproveDraft(target.cardStateKey, target.actionId, target.caseId, target.choiceKey, target.body, "draft");
+          await handleApproveDraft(target.cardStateKey, target.actionId, target.caseId, target.choiceKey, target.body, "draft", recipients);
         }}
         onCancel={() => setPendingDraftConfirm(null)}
       />

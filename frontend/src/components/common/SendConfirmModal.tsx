@@ -1,7 +1,12 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { FileText, Mail, MessageSquare, Paperclip, SendHorizontal, X } from "lucide-react";
+
+export interface SendRecipients {
+  cc: string[];
+  bcc: string[];
+}
 
 export interface SendConfirmModalProps {
   isOpen: boolean;
@@ -11,9 +16,28 @@ export interface SendConfirmModalProps {
   body: string;
   attachmentCount?: number;
   isSending?: boolean;
-  onConfirm: () => void;
-  onSaveDraft?: () => void;
+  onConfirm: (recipients?: SendRecipients) => void;
+  onSaveDraft?: (recipients?: SendRecipients) => void;
   onCancel: () => void;
+}
+
+const EMAIL_ADDR_RE = /^[^@\s<>"']+@[^@\s<>"']+\.[^@\s<>"']+$/;
+
+function parseEmailList(raw: string): { valid: string[]; invalid: string[] } {
+  const valid: string[] = [];
+  const invalid: string[] = [];
+  const seen = new Set<string>();
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    if (!EMAIL_ADDR_RE.test(trimmed)) {
+      invalid.push(trimmed);
+    } else if (!seen.has(trimmed.toLowerCase())) {
+      seen.add(trimmed.toLowerCase());
+      valid.push(trimmed);
+    }
+  }
+  return { valid, invalid };
 }
 
 /** Confirmation dialog shown before dispatching an email or WhatsApp message. */
@@ -29,8 +53,19 @@ export function SendConfirmModal({
   onSaveDraft,
   onCancel,
 }: SendConfirmModalProps) {
+  const [showCcBcc, setShowCcBcc] = useState(false);
+  const [ccInput, setCcInput] = useState("");
+  const [bccInput, setBccInput] = useState("");
+  const [recipientError, setRecipientError] = useState<string | null>(null);
+
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setShowCcBcc(false);
+      setCcInput("");
+      setBccInput("");
+      setRecipientError(null);
+      return;
+    }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !isSending) onCancel();
     };
@@ -42,6 +77,23 @@ export function SendConfirmModal({
 
   const isGmail = channel.toLowerCase() === "gmail" || channel.toLowerCase() === "email";
   const channelLabel = isGmail ? "Email (Gmail)" : "WhatsApp";
+
+  const handleDispatch = (cb?: (recipients?: SendRecipients) => void) => {
+    if (!cb) return;
+    if (!isGmail) {
+      cb();
+      return;
+    }
+    const ccParsed = parseEmailList(ccInput);
+    const bccParsed = parseEmailList(bccInput);
+    const bad = [...ccParsed.invalid, ...bccParsed.invalid];
+    if (bad.length > 0) {
+      setRecipientError(`Invalid email address: ${bad[0]}`);
+      return;
+    }
+    setRecipientError(null);
+    cb({ cc: ccParsed.valid, bcc: bccParsed.valid });
+  };
 
   return (
     <div
@@ -91,11 +143,55 @@ export function SendConfirmModal({
               {channelLabel}
             </span>
             {recipient && (
-              <span className="text-[var(--ink-2)] truncate max-w-[260px]" title={recipient}>
+              <span className="text-[var(--ink-2)] truncate max-w-[230px]" title={recipient}>
                 To: <strong className="text-[var(--ink)] font-medium">{recipient}</strong>
               </span>
             )}
+            {isGmail && (
+              <button
+                type="button"
+                onClick={() => setShowCcBcc((v) => !v)}
+                className="ml-auto text-[11px] font-medium text-[#1a73e8] hover:underline cursor-pointer"
+              >
+                {showCcBcc ? "Hide Cc / Bcc" : "+ Cc / Bcc"}
+              </button>
+            )}
           </div>
+
+          {isGmail && showCcBcc && (
+            <div className="space-y-2 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2.5">
+              <label className="flex items-center gap-2">
+                <span className="w-7 text-[11px] font-medium text-[var(--ink-3)]">Cc</span>
+                <input
+                  type="text"
+                  value={ccInput}
+                  onChange={(e) => {
+                    setCcInput(e.target.value);
+                    if (recipientError) setRecipientError(null);
+                  }}
+                  placeholder="name@example.com, other@example.com"
+                  className="flex-1 bg-transparent text-[11.5px] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none"
+                />
+              </label>
+              <div className="border-t border-[var(--line)]" />
+              <label className="flex items-center gap-2">
+                <span className="w-7 text-[11px] font-medium text-[var(--ink-3)]">Bcc</span>
+                <input
+                  type="text"
+                  value={bccInput}
+                  onChange={(e) => {
+                    setBccInput(e.target.value);
+                    if (recipientError) setRecipientError(null);
+                  }}
+                  placeholder="name@example.com, other@example.com"
+                  className="flex-1 bg-transparent text-[11.5px] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none"
+                />
+              </label>
+              {recipientError && (
+                <div className="text-[11px] font-medium text-red-600 dark:text-red-400">{recipientError}</div>
+              )}
+            </div>
+          )}
 
           {isGmail && subject && (
             <div className="text-[11.5px] text-[var(--ink-3)] truncate" title={subject}>
@@ -131,7 +227,7 @@ export function SendConfirmModal({
               {onSaveDraft && (
                 <button
                   type="button"
-                  onClick={onSaveDraft}
+                  onClick={() => handleDispatch(onSaveDraft)}
                   disabled={isSending}
                   className="px-3.5 py-1.5 rounded-lg border border-[var(--line)] bg-[var(--pane)] hover:bg-[var(--selected)] text-[var(--ink)] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   title="Save draft directly into Gmail without sending live"
@@ -142,7 +238,7 @@ export function SendConfirmModal({
               )}
               <button
                 type="button"
-                onClick={onConfirm}
+                onClick={() => handleDispatch(onConfirm)}
                 disabled={isSending}
                 className="px-3.5 py-1.5 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 title="Send live email directly to recipient"
@@ -154,7 +250,7 @@ export function SendConfirmModal({
           ) : (
             <button
               type="button"
-              onClick={onConfirm}
+              onClick={() => handleDispatch(onConfirm)}
               disabled={isSending}
               className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >

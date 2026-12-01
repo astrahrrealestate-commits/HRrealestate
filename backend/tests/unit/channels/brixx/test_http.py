@@ -186,3 +186,23 @@ def test_httpx_loggers_are_quiet_and_filter_values_not_logged(caplog: pytest.Log
     respx.get(f"{BASE}/bigdata/hrrealestate/table/prg_relatie").respond(200, json={"data": []})
     api.fetch_page("PRG_RELATIE", page=1, filters="[zoekid = 123456789]")
     assert "123456789" not in caplog.text
+
+
+@respx.mock
+def test_describe_table_is_cached_across_calls() -> None:
+    from app.channels.brixx.http import clear_describe_cache
+
+    clear_describe_cache()
+    try:
+        route = respx.get(f"{BASE}/metadata/hrrealestate/tables/prg_cache_test").respond(
+            200, json={"name": "PRG_CACHE_TEST", "primaryKeyField": "ID", "fields": []}
+        )
+        first = HttpBrixxApi(BASE, "hrrealestate", SecretStr(TOKEN), "bearer", 5.0).describe_table("PRG_CACHE_TEST")
+        second = HttpBrixxApi(BASE, "hrrealestate", SecretStr(TOKEN), "bearer", 5.0).describe_table("PRG_CACHE_TEST")
+        assert first == second
+        assert route.call_count == 1
+        clear_describe_cache()
+        HttpBrixxApi(BASE, "hrrealestate", SecretStr(TOKEN), "bearer", 5.0).describe_table("PRG_CACHE_TEST")
+        assert route.call_count == 2
+    finally:
+        clear_describe_cache()

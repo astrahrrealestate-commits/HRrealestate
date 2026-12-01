@@ -55,6 +55,7 @@ from app.workflows.deps import brixx_api, get_engine
 log = get_logger(__name__)
 
 _CATALOG_PREFIXES = ("PG_", "SQL_")  # Postgres catalogs BRIXX lists but answers 404 for
+_IGNORED_TABLES = frozenset({"SPATIAL_REF_SYS", "BRIXXIE_CHAT"})  # PostGIS system catalog + unused failing chat table
 SKIPPED = "skipped"  # the mirror has no storable table for it yet: drift, not a failure
 _RUN_NAMESPACE = uuid5(NAMESPACE_URL, "https://estateos.invalid/brixx/sync-run")
 _MAX_ERROR = 1000
@@ -89,7 +90,7 @@ def reap_stranded_step() -> int:
 
 @DBOS.step(name="brixx.list_tables", **BRIXX_RETRY)
 def list_tables_step() -> list[str]:
-    return [name for name, _key in brixx_api().list_tables()]
+    return [name for name, _key in brixx_api().list_tables() if name.upper() not in _IGNORED_TABLES]
 
 
 @DBOS.step(name="brixx.create_run", **BRIXX_RETRY)

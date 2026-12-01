@@ -47,9 +47,13 @@ def find_document(ctx: Ctx, step: PlanStep) -> StepResult:
 
 
 def read_document(ctx: Ctx, step: PlanStep) -> StepResult:
-    """The owner's own message is the question (never the model's `text`); the answer is built from verified quotes."""
+    """The owner's own message is the question (augmented by `step.text` for short follow-ups like 'check again')."""
+    question = (ctx.question or "").strip()
+    step_text = (step.text or "").strip()
+    if step_text and len(question.split()) <= 4 and step_text.lower() not in question.lower():
+        question = f"{step_text} ({question})" if question else step_text
     try:
-        result = answer_from_documents(ctx.engine, ctx.settings, ctx.company_id, ctx.question, step.case_id)
+        result = answer_from_documents(ctx.engine, ctx.settings, ctx.company_id, question, step.case_id)
     except BudgetExceededError:
         return StepResult(step.intent, False, LIMIT_ANSWER, None, None)
     data = {

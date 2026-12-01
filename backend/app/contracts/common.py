@@ -94,6 +94,8 @@ class DraftRequest:
     in_reply_to: str | None = None
     references: str | None = None
     attachments: tuple[MailAttachment, ...] = ()
+    cc: tuple[str, ...] = ()
+    bcc: tuple[str, ...] = ()
 
     @property
     def key_token(self) -> str:
