@@ -114,6 +114,10 @@ def _b64(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
+def _thread(request: DraftRequest) -> dict[str, str]:
+    return {"threadId": request.thread_id} if request.thread_id else {}
+
+
 def _has_key(message: dict[str, Any], token: str) -> bool:
     headers = message.get("payload", {}).get("headers", [])
     return any(h.get("name", "").lower() == KEY_HEADER.lower() and h.get("value") == token for h in headers)
@@ -150,7 +154,8 @@ class GoogleDrafts:
         """An earlier attempt's draft: scan this thread's drafts for our header (Gmail's search cannot see it)."""
         listed = self._drafts.list(userId="me", q="in:drafts", maxResults=100).execute(num_retries=3)
         for draft in listed.get("drafts", []):
-            if draft.get("message", {}).get("threadId") != request.thread_id:
+            # A new mail has no thread of ours (Gmail gives it one), so only the key header identifies it.
+            if request.thread_id and draft.get("message", {}).get("threadId") != request.thread_id:
                 continue
             full = self._drafts.get(userId="me", id=draft["id"], format="metadata").execute(num_retries=3)
             headers = full.get("message", {}).get("payload", {}).get("headers", [])
@@ -168,7 +173,7 @@ class GoogleDrafts:
             existing = self._find(request)
             if existing is not None:
                 return existing
-            body = {"message": {"raw": raw, "threadId": request.thread_id}}
+            body = {"message": {"raw": raw, **_thread(request)}}
             response = self._drafts.create(userId="me", body=body).execute()
         except HttpError as exc:
             status = int(getattr(exc.resp, "status", 0) or 0)
@@ -214,13 +219,13 @@ class GoogleDrafts:
     def send_reply(self, request: DraftRequest) -> str:
         """Idempotent: a retry finds the earlier message by `X-EstateOS-Key`. The send itself is never retried here."""
         raw = _b64(build_mime(self._address, request))
-        try:
-            existing = self._sent_in_thread(request)
+        try:  # a new mail has no thread to search: the `sends` claim is what stops a second attempt
+            existing = self._sent_in_thread(request) if request.thread_id else None
         except Exception as exc:
             raise _lookup_error(exc) from exc
         if existing is not None:
             return existing
-        body = {"raw": raw, "threadId": request.thread_id}
+        body = {"raw": raw, **_thread(request)}
         try:
             response = self._service.users().messages().send(userId="me", body=body).execute()
         except Exception as exc:

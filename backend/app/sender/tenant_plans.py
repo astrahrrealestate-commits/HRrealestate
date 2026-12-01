@@ -6,6 +6,7 @@ value. `assert_tenant` re-reads the mode and re-derives the recipient right befo
 
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
 from uuid import UUID
 
 from sqlalchemy import select
@@ -13,9 +14,10 @@ from sqlalchemy.orm import Session
 
 from app.channels.whatsapp import payloads
 from app.contracts import Channel, OutboundMode
-from app.db.models import ActionRow, Company
+from app.db.models import ActionRow, Company, MessageRow
 from app.sender.errors import SendBlockedError
-from app.sender.gmail_reply import _email_tuple, assert_addressee, reply_plan, thread_subject
+from app.sender.gmail_reply import assert_addressee, attachment_ids, email_plan, thread_subject
+from app.sender.gmail_target import copy_list, final_to, is_new_mail, new_mail_contact
 from app.sender.plan import Plan
 from app.sender.recipient import tenant_recipient, whatsapp_window_open
 
@@ -50,42 +52,22 @@ def _checked_body(body: str, channel: Channel) -> str:
     return body
 
 
-def _attachment_ids(action: ActionRow) -> tuple[UUID, ...]:
-    raw = (action.payload or {}).get("attachment_ids") or ()
-    out: list[UUID] = []
-    for item in raw:
-        try:
-            out.append(UUID(str(item)))
-        except ValueError:
-            continue
-    return tuple(out)
-
-
 def tenant_gmail(session: Session, action: ActionRow, body: str, key: str) -> Plan:
-    """A reply in the thread of the contact's own latest message, to the contact's identity. The subject comes from
-    the stored thread only, never from the proposal (model text Harjot did not see as the subject)."""
-    msg, to = tenant_recipient(session, action.company_id, action.case_id, Channel.gmail)
-    assert_addressee(session, action, msg)
-    subject = thread_subject(msg.meta.get("subject"))
-    plan = reply_plan(
-        session,
-        msg,
-        to,
-        subject,
-        _checked_body(body, Channel.gmail),
-        key,
-        cc=_email_tuple(action, "cc"),
-        bcc=_email_tuple(action, "bcc"),
-    )
+    """A reply in the thread of the contact's own latest message, or a brand-new mail; `final_to` says to whom. A
+    typed To replaces the address only. A reply's subject comes from the stored thread, never from the proposal
+    (model text Harjot did not see as the subject)."""
+    msg: MessageRow | None = None
+    if is_new_mail(action):
+        derive = partial(new_mail_contact, session, action)
+    else:
+        msg, contact = tenant_recipient(session, action.company_id, action.case_id, Channel.gmail)
+        assert_addressee(session, action, msg)
+        derive = partial(str, contact)
+    subject = thread_subject(msg.meta.get("subject")) if msg is not None else ""
+    to = final_to(action, derive)
+    plan = email_plan(session, action, msg, to, subject, _checked_body(body, Channel.gmail), key)
     force_send = (action.payload or {}).get("send_mode") == "send"
-    return replace(
-        plan,
-        tenant_send=True,
-        force_send=force_send,
-        case_id=action.case_id,
-        company_id=action.company_id,
-        attachment_ids=_attachment_ids(action),
-    )
+    return replace(plan, tenant_send=True, force_send=force_send, case_id=action.case_id)
 
 
 def tenant_whatsapp(session: Session, action: ActionRow, body: str, now: datetime) -> Plan:
@@ -103,7 +85,7 @@ def tenant_whatsapp(session: Session, action: ActionRow, body: str, now: datetim
         force_send=force_send,
         case_id=action.case_id,
         company_id=action.company_id,
-        attachment_ids=_attachment_ids(action),
+        attachment_ids=attachment_ids(action),
     )
 
 
@@ -136,12 +118,35 @@ def tenant_refusal(plan: Plan, mode: OutboundMode | None, expected: str | None) 
     return _shape_refusal(plan)
 
 
+def _approved_target(session: Session, company_id: UUID, case_id: UUID, plan: Plan) -> str:
+    """Who the action row says this goes to, read again now. A typed To or Cc/Bcc counts only from that row."""
+    action = None
+    if plan.action_id is not None:
+        action = session.scalar(
+            select(ActionRow).where(
+                ActionRow.id == plan.action_id, ActionRow.company_id == company_id, ActionRow.case_id == case_id
+            )
+        )
+    if plan.draft is not None:
+        approved = ((), ()) if action is None else (copy_list(action, "cc"), copy_list(action, "bcc"))
+        if (plan.draft.cc, plan.draft.bcc) != approved:
+            raise SendBlockedError("Cc/Bcc differ from what was approved")
+    contact = partial(_contact_address, session, company_id, case_id, plan.channel)
+    if action is None or plan.channel is not Channel.gmail:
+        return contact()
+    return final_to(action, partial(new_mail_contact, session, action) if is_new_mail(action) else contact)
+
+
+def _contact_address(session: Session, company_id: UUID, case_id: UUID, channel: Channel) -> str:
+    return tenant_recipient(session, company_id, case_id, channel)[1]
+
+
 def assert_tenant(session: Session, company_id: UUID, plan: Plan) -> None:
-    """Raise unless the company is in send mode *now* and the target is the contact re-derived from the DB *now*."""
+    """Raise unless the company is in send mode *now* and the target is the one re-derived from the DB *now*."""
     mode = session.scalar(select(Company.outbound_mode).where(Company.id == company_id))
     expected: str | None = None
     if plan.tenant_send and (plan.force_send or mode is OutboundMode.send) and plan.case_id is not None:
-        _, expected = tenant_recipient(session, company_id, plan.case_id, plan.channel)
+        expected = _approved_target(session, company_id, plan.case_id, plan)
     reason = tenant_refusal(plan, mode, expected)
     if reason is not None:
         raise SendBlockedError(reason)

@@ -10,14 +10,14 @@ adapter built from the separate GMAIL_REPLY_SEND_CREDENTIALS_FILE (`SenderDeps.g
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.channels.dashboard import feed
 from app.contracts import Channel, OwnerMessage
 from app.core.logging import get_logger
 from app.db.enums import FeedKind, SendStatus
-from app.db.models import OwnerAccount, Send
+from app.db.models import ActionRow, OwnerAccount, Send
 from app.sender.plan import Plan
 
 log = get_logger(__name__)
@@ -43,17 +43,19 @@ def owner_targets(session: Session, company_id: UUID) -> set[str]:
 
 
 def tenant_sends_last_hour(session: Session, company_id: UUID, key: str, now: datetime) -> int:
-    """Gmail/WhatsApp `sends` of the company in the last hour that did not go to an owner (this key excluded)."""
+    """Gmail/WhatsApp `sends` of the company in the last hour that did not go only to an owner (this key excluded). A
+    send with a typed To or Cc/Bcc counts whatever its `target`: the copies can be anyone."""
     owners = owner_targets(session, company_id)
     count = session.scalar(
         select(func.count())
         .select_from(Send)
+        .outerjoin(ActionRow, ActionRow.id == Send.action_id)
         .where(
             Send.company_id == company_id,
             Send.created_at > now - CAP_WINDOW,
             Send.channel.in_((Channel.gmail, Channel.whatsapp)),
             Send.status.in_(_COUNTED),
-            Send.target.not_in(owners),
+            or_(Send.target.not_in(owners), *(ActionRow.payload.has_key(k) for k in ("owner_to", "cc", "bcc"))),
             Send.idempotency_key != key,
             Send.idempotency_key.not_like(f"{CHAT_KEY_PREFIX}%"),  # owner-typed chat sends have their own cap
         )

@@ -1,14 +1,15 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { addressIn, dialogRecipients, type SendRecipients } from "@/lib/emailRecipients";
 import { FileText, Mail, MessageSquare, Paperclip, SendHorizontal, X } from "lucide-react";
 
-export interface SendRecipients {
-  cc: string[];
-  bcc: string[];
-}
+export type { SendRecipients };
 
 export interface SendConfirmModalProps {
+  /** The address itself, when `recipient` is a label with a name in it. */
+  toAddress?: string;
+  editableRecipient?: boolean;
   isOpen: boolean;
   channel: string;
   recipient?: string;
@@ -21,30 +22,13 @@ export interface SendConfirmModalProps {
   onCancel: () => void;
 }
 
-const EMAIL_ADDR_RE = /^[^@\s<>"']+@[^@\s<>"']+\.[^@\s<>"']+$/;
-
-function parseEmailList(raw: string): { valid: string[]; invalid: string[] } {
-  const valid: string[] = [];
-  const invalid: string[] = [];
-  const seen = new Set<string>();
-  for (const part of raw.split(",")) {
-    const trimmed = part.trim();
-    if (!trimmed) continue;
-    if (!EMAIL_ADDR_RE.test(trimmed)) {
-      invalid.push(trimmed);
-    } else if (!seen.has(trimmed.toLowerCase())) {
-      seen.add(trimmed.toLowerCase());
-      valid.push(trimmed);
-    }
-  }
-  return { valid, invalid };
-}
-
 /** Confirmation dialog shown before dispatching an email or WhatsApp message. */
 export function SendConfirmModal({
   isOpen,
   channel,
   recipient,
+  toAddress,
+  editableRecipient = true,
   subject,
   body,
   attachmentCount = 0,
@@ -53,14 +37,15 @@ export function SendConfirmModal({
   onSaveDraft,
   onCancel,
 }: SendConfirmModalProps) {
-  const [showCcBcc, setShowCcBcc] = useState(false);
+  const prefilledTo = addressIn(toAddress ?? recipient);
+  const [toInput, setToInput] = useState<string | null>(null); // null = untouched, show the prefilled address
   const [ccInput, setCcInput] = useState("");
   const [bccInput, setBccInput] = useState("");
   const [recipientError, setRecipientError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) {
-      setShowCcBcc(false);
+      setToInput(null);
       setCcInput("");
       setBccInput("");
       setRecipientError(null);
@@ -78,21 +63,22 @@ export function SendConfirmModal({
   const isGmail = channel.toLowerCase() === "gmail" || channel.toLowerCase() === "email";
   const channelLabel = isGmail ? "Email (Gmail)" : "WhatsApp";
 
+  const showFields = isGmail && editableRecipient;
+
   const handleDispatch = (cb?: (recipients?: SendRecipients) => void) => {
     if (!cb) return;
-    if (!isGmail) {
+    if (!showFields) {
       cb();
       return;
     }
-    const ccParsed = parseEmailList(ccInput);
-    const bccParsed = parseEmailList(bccInput);
-    const bad = [...ccParsed.invalid, ...bccParsed.invalid];
-    if (bad.length > 0) {
-      setRecipientError(`Invalid email address: ${bad[0]}`);
-      return;
-    }
-    setRecipientError(null);
-    cb({ cc: ccParsed.valid, bcc: bccParsed.valid });
+    const checked = dialogRecipients({
+      prefilled: prefilledTo,
+      typed: toInput,
+      cc: ccInput,
+      bcc: bccInput,
+    });
+    setRecipientError(checked.error ?? null);
+    if (checked.recipients) cb(checked.recipients);
   };
 
   return (
@@ -142,24 +128,29 @@ export function SendConfirmModal({
             >
               {channelLabel}
             </span>
-            {recipient && (
+            {recipient && !showFields && (
               <span className="text-[var(--ink-2)] truncate max-w-[230px]" title={recipient}>
                 To: <strong className="text-[var(--ink)] font-medium">{recipient}</strong>
               </span>
             )}
-            {isGmail && (
-              <button
-                type="button"
-                onClick={() => setShowCcBcc((v) => !v)}
-                className="ml-auto text-[11px] font-medium text-[#1a73e8] hover:underline cursor-pointer"
-              >
-                {showCcBcc ? "Hide Cc / Bcc" : "+ Cc / Bcc"}
-              </button>
-            )}
           </div>
 
-          {isGmail && showCcBcc && (
+          {showFields && (
             <div className="space-y-2 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2.5">
+              <label className="flex items-center gap-2">
+                <span className="w-7 text-[11px] font-medium text-[var(--ink-3)]">To</span>
+                <input
+                  type="text"
+                  value={toInput ?? prefilledTo}
+                  onChange={(e) => {
+                    setToInput(e.target.value);
+                    if (recipientError) setRecipientError(null);
+                  }}
+                  placeholder="name@example.com"
+                  className="flex-1 bg-transparent text-[11.5px] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none"
+                />
+              </label>
+              <div className="border-t border-[var(--line)]" />
               <label className="flex items-center gap-2">
                 <span className="w-7 text-[11px] font-medium text-[var(--ink-3)]">Cc</span>
                 <input

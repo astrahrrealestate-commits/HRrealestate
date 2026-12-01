@@ -1,5 +1,7 @@
 "use client";
 
+import { sendOutcome } from "@/lib/delivery";
+import type { SendRecipients } from "@/lib/emailRecipients";
 import React, { useState, useEffect, useRef } from "react";
 import {
   Calendar,
@@ -223,6 +225,8 @@ export function AskEstateOSPanel({
   const [approvingMemoryId, setApprovingMemoryId] = useState<string | null>(null);
   const [approvedMemoryIds, setApprovedMemoryIds] = useState<Set<string>>(new Set());
   const [sentCardIds, setSentCardIds] = useState<Set<string>>(new Set());
+  const [unconfirmed, setUnconfirmed] = useState<Record<string, string>>({}); // queued, or only in his feed
+  const [sendProblems, setSendProblems] = useState<Record<string, string>>({}); // why it was not sent
   const [draftSavedCardIds, setDraftSavedCardIds] = useState<Set<string>>(new Set());
   const [sendErrorCardIds, setSendErrorCardIds] = useState<Set<string>>(new Set());
   const [selectedDraftVariants, setSelectedDraftVariants] = useState<Record<string, number>>({});
@@ -234,6 +238,7 @@ export function AskEstateOSPanel({
     body: string;
     channel: string;
     recipient: string;
+    recipientsEditable?: boolean;
     subject?: string;
   } | null>(null);
 
@@ -494,7 +499,7 @@ export function AskEstateOSPanel({
     customChoice: "d1" | "d2" | "d3" | "ok" | "edit" | "rej" = "d1",
     editedText?: string,
     sendMode?: "send" | "draft",
-    recipients?: { cc?: string[]; bcc?: string[] }
+    recipients?: SendRecipients
   ) => {
     setSendingCardId(cardId);
     setSendErrorCardIds((prev) => {
@@ -509,14 +514,17 @@ export function AskEstateOSPanel({
       }
       const cleanId = targetId.startsWith("case-") ? targetId.replace("case-", "") : targetId;
       const res = await approveInboxDraft(cleanId, customChoice, editedText, undefined, undefined, sendMode, recipients);
-      if (res && res.status === "rejected") {
-        throw new Error(res.message || "Approval was rejected by server.");
+      const outcome = sendOutcome(res);
+      if (outcome.kind === "refused") {
+        setSendProblems((prev) => ({ ...prev, [cardId]: outcome.message }));
+        throw new Error(outcome.message);
       }
-      const isDraftSaved = sendMode === "draft" || res?.status === "draft_saved" || res?.deliveryMode === "draft";
-      if (isDraftSaved) {
+      if (outcome.kind === "draft_saved") {
         setDraftSavedCardIds((prev) => new Set([...prev, cardId]));
-      } else {
+      } else if (outcome.kind === "sent") {
         setSentCardIds((prev) => new Set([...prev, cardId]));
+      } else {
+        setUnconfirmed((prev) => ({ ...prev, [cardId]: outcome.message }));
       }
       if (typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("estateos:draft-updated", { detail: { caseId: cleanId } }));
@@ -1447,7 +1455,10 @@ export function AskEstateOSPanel({
                         </div>
                         <span className="font-mono text-[10.5px] truncate max-w-full text-right">
                           {pCard.recipient ? (
-                            <span className={cardDark ? "text-[#94A3B8]" : "text-[#6B7280]"}>{pCard.recipient}</span>
+                            <span className={cardDark ? "text-[#94A3B8]" : "text-[#6B7280]"}>
+                              To: {pCard.recipient}
+                              {pCard.channel?.toLowerCase() === "gmail" && pCard.recipientsEditable !== false && " · Cc / change To on Send"}
+                            </span>
                           ) : (
                             <span className={cn("font-sans text-[10px] font-semibold", cardDark ? "text-amber-400" : "text-amber-700")}>
                               {pCard.channel?.toLowerCase() === "gmail" ? "⚠️ No recipient email on file" : "⚠️ No recipient phone on file"}
@@ -1499,6 +1510,12 @@ export function AskEstateOSPanel({
                               <Check className="w-4 h-4 stroke-[2.5]" />
                               <span>Dispatched to {pCard.channel || "WhatsApp"}</span>
                             </div>
+                          ) : unconfirmed[cardStateKey] ? (
+                            <div className="text-[11.5px] font-medium py-1">{unconfirmed[cardStateKey]}</div>
+                          ) : sendProblems[cardStateKey] ? (
+                            <div className={cn("text-[11px] py-1", cardDark ? "text-rose-400" : "text-rose-600")}>
+                              {sendProblems[cardStateKey]}
+                            </div>
                           ) : draftSavedCardIds.has(cardStateKey) ? (
                             <div className={cn("flex items-center gap-1.5 text-[11.5px] font-medium py-1", cardDark ? "text-slate-300" : "text-slate-700")}>
                               <Check className="w-4 h-4 stroke-[2]" />
@@ -1518,6 +1535,7 @@ export function AskEstateOSPanel({
                                     body: activeDraftBody,
                                     channel: pCard?.channel || "whatsapp",
                                     recipient: pCard?.recipient || "",
+                                    recipientsEditable: pCard?.recipientsEditable,
                                     subject: pCard?.subject || undefined,
                                   })
                                 }
@@ -1542,10 +1560,14 @@ export function AskEstateOSPanel({
                                   body: activeDraftBody,
                                   channel: pCard?.channel || "whatsapp",
                                   recipient: pCard?.recipient || "",
+                                    recipientsEditable: pCard?.recipientsEditable,
                                   subject: pCard?.subject || undefined,
                                 })
                               }
-                              disabled={sendingCardId === cardStateKey || !pCard?.recipient}
+                              disabled={
+                                sendingCardId === cardStateKey ||
+                                (!pCard?.recipient && pCard?.channel?.toLowerCase() !== "gmail")
+                              }
                               className="px-3 py-1.5 rounded-[7px] bg-[#1a73e8] hover:bg-[#1557b0] text-[#FFFFFF] font-semibold text-[11.5px] flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                               title={!pCard?.recipient ? "Cannot dispatch: recipient is missing" : "Approve and send"}
                             >
@@ -2932,6 +2954,7 @@ export function AskEstateOSPanel({
         isOpen={pendingDraftConfirm !== null}
         channel={pendingDraftConfirm?.channel ?? "whatsapp"}
         recipient={pendingDraftConfirm?.recipient}
+        editableRecipient={pendingDraftConfirm?.recipientsEditable !== false}
         subject={pendingDraftConfirm?.subject}
         body={pendingDraftConfirm?.body ?? ""}
         isSending={sendingCardId !== null && sendingCardId === pendingDraftConfirm?.cardStateKey}

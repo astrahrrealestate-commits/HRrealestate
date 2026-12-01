@@ -87,7 +87,7 @@ class MailAttachment:
 @dataclass(frozen=True)
 class DraftRequest:
     idempotency_key: str
-    thread_id: str
+    thread_id: str  # "" for a brand-new mail (no thread yet)
     to: str
     subject: str
     body: str

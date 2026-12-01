@@ -1,5 +1,6 @@
 "use client";
 
+import type { SendRecipients } from "@/lib/emailRecipients";
 import React, { useState, useEffect, useRef } from "react";
 import {
   ArrowLeft,
@@ -50,8 +51,8 @@ interface InboxConversationViewProps {
     replyToMessageId?: string,
     attachmentIds?: string[],
     sendMode?: "send" | "draft",
-    recipients?: { cc?: string[]; bcc?: string[] }
-  ) => void | Promise<boolean | "draft_saved">;
+    recipients?: SendRecipients
+  ) => void | Promise<boolean | "draft_saved" | "unconfirmed">;
   onRejectDraft?: (threadId: string) => void;
   /** Asked before the composer sends or rejects, and before it clears anything; false keeps the text. */
   canSend?: () => boolean;
@@ -61,8 +62,8 @@ interface InboxConversationViewProps {
     replyToMessageId?: string,
     attachmentIds?: string[],
     sendMode?: "send" | "draft",
-    recipients?: { cc?: string[]; bcc?: string[] }
-  ) => void | Promise<boolean | "draft_saved">;
+    recipients?: SendRecipients
+  ) => void | Promise<boolean | "draft_saved" | "unconfirmed">;
   onMarkDone?: (threadId: string) => void;
   onSnooze?: (threadId: string) => void;
   onMarkUnread?: (threadId: string) => void;
@@ -99,10 +100,16 @@ export function InboxConversationView({
   const [expandedMsgIds, setExpandedMsgIds] = useState<Set<string>>(new Set());
   const [isTicketModalOpen, setIsTicketModalOpen] = useState(false);
   const [isSent, setIsSent] = useState(false);
+  const [sendingThreadId, setSendingThreadId] = useState<string | null>(null);
+  const sendingRef = useRef(new Set<string>()); // threads with a send in flight: a second click does nothing
+  const shownThreadRef = useRef(""); // a send can finish after he has opened another thread
   const [localMessages, setLocalMessages] = useState<ThreadMessage[]>([]);
   const [stagedDraftText, setStagedDraftText] = useState("");
   const [replyingTo, setReplyingTo] = useState<{ id: string; text: string; sender: string } | null>(null);
   const timelineEndRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    shownThreadRef.current = thread?.id ?? "";
+  }, [thread?.id]);
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [isLinkingTenant, setIsLinkingTenant] = useState(false);
   const [linkSuccessName, setLinkSuccessName] = useState<string | null>(null);
@@ -319,9 +326,10 @@ export function InboxConversationView({
     isManual = false,
     attachmentIds?: string[],
     sendMode?: "send" | "draft",
-    recipients?: { cc?: string[]; bcc?: string[] }
-  ): Promise<boolean | "draft_saved"> => {
-    if (!text.trim()) return false;
+    recipients?: SendRecipients
+  ): Promise<boolean | "draft_saved" | "unconfirmed"> => {
+    const sendingThread = thread.id;
+    if (!text.trim() || sendingRef.current.has(sendingThread)) return false;
     const outboundChannel = (channel === "gmail" ? "gmail" : "whatsapp") as "whatsapp" | "gmail";
     const isDraftSave = sendMode === "draft";
 
@@ -348,29 +356,29 @@ export function InboxConversationView({
         : undefined,
     };
 
-    if (!isDraftSave) {
-      setLocalMessages((prev) => [...prev, newOutgoingMsg]);
-      setIsSent(true);
-      setReplyingTo(null);
-    }
-
     const callback = isManual && onSendManualReply
       ? () => onSendManualReply(thread.id, text, effectiveReplyId, attachmentIds, sendMode, recipients)
       : onApproveDraft
         ? () => onApproveDraft(thread.id, text, outboundChannel, effectiveReplyId, attachmentIds, sendMode, recipients)
         : null;
 
-    if (callback) {
-      const ok = await callback();
-      if (ok === false || ok === "draft_saved") {
-        if (!isDraftSave) {
-          setLocalMessages((prev) => prev.filter((m) => m.id !== tempId));
-          setIsSent(false);
-        }
-        return ok;
-      }
+    // The bubble and the "Sent" banner appear only after the sender confirms, never on the click.
+    sendingRef.current.add(sendingThread);
+    setSendingThreadId(sendingThread);
+    try {
+      const ok = callback ? await callback() : true;
+      if (ok === false || ok === "draft_saved" || ok === "unconfirmed") return ok;
+      if (isDraftSave) return "draft_saved";
+      // Another thread is open now: its timeline must not get this bubble; the reload shows it on its own thread.
+      if (shownThreadRef.current !== sendingThread) return true;
+      setLocalMessages((prev) => [...prev, newOutgoingMsg]);
+      setIsSent(true);
+      setReplyingTo(null);
+      return true;
+    } finally {
+      sendingRef.current.delete(sendingThread);
+      setSendingThreadId((current) => (current === sendingThread ? null : current));
     }
-    return isDraftSave ? "draft_saved" : true;
   };
 
   const handleReject = () => {
@@ -1111,8 +1119,13 @@ export function InboxConversationView({
       </div>
 
       {/* 3. Sticky Composer (Section 5.2 & 6.2) */}
+      {sendingThreadId === thread.id && (
+        <div role="status" className="shrink-0 border-t border-[var(--line)] px-4 py-1.5 text-[12px] text-[var(--ink-3)]">
+          Sending…
+        </div>
+      )}
       <Composer
-        canSend={canSend}
+        canSend={() => !sendingRef.current.has(thread.id) && (canSend?.() ?? true)}
         threadKey={thread.id}
         caseId={thread.caseId || thread.id}
         targetMessageId={thread.messages?.[thread.messages.length - 1]?.id}

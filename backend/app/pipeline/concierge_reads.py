@@ -19,7 +19,7 @@ from app.llm.agents.owner_qa import FALLBACK_ANSWER
 from app.pipeline import briefing, case_repo, chasing, owner_commands, read_approvals, read_work, work_repo
 from app.pipeline.concierge_base import NEED_DETAIL, Ctx, StepResult, failed, log
 from app.pipeline.concierge_reply import screen_reply
-from app.pipeline.concierge_sanitize import normalise_query, safe_question
+from app.pipeline.concierge_sanitize import normalise_query, safe_question, sanitize
 from app.pipeline.read_repo import encode_thread_key
 from app.pipeline.turn_timings import ANSWER
 
@@ -226,6 +226,14 @@ def _extract_inbox_search_filters(raw_query: str) -> tuple[str, date | None, dat
     return normalise_query(cleaned), date_from, date_to, channel
 
 
+_BARE_ADDRESS = re.compile(r"[^@\s<>()\[\]]+@[^@\s<>()\[\]]+")
+
+
+def _shown_sender(raw: str) -> str:
+    """The sender's own address stays readable; a display name is their text and is cleaned like the mail itself."""
+    return raw if _BARE_ADDRESS.fullmatch(raw) else sanitize(raw) or "Contact"
+
+
 def _format_thread_summary(noun: str, rows: list[dict[str, Any]]) -> str:
     seen: set[str] = set()
     lines: list[str] = []
@@ -234,9 +242,9 @@ def _format_thread_summary(noun: str, rows: list[dict[str, Any]]) -> str:
         if not tkey or tkey in seen:
             continue
         seen.add(tkey)
-        sender = str(r.get("sender") or "Contact")
+        sender = _shown_sender(str(r.get("sender") or "Contact"))
         sent = str(r.get("sent_at") or "")[:10]
-        snippet = str(r.get("snippet") or "")[:90]
+        snippet = sanitize(str(r.get("snippet") or ""))[:90]
         lines.append(f"- {sender} ({sent}): {snippet} (/inbox?thread={tkey})")
     if not lines:
         return f"Found {len(rows)} matching {noun}."

@@ -9,6 +9,8 @@ import type { AnswerSource } from "./sources";
 import { InboxThread } from "@/types/inbox";
 import { caseRefTail, ticketRef } from "@/lib/caseRef";
 import { BACKEND_BASE_URL, apiFetch } from "@/lib/backend";
+import { waitForDelivery, type Delivery } from "@/lib/delivery";
+import type { SendRecipients } from "@/lib/emailRecipients";
 import { localDayNumber, localWallToDate } from "@/lib/clock";
 import { PulseMetrics, AutonomousActionLog } from "@/types/dashboard";
 import type { BusinessCategory } from "@/lib/categoryLabels";
@@ -312,6 +314,16 @@ export async function syncGmailInbox(): Promise<SyncResult> {
  * Sends Harjot's approval decision (Draft 1, Draft 2, etc.) to the backend.
  * POST /api/inbox/approvals/{id}/decide
  */
+function readDelivery(actionId: string, version: number): Promise<Delivery> {
+  return waitForDelivery(async () => {
+    const res = await apiFetch(
+      `${BACKEND_BASE_URL}/api/inbox/actions/${encodeURIComponent(actionId)}/delivery?version=${version}`,
+      { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(8000) }
+    );
+    return res.ok ? ((await res.json()) as Delivery) : null;
+  });
+}
+
 export async function approveInboxDraft(
   approvalId: string,
   choice: "d1" | "d2" | "d3" | "ok" | "edit" | "rej" = "d1",
@@ -319,8 +331,8 @@ export async function approveInboxDraft(
   replyToMessageId?: string,
   attachmentIds?: string[],
   sendMode?: "send" | "draft",
-  recipients?: { cc?: string[]; bcc?: string[] }
-): Promise<ApprovalDecideResponse & { ok?: boolean }> {
+  recipients?: SendRecipients
+): Promise<ApprovalDecideResponse & { ok?: boolean; delivered?: Delivery }> {
   try {
     const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/approvals/${approvalId}/decide`, {
       method: "POST",
@@ -334,6 +346,8 @@ export async function approveInboxDraft(
         reply_to_message_id: replyToMessageId || null,
         attachment_ids: attachmentIds ?? [],
         send_mode: sendMode || null,
+        to: recipients?.to ?? null,
+        shown_to: recipients?.shownTo ?? null,
         cc: recipients?.cc ?? [],
         bcc: recipients?.bcc ?? [],
       }),
@@ -343,7 +357,12 @@ export async function approveInboxDraft(
     if (res.ok) {
       const data = await res.json();
       const ok = data.status !== "rejected" && data.status !== "held";
-      return { ok, ...data };
+      if (!ok || !data.actionId || choice === "rej") return { ok, ...data };
+      const delivered = await readDelivery(data.actionId, data.draftVersion ?? 1);
+      if (delivered.state === "failed" || delivered.state === "blocked") {
+        return { ...data, ok: false, status: "rejected", message: delivered.reason ?? "Not sent.", delivered };
+      }
+      return { ok, ...data, delivered };
     }
     const errText = await res.text();
     console.error("Backend approval failed:", res.status, errText);
@@ -377,8 +396,8 @@ export async function sendThreadReply(
   replyToMessageId?: string,
   attachmentIds?: string[],
   sendMode?: "send" | "draft",
-  recipients?: { cc?: string[]; bcc?: string[] }
-): Promise<{ ok: boolean; status: string; deliveryMode?: "send" | "draft"; message: string }> {
+  recipients?: SendRecipients
+): Promise<{ ok: boolean; status: string; deliveryMode?: "send" | "draft"; message: string; delivered?: Delivery }> {
   try {
     const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/threads/${encodeURIComponent(caseId)}/reply`, {
       method: "POST",
@@ -392,6 +411,8 @@ export async function sendThreadReply(
         reply_to_message_id: replyToMessageId || null,
         attachment_ids: attachmentIds ?? [],
         send_mode: sendMode || null,
+        to: recipients?.to ?? null,
+        shown_to: recipients?.shownTo ?? null,
         cc: recipients?.cc ?? [],
         bcc: recipients?.bcc ?? [],
       }),
@@ -399,11 +420,17 @@ export async function sendThreadReply(
     });
     if (res.ok) {
       const data = await res.json();
+      const deliveryMode = data.deliveryMode || (sendMode === "draft" ? "draft" : "send");
+      const delivered = data.actionId ? await readDelivery(data.actionId, data.draftVersion ?? 1) : undefined;
+      if (delivered?.state === "failed" || delivered?.state === "blocked") {
+        return { ok: false, status: "rejected", message: delivered.reason ?? "Not sent.", delivered };
+      }
       return {
         ok: true,
         status: data.status || "approved",
-        deliveryMode: data.deliveryMode || (sendMode === "draft" ? "draft" : "send"),
+        deliveryMode,
         message: data.message || "Reply queued for sending.",
+        delivered,
       };
     }
     const errData = await res.json().catch(() => null);
@@ -1025,6 +1052,7 @@ export interface PreviewCardData {
   type: "draft_message" | "case_summary" | "data_table" | "tenant_lease" | "task_card" | "financial_item" | string;
   channel?: string;
   recipient?: string;
+  recipientsEditable?: boolean; // false: copy-ready to the owner, so no To/Cc to type
   unitLabel?: string;
   subject?: string | null;
   body?: string;

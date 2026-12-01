@@ -1,6 +1,7 @@
 /** What the inbox's Send button does with a draft. */
+import type { Delivery } from "./delivery";
 
-export type SendResult = { ok?: boolean; status: string; deliveryMode?: "send" | "draft"; message: string };
+export type SendResult = { ok?: boolean; status: string; deliveryMode?: "send" | "draft"; message: string; delivered?: Delivery };
 
 const ALREADY_DECIDED =
   "This draft was already decided or replaced. Nothing was sent. Reload the inbox to see the current state.";

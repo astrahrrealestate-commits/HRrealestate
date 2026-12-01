@@ -1,6 +1,9 @@
 """A reply in the tenant's Gmail thread: the thread's own mailbox, reply headers from the stored message."""
 
 import re
+from dataclasses import replace
+from functools import partial
+from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -8,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.contracts import Channel, Direction, DraftRequest
 from app.db.models import ActionRow, CaseLink, ChannelAccount, MessageRow, RawEvent
 from app.sender.errors import SendBlockedError
+from app.sender.gmail_target import copy_list, final_to, is_new_mail, new_mail_contact
 from app.sender.plan import Plan
 from app.sender.recipient import latest_inbound
 
@@ -53,22 +57,7 @@ def _draft_subject(action: ActionRow, msg: MessageRow) -> str:
     return subject if subject.lower().startswith("re:") else f"Re: {subject}".strip()
 
 
-def _email_tuple(action: ActionRow, key: str) -> tuple[str, ...]:
-    raw = (action.payload or {}).get(key) or ()
-    return tuple(str(x).strip() for x in raw if str(x).strip())
-
-
-def reply_plan(
-    session: Session,
-    msg: MessageRow,
-    to: str,
-    subject: str,
-    body: str,
-    key: str,
-    *,
-    cc: tuple[str, ...] = (),
-    bcc: tuple[str, ...] = (),
-) -> Plan:
+def reply_plan(session: Session, msg: MessageRow, to: str, subject: str, body: str, key: str) -> Plan:
     """A reply to `msg` in its thread, addressed to `to` (the caller decides who that may be, and the subject)."""
     if not msg.thread_ref:
         raise SendBlockedError("no Gmail thread on this case to draft a reply in")
@@ -77,7 +66,7 @@ def reply_plan(
         raise SendBlockedError("the mailbox this Gmail thread arrived in is not one of the company's accounts")
     rfc_id = msg.meta.get("message_id")
     refs = " ".join(r for r in (msg.meta.get("references"), rfc_id) if r) or None
-    draft = DraftRequest(key, msg.thread_ref, to, subject, body, in_reply_to=rfc_id, references=refs, cc=cc, bcc=bcc)
+    draft = DraftRequest(key, msg.thread_ref, to, subject, body, in_reply_to=rfc_id, references=refs)
     return Plan(Channel.gmail, to, draft=draft, mailbox=mailbox)
 
 
@@ -111,25 +100,55 @@ def assert_addressee(session: Session, action: ActionRow, latest: MessageRow) ->
         raise SendBlockedError("this case holds mail from several senders: sort it before drafting this reply")
 
 
-def gmail_draft(session: Session, action: ActionRow, body: str, key: str) -> Plan:
-    """Draft mode: a draft in the thread of the case's latest Gmail inbound. Harjot reviews and sends it himself."""
-    from dataclasses import replace
-    from uuid import UUID
-
-    msg = latest_inbound(session, action.company_id, action.case_id, Channel.gmail)
-    if msg is None or not msg.thread_ref:
-        raise SendBlockedError("no Gmail thread on this case to draft a reply in")
-    assert_addressee(session, action, msg)
-    plan = reply_plan(
-        session,
-        msg,
-        msg.sender_identity,
-        _draft_subject(action, msg),
-        body,
-        key,
-        cc=_email_tuple(action, "cc"),
-        bcc=_email_tuple(action, "bcc"),
+def new_mail_plan(session: Session, company_id: UUID, to: str, subject: str, body: str, key: str) -> Plan:
+    """A brand-new mail (no thread) from the company's first Gmail account."""
+    mailbox = session.scalar(
+        select(ChannelAccount.address)
+        .where(ChannelAccount.company_id == company_id, ChannelAccount.channel == Channel.gmail)
+        .order_by(ChannelAccount.created_at)
     )
-    raw_ids = (action.payload or {}).get("attachment_ids") or ()
-    att_ids = tuple(UUID(str(x)) for x in raw_ids if str(x))
-    return replace(plan, company_id=action.company_id, attachment_ids=att_ids) if att_ids else plan
+    if mailbox is None:
+        raise SendBlockedError("company has no Gmail mailbox configured to send from")
+    return Plan(Channel.gmail, to, draft=DraftRequest(key, "", to, subject, body), mailbox=mailbox)
+
+
+def email_plan(
+    session: Session, action: ActionRow, msg: MessageRow | None, to: str, subject: str, body: str, key: str
+) -> Plan:
+    """The reply to `msg`, or a new mail when there is none, with the owner's Cc/Bcc and attachments."""
+    if msg is None:
+        new_subject = str((action.payload or {}).get("subject") or "").strip()
+        plan = new_mail_plan(session, action.company_id, to, new_subject, body, key)
+    else:
+        plan = reply_plan(session, msg, to, subject, body, key)
+    if plan.draft is None:
+        raise SendBlockedError("nothing to deliver")
+    draft = replace(plan.draft, cc=copy_list(action, "cc"), bcc=copy_list(action, "bcc"))
+    return replace(plan, draft=draft, action_id=action.id, attachment_ids=attachment_ids(action),
+                   company_id=action.company_id)  # fmt: skip
+
+
+def attachment_ids(action: ActionRow) -> tuple[UUID, ...]:
+    out: list[UUID] = []
+    for item in (action.payload or {}).get("attachment_ids") or ():
+        try:
+            out.append(UUID(str(item)))
+        except ValueError:
+            continue
+    return tuple(out)
+
+
+def gmail_draft(session: Session, action: ActionRow, body: str, key: str) -> Plan:
+    """Draft mode: a Gmail draft Harjot reviews and sends himself. In the thread of the case's latest Gmail inbound,
+    or a new one for a brand-new mail."""
+    msg: MessageRow | None = None
+    if is_new_mail(action):
+        derive = partial(new_mail_contact, session, action)
+    else:
+        msg = latest_inbound(session, action.company_id, action.case_id, Channel.gmail)
+        if msg is None or not msg.thread_ref:
+            raise SendBlockedError("no Gmail thread on this case to draft a reply in")
+        assert_addressee(session, action, msg)
+        derive = partial(str, msg.sender_identity)
+    subject = _draft_subject(action, msg) if msg is not None else ""
+    return email_plan(session, action, msg, final_to(action, derive), subject, body, key)

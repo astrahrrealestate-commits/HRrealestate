@@ -555,6 +555,7 @@ def _resolve_draft_card(
                     type="draft_message",
                     channel=chan_str,
                     recipient=contractor_recipient,
+                    recipientsEditable=False,  # a copy-ready request to Harjot: he sends it himself
                     unitLabel=str(unit_label or "Portfolio Unit"),
                     subject=subj_str,
                     body=draft_body,
@@ -585,7 +586,10 @@ def _resolve_draft_card(
                 )
 
             # Strict reply_draft cards
-            resolved_recipient = payload.get("to") or payload.get("recipient")
+            # A typed To or a new mail's own address wins over what the case would suggest.
+            resolved_recipient = next(
+                (payload[k] for k in ("owner_to", "compose_to", "to", "recipient") if payload.get(k)), None
+            )
             channel = payload.get("channel", "whatsapp")
             resolved_thread_ref = None
 
@@ -595,7 +599,7 @@ def _resolve_draft_card(
                 )
                 if not resolved_recipient and recip_from_db:
                     resolved_recipient = recip_from_db
-                if resolved_channel:
+                if resolved_channel and not payload.get("compose"):
                     channel = resolved_channel
 
             variants = payload.get("body_variants") or []

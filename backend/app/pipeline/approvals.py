@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.contracts import ActionType, ButtonChoice, Urgency
+from app.contracts.action import OWNER_RECIPIENT_KEYS
 from app.core.errors import NotFoundError
 from app.db.enums import ActionStatus, ApprovalStatus, SendStatus, TaskPriority
 from app.db.models import ActionRevision, ActionRow, Approval, Send
@@ -213,7 +214,9 @@ def revise(
     """The revision path (owner edit, owner-requested redraft): `draft_version + 1` with new variants (channel and
     subject stay the action's own), an ActionRevision row keyed by `editor`, and a new pending approval.
     `persona` is the one a redraft was written in; an owner's own edit passes none, so the draft stops claiming one."""
-    payload: dict[str, Any] = {**action.payload, "body_variants": variants}
+    old_click = (*OWNER_RECIPIENT_KEYS, "send_mode")  # chosen for the old version, never carried to a new one
+    kept = {k: v for k, v in action.payload.items() if k not in old_click}
+    payload: dict[str, Any] = {**kept, "body_variants": variants}
     if commitments is not None:
         payload["commitments"] = commitments
     action.draft_version += 1

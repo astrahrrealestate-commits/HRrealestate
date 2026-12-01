@@ -17,6 +17,11 @@ the architectural invariants in [CLAUDE.md](../../CLAUDE.md). A **blocker** fail
   types himself in Chats is his own click (ADR 0013, next bullet). Only `app/sender/`
   imports send settings or outbound adapters; the sender re-checks approval status, `draft_version`, company pause,
   `outbound_mode`, the recipient (from the DB) and `sends.idempotency_key`.
+- Since ADR 0022 the signed-in owner may type an email's To, Cc and Bcc in the send dialog. They live on the action row
+  (`owner_to`, `cc`, `bcc`), only the click that first approves writes them, a new draft version drops them, and
+  `assert_tenant` re-reads and validates them before the claim. An untouched To is sent along as `shown_to` and a
+  different derived recipient sends nothing. No model output, message text or Super Agent tool may set any of these.
+  Known limit: "Send Live" (`send_mode=send`) overrides a company in draft mode.
 - A second send class exists since ADR 0013: an **owner-typed WhatsApp message** from the Chats page (his own click on
   text he typed). It needs no approval row, so its safety is the recipient and the gates, all in
   `app/sender/owner_chat.py`: recipient from the stored row's `thread_ref` (never a request or payload value), the

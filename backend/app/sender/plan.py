@@ -24,3 +24,4 @@ class Plan:
     company_id: UUID | None = None  # dashboard plans: whose owner feed (re-checked by `assert_allowed`)
     chat_message_id: UUID | None = None  # owner-typed chat send: the stored outbound row (`assert_chat` re-ives all)
     attachment_ids: tuple[UUID, ...] = ()  # company-owned attachment rows to include on delivery
+    action_id: UUID | None = None  # email plans: the action row `assert_tenant` reads the owner's recipients from

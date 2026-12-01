@@ -28,7 +28,9 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import WorkflowClient, get_engine, get_ingest_deps, get_storage, get_workflow_client
 from app.api.inbox import decide as inbox_decide
+from app.api.inbox.delivery import router as delivery_router
 from app.api.inbox.listing import GROUPS, ThreadQuery, list_threads, options, stats_counts
+from app.api.inbox.recipients import for_action, owner_recipients, require_unchanged, set_recipients
 from app.api.inbox.sender_of import thread_label
 from app.api.inbox.summary import headline_only
 from app.api.inbox.thread_batch import (
@@ -100,7 +102,11 @@ router = APIRouter(
     prefix="/api/inbox", tags=["inbox"], dependencies=[Depends(require_section("inbox", also_read=("dashboard",)))]
 )
 router.include_router(translate_router)
+router.include_router(delivery_router)
 log = get_logger(__name__)
+
+
+AddressField = Annotated[str, Field(max_length=320)]
 
 
 class ApprovalDecideRequest(BaseModel):
@@ -113,36 +119,10 @@ class ApprovalDecideRequest(BaseModel):
     )
     attachment_ids: list[str] = Field(default_factory=list, description="Optional uploaded attachment UUIDs")
     send_mode: str | None = Field(default=None, description="Optional explicit send mode: 'send' or 'draft'")
-    cc: list[str] = Field(default_factory=list, description="Optional Cc email addresses for Gmail")
-    bcc: list[str] = Field(default_factory=list, description="Optional Bcc email addresses for Gmail")
-
-
-_EMAIL_ADDR_RE = re.compile(r"^[^@\s<>\"']+@[^@\s<>\"']+\.[^@\s<>\"']+$")
-
-
-def _clean_email_list(raw: list[str], field_name: str) -> list[str]:
-    from email.utils import parseaddr
-
-    out: list[str] = []
-    seen: set[str] = set()
-    for item in raw:
-        for part in str(item).split(","):
-            s = part.strip()
-            if not s:
-                continue
-            if any(ord(ch) < 32 for ch in s):
-                raise HTTPException(status_code=422, detail=f"Invalid {field_name} address")
-            _, addr = parseaddr(s)
-            addr = addr.strip()
-            if not addr or not _EMAIL_ADDR_RE.fullmatch(addr):
-                raise HTTPException(status_code=422, detail=f"Invalid {field_name} address: {s}")
-            low = addr.lower()
-            if low not in seen:
-                seen.add(low)
-                out.append(addr)
-    if len(out) > 20:
-        raise HTTPException(status_code=422, detail=f"Too many {field_name} addresses (max 20)")
-    return out
+    to: str | None = Field(default=None, max_length=320, description="A typed To replacing the contact (Gmail only)")
+    shown_to: str | None = Field(default=None, max_length=320, description="The untouched To the dialog showed")
+    cc: list[AddressField] = Field(default_factory=list, max_length=20, description="Optional Cc addresses (Gmail)")
+    bcc: list[AddressField] = Field(default_factory=list, max_length=20, description="Optional Bcc addresses (Gmail)")
 
 
 # Rich default seeds so the frontend displays complete live data even before first email webhook arrives
@@ -1184,8 +1164,10 @@ class ThreadReplyRequest(BaseModel):
     confirm_suspicious: bool = False
     attachment_ids: list[str] = Field(default_factory=list)
     send_mode: str | None = Field(default=None, description="Optional explicit send mode: 'send' or 'draft'")
-    cc: list[str] = Field(default_factory=list, description="Optional Cc email addresses for Gmail")
-    bcc: list[str] = Field(default_factory=list, description="Optional Bcc email addresses for Gmail")
+    to: str | None = Field(default=None, max_length=320, description="A typed To replacing the contact (Gmail only)")
+    shown_to: str | None = Field(default=None, max_length=320, description="The untouched To the dialog showed")
+    cc: list[AddressField] = Field(default_factory=list, max_length=20, description="Optional Cc addresses (Gmail)")
+    bcc: list[AddressField] = Field(default_factory=list, max_length=20, description="Optional Bcc addresses (Gmail)")
 
 
 @router.post(
@@ -1246,16 +1228,15 @@ def send_thread_reply(
             raise HTTPException(status_code=409, detail="confirm_suspicious_required")
         quoted_id = _quoted_inbound(session, company_id, c_uuid, chosen_channel, req.reply_to_message_id)
         owned_atts = _owned_attachment_ids(session, company_id, req.attachment_ids)
-        cc_list = _clean_email_list(req.cc, "cc") if req.cc else []
-        bcc_list = _clean_email_list(req.bcc, "bcc") if req.bcc else []
+        typed = owner_recipients(req.to, req.cc, req.bcc, req.shown_to)
+        recipients = for_action(ActionType.reply_draft, chosen_channel.value, typed)
         payload: dict[str, Any] = {
             "kind": "reply_draft",
             "channel": chosen_channel.value,
             "body_variants": [body_text],
             **({"attachment_ids": owned_atts} if owned_atts else {}),
             **({"send_mode": req.send_mode} if req.send_mode in ("send", "draft") else {}),
-            **({"cc": cc_list} if cc_list else {}),
-            **({"bcc": bcc_list} if bcc_list else {}),
+            **recipients,
         }
         action = ActionRow(
             company_id=company_id,
@@ -1314,6 +1295,7 @@ def send_thread_reply(
         "status": "approved",
         "deliveryMode": "draft" if is_draft_only else "send",
         "actionId": str(action_id),
+        "draftVersion": 1,
         "decision": "execute",
         "message": (
             "Draft saved to Gmail." if is_draft_only else f"Reply queued for sending via {chosen_channel.value}."
@@ -1446,22 +1428,23 @@ def decide_approval(
             if early is not None:
                 return early
             owned_atts = _owned_attachment_ids(session, principal.company_id, req.attachment_ids)
-            cc_list = _clean_email_list(req.cc, "cc") if req.cc else []
-            bcc_list = _clean_email_list(req.bcc, "bcc") if req.bcc else []
+            typed = owner_recipients(req.to, req.cc, req.bcc, req.shown_to)
+            recipients = for_action(target.action.type, (target.action.payload or {}).get("channel"), typed)
+            first_decision = target.approval.status is ApprovalStatus.pending
+            if not first_decision and choice is not ButtonChoice.rej:
+                require_unchanged(target.action, recipients)
             if target.action is not None:
                 patch_payload: dict[str, Any] = {}
                 if owned_atts:
                     patch_payload["attachment_ids"] = owned_atts
-                if req.send_mode in ("send", "draft"):
-                    patch_payload["send_mode"] = req.send_mode
-                if cc_list:
-                    patch_payload["cc"] = cc_list
-                if bcc_list:
-                    patch_payload["bcc"] = bcc_list
                 if patch_payload:
                     target.action.payload = {**target.action.payload, **patch_payload}
             outcome = inbox_decide.decide(session, target, choice, req.edited_text, now)
             approved = outcome.decision is None or outcome.decision.kind == "execute"
+            if req.send_mode in ("send", "draft"):  # after an edit, which drops the old version's choice
+                target.action.payload = {**target.action.payload, "send_mode": req.send_mode}
+            if first_decision and approved and choice is not ButtonChoice.rej:
+                set_recipients(target.action, recipients)  # after an edit: a new draft version starts without any
             company = session.get(Company, principal.company_id)
             action_channel = (target.action.payload or {}).get("channel") if target.action else None
             is_gmail_reply = (
@@ -1500,6 +1483,9 @@ def decide_approval(
         "status": status_out,
         "deliveryMode": "draft" if is_draft_only else "send",
         "approvalId": approval_id,
+        # No id for a local action (nothing is delivered), so the dashboard does not wait for one.
+        "actionId": str(decision.action_id) if decision is not None and not outcome.local else None,
+        "draftVersion": decision.draft_version if decision is not None else None,
         "gmailDraftId": None,
         "gmailMessageId": None,
         "whatsappMessageId": None,

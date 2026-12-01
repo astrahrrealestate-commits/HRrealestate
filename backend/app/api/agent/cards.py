@@ -61,6 +61,7 @@ class PreviewCardData(BaseModel):
     )
     channel: str | None = Field(default=None, description="whatsapp | gmail | internal")
     recipient: str = Field(default="", description="Recipient phone or email")
+    recipientsEditable: bool = Field(default=True, description="False: To/Cc cannot be typed (not an email reply)")
     unitLabel: str = Field(default="", description="Target property/unit address")
     subject: str | None = None
     body: str = Field(default="", description="The drafted text content")

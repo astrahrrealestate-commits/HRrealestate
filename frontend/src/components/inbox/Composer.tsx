@@ -1,5 +1,6 @@
 "use client";
 
+import type { SendRecipients } from "@/lib/emailRecipients";
 import React, { useState, useEffect, useRef } from "react";
 import { Check, RotateCcw, Send, ArrowRight, ChevronDown, SlidersHorizontal, MessageSquare, Mail, Maximize2, X, ExternalLink, Loader2, UserCheck, Mic, MicOff, Languages, Sparkles, Paperclip, FileText } from "lucide-react";
 import Link from "next/link";
@@ -67,11 +68,11 @@ export interface ComposerProps {
   isReply?: boolean;
   replyingTo?: { id: string; text: string; sender: string } | null;
   onClearReplyingTo?: () => void;
-  onAcceptAndSend?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[], sendMode?: "send" | "draft", recipients?: { cc?: string[]; bcc?: string[] }) => void | Promise<boolean | "draft_saved" | void>;
+  onAcceptAndSend?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[], sendMode?: "send" | "draft", recipients?: SendRecipients) => void | Promise<boolean | "draft_saved" | "unconfirmed" | void>;
   onReject?: () => void;
   /** False (e.g. the thread is still refreshing) stops a send or reject before any text is cleared. */
   canSend?: () => boolean;
-  onSendManualReply?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[], sendMode?: "send" | "draft", recipients?: { cc?: string[]; bcc?: string[] }) => void | Promise<boolean | "draft_saved" | void>;
+  onSendManualReply?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[], sendMode?: "send" | "draft", recipients?: SendRecipients) => void | Promise<boolean | "draft_saved" | "unconfirmed" | void>;
   onEnhanced?: () => void;
   onUndo?: () => void;
   isSent?: boolean;
@@ -615,7 +616,7 @@ export function Composer({
 
   const handleConfirmSend = async (
     sendMode: "send" | "draft" = "send",
-    recipients?: { cc?: string[]; bcc?: string[] }
+    recipients?: SendRecipients
   ) => {
     if (!pendingConfirm) return;
     const { mode, text, channel: targetChannel, replyId, attachmentIds } = pendingConfirm;
@@ -627,9 +628,11 @@ export function Composer({
         return;
       }
       forgetTyped();
+      if (threadKeyRef.current !== key) return; // he opened another thread meanwhile: leave its box alone
       setExpandedDraftThreadKey(null);
       setIsMobileEnOpen(false);
       setAttachments([]);
+      if (result === "unconfirmed") return; // cleared so it is not sent twice, but never shown as sent
       setIsSent(true);
       setUndoSeconds(30);
     } else if (mode === "manual" && onSendManualReply) {
@@ -638,11 +641,13 @@ export function Composer({
         return;
       }
       forgetTyped();
+      if (threadKeyRef.current !== key) return;
       setAttachments([]);
       setContent("");
       if (onClearReplyingTo) {
         onClearReplyingTo();
       }
+      if (result === "unconfirmed") return;
       setIsSent(true);
       setUndoSeconds(30);
     }
@@ -1835,6 +1840,7 @@ export function Composer({
             ? `${recipientName}${recipientEmail || recipientPhone ? ` (${recipientEmail || recipientPhone})` : ""}`
             : recipientEmail || recipientPhone
         }
+        toAddress={recipientEmail ?? ""}
         subject={subject}
         body={pendingConfirm?.text ?? ""}
         attachmentCount={pendingConfirm?.attachmentIds.length ?? 0}

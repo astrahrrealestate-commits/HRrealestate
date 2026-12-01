@@ -1,5 +1,7 @@
 "use client";
 
+import { sendOutcome } from "@/lib/delivery";
+import type { SendRecipients } from "@/lib/emailRecipients";
 import { approveOrReply } from "@/lib/approveDraft";
 import React, { useState, useMemo, useEffect, useCallback, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -429,8 +431,8 @@ function InboxContent() {
     forceManualReply = false,
     attachmentIds?: string[],
     sendMode?: "send" | "draft",
-    recipients?: { cc?: string[]; bcc?: string[] }
-  ): Promise<boolean | "draft_saved"> => {
+    recipients?: SendRecipients
+  ): Promise<boolean | "draft_saved" | "unconfirmed"> => {
     if (notYetFresh()) return false;
     const targetThread = threads.find((t) => t.id === threadId);
     const caseId = targetThread?.caseId || targetThread?.id || threadId;
@@ -455,23 +457,20 @@ function InboxContent() {
       reply: () => sendThreadReply(caseId, draftText, outboundChannel, effectiveMsg?.id, attachmentIds, sendMode, recipients),
     });
 
-    if (!result.ok || result.status === "rejected" || result.status === "held") {
-      showToast(result.message || "Could not send reply.");
+    const outcome = sendOutcome(result);
+    if (outcome.kind === "refused") {
+      showToast(outcome.message);
       return false;
     }
-
-    const isDraftSaved =
-      sendMode === "draft" ||
-      result.status === "draft_saved" ||
-      result.deliveryMode === "draft";
-
-    if (isDraftSaved) {
+    if (outcome.kind === "draft_saved") {
       showToast("Draft saved to Gmail. Not sent yet.");
       return "draft_saved";
     }
-
-    if (outboundChannel === "gmail") {
-      showToast("Email dispatched live to recipient.");
+    if (outcome.kind !== "sent") {
+      // Not confirmed: no outgoing bubble, and the used draft goes so it is not approved again.
+      setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, draftProposal: undefined } : t)));
+      showToast(outcome.message);
+      return "unconfirmed";
     }
 
     const replyToObj = effectiveMsg
@@ -509,7 +508,7 @@ function InboxContent() {
           : t
       )
     );
-    showToast(result.message || `Reply queued via ${outboundChannel}`);
+    showToast(outcome.message);
     return true;
   };
 

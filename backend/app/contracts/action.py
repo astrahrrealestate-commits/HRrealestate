@@ -28,6 +28,10 @@ class ActionType(StrEnum):
     calendar_event = "calendar_event"
 
 
+# Stored on an action by the owner's own send click only (ADR 0022), never part of the model's schema.
+OWNER_RECIPIENT_KEYS = ("owner_to", "cc", "bcc", "shown_to")
+
+
 class ReplyDraftPayload(Contract):
     kind: Literal["reply_draft"]
     channel: Channel

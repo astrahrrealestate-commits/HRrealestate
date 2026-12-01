@@ -17,11 +17,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.contracts import ActionType, Category, Channel, Direction, PlanStep, ReplyDraftPayload, Urgency
-from app.db.enums import ActionStatus, ApprovalStatus
+from app.db.enums import ActionStatus, ApprovalStatus, PersonKind
 from app.db.models import (
     ActionRow,
     Approval,
-    Case,
     CaseLink,
     ChannelIdentity,
     MessageRow,
@@ -398,35 +397,36 @@ def show_drafts(ctx: Ctx, step: PlanStep) -> StepResult:
     return failed(step, NOTHING_TO_REPLY)
 
 
+def _says(words: str, name: str) -> bool:
+    """The full name as whole words ("Jan" is not named by "January")."""
+    return re.search(rf"(?<!\w){re.escape(name.casefold())}(?!\w)", words.casefold()) is not None
+
+
+def _named_contact(session: Session, company_id: UUID, words: str) -> Person | None:
+    """The one saved contact the owner's own words name; None when nobody or several. Never the planner's case, and
+    never an `other` person (those carry whatever name an inbound sender chose). An `other` person still counts as
+    competition, so naming one never falls back to somebody who only shares a first name."""
+    ids = [e.id for e in concierge_entities.resolve_entities(session, company_id, words, limit=20).people]
+    found = session.scalars(select(Person).where(Person.company_id == company_id, Person.id.in_(ids))).all()
+    full = [p for p in found if _says(words, p.display_name)]
+    matches = full or found
+    return matches[0] if len(matches) == 1 and matches[0].kind != PersonKind.other else None
+
+
+def _ask(step: PlanStep, question: str, **data: Any) -> StepResult:
+    return StepResult(step.intent, True, question, {"needs_recipient": True, **data}, None)
+
+
 def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
     """Draft a brand-new outbound email to a directory contact even when no inbound mail exists yet."""
-    query = (ctx.question or step.text or "").strip()
-    if not query:
+    words = (ctx.question or "").strip()
+    if not words:
         return failed(step, NEED_DETAIL)
-    guidance = guidance_for(query)
+    guidance = guidance_for(words)
     with Session(ctx.engine) as session, session.begin():
-        person: Person | None = None
-        target_case_id = step.case_id
-        if target_case_id is not None:
-            case = session.scalar(select(Case).where(Case.company_id == ctx.company_id, Case.id == target_case_id))
-            if case and case.primary_person_id:
-                person = session.scalar(
-                    select(Person).where(Person.company_id == ctx.company_id, Person.id == case.primary_person_id)
-                )
+        person = _named_contact(session, ctx.company_id, words)
         if person is None:
-            ents = concierge_entities.resolve_entities(session, ctx.company_id, query, limit=3)
-            if ents.people:
-                person = session.scalar(
-                    select(Person).where(Person.company_id == ctx.company_id, Person.id == ents.people[0].id)
-                )
-        if person is None:
-            return StepResult(
-                step.intent,
-                True,
-                "Who should this email go to, and what is their email address? Share the recipient and details.",
-                {"needs_recipient": True},
-                None,
-            )
+            return _ask(step, "Who should this email go to? Name one saved contact, with their full name.")
         email_addr = session.scalar(
             select(ChannelIdentity.identity)
             .where(
@@ -435,29 +435,18 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
                 ChannelIdentity.channel == Channel.gmail,
                 ChannelIdentity.valid_to.is_(None),
             )
+            .order_by(ChannelIdentity.created_at.desc(), ChannelIdentity.id.desc())
             .limit(1)
         )
         if not email_addr:
-            return StepResult(
-                step.intent,
-                True,
-                f"I found {person.display_name} in your contacts, but there is no email address on file for them. "
-                "Share their email address to compose this mail.",
-                {"needs_recipient": True, "person_id": str(person.id)},
-                None,
-            )
-        if target_case_id is None:
-            target_case_id = case_repo.create_case(
-                session,
-                ctx.company_id,
-                person.id,
-                Category.administration,
-                Urgency.normal,
-            )
+            missing = f"I found {person.display_name} in your contacts, but there is no email address on file for them."
+            return _ask(step, f"{missing} Add it to their contact, then ask again.", person_id=str(person.id))
+        # Always its own case: attached to an older thread it would be shown there as that thread's reply.
+        case_id = case_repo.create_case(session, ctx.company_id, person.id, Category.administration, Urgency.normal)
         first_name = (person.display_name or "there").split()[0]
         recipient_name = person.display_name
         subject = f"HR Real Estate — {recipient_name}"
-        note = (guidance.text or query)[:350]
+        note = (guidance.text or words)[:350]
         body_1 = f"Beste {first_name},\n\n{note}\n\nGroet,\n\nHarjot Singh"
         body_2 = f"Hi {first_name},\n\n{note}\n\nBest regards,\n\nHarjot Singh"
         payload = ReplyDraftPayload(
@@ -469,10 +458,11 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
         )
         action = ActionRow(
             company_id=ctx.company_id,
-            case_id=target_case_id,
+            case_id=case_id,
             type=ActionType.reply_draft,
             status=ActionStatus.pending_approval,
-            payload=payload.model_dump(mode="json"),
+            # `compose`: a new mail, not a reply. `compose_to` is the directory's address, never model or typed text.
+            payload={**payload.model_dump(mode="json"), "compose": True, "compose_to": email_addr},
             rationale="Owner-initiated compose mail via Super Agent.",
             draft_version=1,
             prompt_version="compose/v1",
@@ -486,7 +476,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
     views = draft_views([body_1, body_2], note)
     data = {
         "approval_ids": [str(approval_id)],
-        "case_id": str(target_case_id),
+        "case_id": str(case_id),
         "draft_version": 1,
         "drafts": views,
         "details_removed": guidance.redacted,
