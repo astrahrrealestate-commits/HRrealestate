@@ -109,3 +109,24 @@ def test_asking_with_someone_elses_thread_id_starts_a_new_thread_and_leaves_thei
     assert r.json()["conversation_id"] not in ("", str(target))
     with Session(threads.engine) as s:
         assert len(s.scalars(select(AgentTurn).where(AgentTurn.conversation_id == target)).all()) == before
+
+
+def test_an_old_chat_replays_its_web_sources_with_a_trust_label(threads: Threads) -> None:
+    """A chat stored before sources were labelled shows each web page labelled from its host, never all as official."""
+    with Session(threads.engine) as s:
+        turn = s.scalars(select(AgentTurn).where(AgentTurn.conversation_id == threads.mine)).one()
+        turn.results = {
+            "sources": [
+                {"kind": "web", "ref": "https://wetten.overheid.nl/BWBR0005290", "label": "BW 7 (wetten.overheid.nl)"},
+                {"kind": "web", "ref": "https://blog.example/huur", "label": "Blog"},
+                {"kind": "message", "ref": "m1", "label": "Anna"},
+            ]
+        }
+        s.commit()
+    body = threads.client.get(f"/api/agent/conversations/{threads.mine}").json()
+    shown = {src["ref"]: src["trust"] for t in body["turns"] for src in t["sources"]}
+    assert shown == {
+        "https://wetten.overheid.nl/BWBR0005290": "official",
+        "https://blog.example/huur": "unverified",
+        "m1": None,
+    }

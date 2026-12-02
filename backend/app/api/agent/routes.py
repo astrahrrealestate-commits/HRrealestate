@@ -44,6 +44,7 @@ from app.api.agent.intent_responses import (
 )
 from app.api.agent.property_scope import property_scope
 from app.api.agent.steps import asks_for_clarification, display_steps
+from app.api.agent.unit_label import case_unit_label
 from app.api.deps import get_engine, get_settings_dep
 from app.api.v1.access import require_agent
 from app.api.v1.auth import Principal, require_session
@@ -100,6 +101,7 @@ from app.pipeline.page_facts import facts_text, resolve_page_facts
 from app.pipeline.rag import search_hybrid
 from app.superagent.chat import chat_answer
 from app.superagent.research import ResearchResult, run_research
+from app.superagent.source_trust import with_trust
 from app.superagent.turn import make_researcher
 from app.tools.query_agent.agent import sanitize_rows_for_display
 
@@ -492,8 +494,7 @@ def _resolve_draft_card(
 
             payload = act.payload
             target_case = session.get(Case, act.case_id) if act.case_id else None
-            unit = session.get(Unit, target_case.unit_id) if target_case and target_case.unit_id else None
-            unit_label = unit.address if unit else "Portfolio Unit"
+            unit_label = case_unit_label(session, target_case, datetime.now(UTC).date())
             case_id_str = str(act.case_id) if act.case_id else None
             action_id_str = str(act.id)
             appr_status_str = appr.status.value if hasattr(appr.status, "value") else str(appr.status)
@@ -533,7 +534,10 @@ def _resolve_draft_card(
                 case_topic = (
                     target_case.summary.split(".")[0][:60] if target_case and target_case.summary else "Maintenance"
                 )
-                subj_str = str(act.payload.get("subject") or f"Work Order: {case_topic} — {unit_label}")
+                subj_str = str(
+                    act.payload.get("subject")
+                    or (f"Work Order: {case_topic} — {unit_label}" if unit_label else f"Work Order: {case_topic}")
+                )
                 variants = act.payload.get("body_variants") or []
                 extracted_body = variants[0] if variants else (act.payload.get("text") or "")
                 draft_body = extracted_body.strip()
@@ -556,7 +560,7 @@ def _resolve_draft_card(
                     channel=chan_str,
                     recipient=contractor_recipient,
                     recipientsEditable=False,  # a copy-ready request to Harjot: he sends it himself
-                    unitLabel=str(unit_label or "Portfolio Unit"),
+                    unitLabel=unit_label,
                     subject=subj_str,
                     body=draft_body,
                     variants=card_variants,
@@ -576,7 +580,7 @@ def _resolve_draft_card(
                     type="notice",
                     badgeLabel="NOTICE",
                     badgeColor="amber",
-                    unitLabel=unit_label or "Portfolio Unit",
+                    unitLabel=unit_label,
                     title="Draft Generation Notice",
                     body=notice_text,
                     actionId=action_id_str,
@@ -640,7 +644,7 @@ def _resolve_draft_card(
                 type="draft_message",
                 channel=chan_str,
                 recipient=str(resolved_recipient or ""),
-                unitLabel=str(unit_label or "Portfolio Unit"),
+                unitLabel=unit_label,
                 subject=str(payload.get("subject")) if payload.get("subject") else None,
                 body=draft_body,
                 variants=card_variants,
@@ -1316,7 +1320,7 @@ def _build_query_preview_card(
     ):
         row = display_rows[0]
         tenant_name = str(row.get("Tenant") or row.get("Name") or "Tenant")
-        unit_lbl = str(row.get("Property") or row.get("Unit") or "Portfolio Unit")
+        unit_lbl = str(row.get("Property") or row.get("Unit") or "")
         lease_start = str(row.get("Lease Start") or "")
         lease_end = str(row.get("Lease End") or "")
         status_val = str(row.get("Status") or "Active")
@@ -2638,7 +2642,7 @@ def ask_agent(
                         log.warning("api.superagent.case_contractor_lookup_failed", error=type(cont_err).__name__)
 
                 lbl_parts = [p.strip() for p in (b.label or "").split("·") if p.strip()]
-                unit_lbl = lbl_parts[1] if len(lbl_parts) > 1 else (b.label or "Portfolio Unit")
+                unit_lbl = lbl_parts[1] if len(lbl_parts) > 1 else (b.label or "")
                 is_emergency = (b.urgency or "").lower() in ("emergency", "high")
                 title_prefix = f"Ticket #{cid_short}" if is_maint_case else f"Case #{cid_short}"
 
@@ -2714,8 +2718,7 @@ def ask_agent(
                 for q_row in quote_rows:
                     q_person = session.get(Person, q_row.person_id) if q_row.person_id else None
                     q_case = session.get(Case, q_row.case_id) if q_row.case_id else None
-                    q_unit = session.get(Unit, q_case.unit_id) if q_case and q_case.unit_id else None
-                    q_unit_lbl = (q_unit.address or q_unit.label) if q_unit else "Portfolio Unit"
+                    q_unit_lbl = case_unit_label(session, q_case, datetime.now(UTC).date())
                     q_vendor = q_person.display_name if q_person else "Contractor Quote"
                     q_amount = f"{q_row.currency} {q_row.total:,.2f}" if q_row.total is not None else None
                     preview_cards_list.append(
@@ -2987,7 +2990,7 @@ def get_conversation_detail(
                     cards=[AssistantCardData.model_validate(card_it) for card_it in cards_raw] if cards_raw else [],
                     actions=[ActionButtonData.model_validate(act_it) for act_it in actions_raw] if actions_raw else [],
                     suggestedPrompts=prompts_raw,
-                    sources=[Source.model_validate(s) for s in sources_raw if s],
+                    sources=with_trust([Source.model_validate(s) for s in sources_raw if s]),
                 )
             )
 

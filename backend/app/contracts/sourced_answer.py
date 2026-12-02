@@ -8,6 +8,7 @@ from pydantic import Field
 from app.contracts.common import Contract
 
 SourceKind = Literal["message", "document", "web", "data"]
+SourceTrust = Literal["official", "reference", "unverified"]
 MAX_SOURCES = 12
 
 
@@ -16,6 +17,7 @@ class Source(Contract):
     ref: str  # a row id, or the URL of a fetched page
     label: str
     href: str | None = None  # where the chip opens, built by the server (`superagent.source_links`), never the model
+    trust: SourceTrust | None = None  # a web page only: how far it can be trusted, from its host (`source_trust`)
 
 
 class SourcedAnswer(Contract):

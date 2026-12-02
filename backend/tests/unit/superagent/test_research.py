@@ -16,6 +16,7 @@ from pydantic_ai.usage import RunUsage
 from app.core.errors import BudgetExceededError
 from app.core.settings import Settings
 from app.superagent import lookups, research
+from app.superagent.source_trust import web_trust
 
 
 def _settings(model: str = "google-gla:gemini-2.5-flash") -> Settings:
@@ -23,7 +24,12 @@ def _settings(model: str = "google-gla:gemini-2.5-flash") -> Settings:
     return Settings(database_url="postgresql+psycopg://u:p@localhost:1/db", llm_model=model, _env_file=None)  # type: ignore[call-arg]
 
 
-def _scripted(calls: list[tuple[str, dict[str, Any]]], final: str, seen: dict[str, Any] | None = None) -> FunctionModel:
+def _scripted(
+    calls: list[tuple[str, dict[str, Any]]],
+    final: str,
+    seen: dict[str, Any] | None = None,
+    cite: list[str] | None = None,
+) -> FunctionModel:
     """Asks for each tool in turn, then answers with `final` once every call has returned."""
 
     def model(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
@@ -36,7 +42,7 @@ def _scripted(calls: list[tuple[str, dict[str, Any]]], final: str, seen: dict[st
         if returned < len(calls):
             name, args = calls[returned]
             return ModelResponse(parts=[ToolCallPart(name, args)])
-        answer = {"answer": final, "sources": ["q1"], "found": True}  # q1: the database lookup, if one ran
+        answer = {"answer": final, "sources": cite or ["q1"], "found": True}  # q1: the database lookup, if one ran
         return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, answer)])
 
     return FunctionModel(model)
@@ -277,3 +283,63 @@ def test_the_late_usage_of_a_run_is_written_to_its_row(monkeypatch: pytest.Monke
     usage = RunUsage(input_tokens=10, output_tokens=5, cache_read_tokens=4)
     research_run.record_late_usage(MagicMock(), uuid4(), usage, Decimal("0.05"))
     assert (row.tokens_in, row.tokens_out, row.tokens_cached, row.cost_usd) == (10, 5, 4, Decimal("0.05"))
+
+
+def _web_run(rows: list[Any], monkeypatch: pytest.MonkeyPatch, urls: list[str]) -> research.ResearchResult | None:
+    def web(deps: Any, query: str, *, topic: str = "general") -> tuple[str, int]:
+        for url in urls:
+            deps.sources.add("web", url, url)
+        return "pages", len(urls)
+
+    monkeypatch.setattr(research, "_web", web)
+    monkeypatch.setattr(  # the real labelling, without the database lookup of mail and document links
+        research,
+        "with_links",
+        lambda _e, _c, sources: tuple(
+            s.model_copy(update={"trust": web_trust(s.ref)}) if s.kind == "web" else s for s in sources
+        ),
+    )
+    model = _scripted(
+        [("search_web", {"query": "opzegtermijn", "topic": "legal"})], "De opzegtermijn is drie maanden.", cite=["w1"]
+    )
+    return _run(model, monkeypatch)
+
+
+def test_a_web_answer_says_which_sources_are_official_and_to_check_them(
+    rows: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = _web_run(rows, monkeypatch, ["https://wetten.overheid.nl/BWBR0005290", "https://blog.example/huur"])
+    assert result is not None
+    assert result.answer.startswith("De opzegtermijn is drie maanden.")
+    assert "Found online: 1 official, 1 unverified." in result.answer
+    assert "Check the source before you rely on it." in result.answer
+    assert {s.ref: s.trust for s in result.sources} == {
+        "https://wetten.overheid.nl/BWBR0005290": "official",
+        "https://blog.example/huur": "unverified",
+    }
+
+
+def test_an_answer_without_web_sources_gets_no_web_notice(rows: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    result = _run(_scripted([("query_database", {"question": "vacant"})], "Two vacant."), monkeypatch)
+    assert result is not None
+    assert "Found online" not in result.answer
+
+
+def test_the_model_sees_each_pages_trust_label(monkeypatch: pytest.MonkeyPatch) -> None:
+    hit = MagicMock(url="https://www.huurcommissie.nl/x", title="Huurverhoging", text="3 procent")
+    client = MagicMock()
+    client.search.return_value = [hit]
+    monkeypatch.setattr(lookups, "search_client", lambda *a, **k: client)
+    deps = MagicMock()
+    deps.sources.add.return_value = "w1"
+    deps.embedder = None
+    text, pages = lookups.web(deps, "huurverhoging 2026", topic="legal")
+    assert pages == 1
+    assert "[w1] (official source) Huurverhoging" in text
+
+
+def test_the_research_rules_ask_for_options_and_name_the_source_kinds() -> None:
+    rules = research.RESEARCH_RULES
+    assert "options" in rules
+    assert "official source" in rules
+    assert "unverified" in rules

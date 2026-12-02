@@ -662,3 +662,22 @@ Open:
   for it and need a staging timing check; Astra still answers "cannot know" on overdue rent (Exact Online is not
   connected, by design); prompt v17/v18 not touched (needs the real-model eval); `estateos-reviewer` and
   `estateos-security` not yet run
+
+### 2026-12-02 Briefing about today, no placeholder unit, labelled web sources (Astra advice, part 1)
+- Briefing: the daily briefing used to list every pending approval and open urgent case ("373 decisions"). It is now
+  about the last 24 hours: new decisions, new urgent matters, follow-ups due, BRIXX items, and the older backlog as
+  one "Backlog" section with a link to Needs you. The weekly briefing is about 7 days (opened, resolved, decided, still
+  urgent, overdue replies, backlog). Wording is pure (`api/dashboard/briefing_text.py`); sections carry an optional `href`
+- Draft cards: the unit comes from the case, else the main person's lease in force, else nothing
+  (`api/agent/unit_label.py`); the "Portfolio Unit" placeholder is gone from draft cards and work-order subjects
+- Astra advice, part 1: every web page a researched answer cites carries `trust` (official: government, court, legal
+  body; reference: market or trade site; unverified: anything else), decided from the page's host in code
+  (`superagent/source_trust.py`, look-alike hosts are unverified). The model sees the tag on each page, the research
+  rules ask for options with trade-offs and market figures compared with our own, the answer ends with a fixed
+  "Found online: 1 official, 1 unverified. ... Check the source before you rely on it." note, and the chat lists each
+  web source with its tag. Chats stored before labels existed are labelled from the host when replayed
+- Tests: `test_briefing_text.py` (6), briefing integration (+2, 3 updated to the new meaning), `test_agent_unit_label.py`
+  (4), `test_source_trust.py` (23), `test_research.py` (+4), conversation replay (+1), `sources.test.ts` (+5)
+- Open: no browser check; the research prompt wording (options, source kinds) needs a real-model check; Astra's chat
+  summaries need a concierge prompt version plus eval; the draft card's responsive layout needs a visual pass;
+  "draft from our chat" (part 2) is not built and needs an ADR

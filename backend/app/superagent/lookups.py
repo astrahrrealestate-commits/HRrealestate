@@ -26,6 +26,7 @@ from app.pipeline.document_search import DocFilter, metadata_hits
 from app.pipeline.draft_research import FINANCE_DOMAINS, LEGAL_DOMAINS, MAINTENANCE_DOMAINS, MARKET_DOMAINS
 from app.pipeline.rag import RERANK_TOP, retrieve_context
 from app.superagent.research_base import LOOKUP_FAILED, MAX_HITS, SNIPPET_CHARS, SuperAgentDeps
+from app.superagent.source_trust import web_trust
 from app.tools.message_rag.rerank import best_lines, best_part, rerank_hits
 from app.tools.message_rag.search import search_messages
 from app.tools.query_agent.agent import run_query_agent
@@ -265,5 +266,7 @@ def web(deps: SuperAgentDeps, query: str, *, topic: str = "general") -> tuple[st
     for hit in hits[:MAX_WEB_PAGES]:
         host = urlsplit(hit.url).hostname or ""
         ref = deps.sources.add("web", hit.url, one_line(f"{hit.title or host} ({host})", 120))
-        lines.append(f"[{ref}] {one_line(hit.title, 120)} ({hit.url}): {snippet(hit.text, query, deps.embedder)}")
+        trust = web_trust(hit.url)  # the model is told how far each page can be trusted, by its host
+        found = snippet(hit.text, query, deps.embedder)
+        lines.append(f"[{ref}] ({trust} source) {one_line(hit.title, 120)} ({hit.url}): {found}")
     return "\n".join(lines), len(lines)

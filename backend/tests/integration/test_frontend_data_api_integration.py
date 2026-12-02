@@ -197,10 +197,30 @@ def test_dashboard_logs_list_this_companys_sent_replies_newest_first(portfolio: 
 def test_the_briefing_states_only_what_the_database_holds(portfolio: Portfolio) -> None:
     data = portfolio.client.get("/api/dashboard/briefing").json()
     text = str(data)
-    assert "2 matters need attention" in text  # the emergency case and the seeded high-urgency inbox case
-    assert "1 draft awaiting your review" in text
+    assert "2 new urgent matters" in text  # the emergency case and the seeded high-urgency inbox case
+    assert "1 new decision" in text
     for invented in ("94.5", "120.400", "Keizersgracht", "Pieter Floriszstraat", "FastFix"):
         assert invented not in text
+
+
+def test_the_daily_briefing_is_about_today_and_keeps_the_backlog_to_one_line(portfolio: Portfolio) -> None:
+    with Session(portfolio.engine) as s:
+        waiting = s.scalars(select(ActionRow).where(ActionRow.company_id == portfolio.company)).one()
+        waiting.created_at = datetime.now(UTC) - timedelta(days=3)  # the draft is old: it is backlog, not today
+        s.commit()
+    data = portfolio.client.get("/api/dashboard/briefing").json()
+    assert data["summarySentence"] == "Nothing new today; 1 older decision is waiting."
+    assert not [sec for sec in data["sections"] if sec["category"] == "Needs Your Call"]
+    [backlog] = [sec for sec in data["sections"] if sec["category"] == "Backlog"]
+    assert backlog["headline"] == "1 older decision still waiting"
+    assert backlog["href"] == "/inbox?tab=needs_you"
+
+
+def test_the_weekly_briefing_is_about_the_week(portfolio: Portfolio) -> None:
+    data = portfolio.client.get("/api/dashboard/briefing?kind=weekly").json()
+    assert data["headline"].startswith("This week: ")
+    assert "1 decision in the backlog" in data["executiveSummary"]
+    assert not [sec for sec in data["sections"] if sec["category"] == "Needs Your Call"]
 
 
 def test_the_briefing_counts_threads_waiting_for_him_not_approval_rows(portfolio: Portfolio) -> None:
@@ -233,8 +253,8 @@ def test_the_briefing_counts_threads_waiting_for_him_not_approval_rows(portfolio
     needs_you = portfolio.client.get("/api/inbox/stats").json()["needsYouCount"]
 
     assert needs_you == 2  # the seeded thread and the redrafted one
-    assert data["summarySentence"] == "1 decision waiting on you."
-    assert "1 draft awaiting your review" in data["headline"]
+    assert data["summarySentence"] == "1 new decision today."
+    assert "1 new decision" in data["headline"]
 
 
 # ============================================================================
@@ -557,7 +577,7 @@ def test_brixx_tickets_reach_the_pulse_the_attention_list_and_the_briefing(portf
     assert [i["title"] for i in attention["items"]] == ["Lekkage keuken", "Deurbel"]  # urgent first
     assert {i["source"] for i in attention["items"]} == {"brixx"}
     briefing = str(portfolio.client.get("/api/dashboard/briefing").json())
-    assert "3 matters need attention" in briefing  # the two seeded cases and the urgent BRIXX ticket
+    assert "3 new urgent matters" in briefing  # the two seeded cases and the urgent BRIXX ticket
     assert "Open BRIXX tickets" in briefing
     assert portfolio.client.get("/api/dashboard/attention?limit=1").json()["total"] == 2
 

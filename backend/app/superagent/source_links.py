@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.contracts.sourced_answer import Source
 from app.db.models import CaseLink, DocumentRow
 from app.pipeline.document_search import DRIVE_URL
+from app.superagent.source_trust import web_trust
 
 
 def _ids(sources: Sequence[Source], kind: str) -> list[UUID]:
@@ -43,7 +44,7 @@ def _hrefs(session: Session, company_id: UUID, sources: Sequence[Source]) -> dic
 
 
 def with_links(engine: Engine, company_id: UUID, sources: Sequence[Source]) -> tuple[Source, ...]:
-    """The sources with `href` set where the server knows a place to open them."""
+    """The sources with `href` set where the server knows a place to open them, and a web page's `trust`."""
     if not sources:
         return ()
     with Session(engine) as session:
@@ -51,5 +52,8 @@ def with_links(engine: Engine, company_id: UUID, sources: Sequence[Source]) -> t
     out = []
     for source in sources:
         href = source.ref if source.kind == "web" and source.ref.startswith("https://") else None
-        out.append(source.model_copy(update={"href": links.get(f"{source.kind}:{source.ref}", href)}))
+        update: dict[str, object] = {"href": links.get(f"{source.kind}:{source.ref}", href)}
+        if source.kind == "web":
+            update["trust"] = web_trust(source.ref)
+        out.append(source.model_copy(update=update))
     return tuple(out)

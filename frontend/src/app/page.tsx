@@ -40,6 +40,7 @@ interface BriefingPayload {
     details: string;
     urgency: string;
     threadId?: string | null;
+    href?: string | null;
     actionLabel?: string | null;
   }>;
 }
@@ -368,9 +369,9 @@ export default function TodayPage() {
                             </p>
                           </div>
 
-                          {sec.threadId && (
+                          {(sec.threadId || sec.href) && (
                             <Link
-                              href={`/inbox?thread=${sec.threadId}`}
+                              href={sec.threadId ? `/inbox?thread=${sec.threadId}` : (sec.href as string)}
                               className="text-[11.5px] font-medium text-[var(--ink-2)] hover:text-[var(--ink)] hover:underline whitespace-nowrap self-start sm:self-center shrink-0 pl-3.5 sm:pl-0"
                             >
                               {sec.actionLabel || "Open"} →

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sourceChips } from "./sources";
+import { sourceChips, trustTag } from "./sources";
 
 describe("sourceChips", () => {
   it("shows every source by its label and kind", () => {
@@ -61,5 +61,32 @@ describe("sourceChips keys", () => {
       { kind: "message", ref: "2", label: "Anna, gmail, 2026-09-01" },
     ]);
     expect(new Set(chips.map((c) => c.key)).size).toBe(2);
+  });
+});
+
+describe("trustTag", () => {
+  it("tags a web page by what the server decided", () => {
+    expect(trustTag({ kind: "web", trust: "official" })?.text).toBe("Official");
+    expect(trustTag({ kind: "web", trust: "reference" })?.text).toBe("Reference");
+    expect(trustTag({ kind: "web", trust: "unverified" })?.text).toBe("Unverified");
+  });
+
+  it("never shows an unlabelled or unknown web page as trusted", () => {
+    expect(trustTag({ kind: "web", trust: null })?.text).toBe("Unverified");
+    expect(trustTag({ kind: "web" })?.text).toBe("Unverified");
+    expect(trustTag({ kind: "web", trust: "made-up" as never })?.text).toBe("Unverified");
+  });
+
+  it("has no tag for mail, documents or data", () => {
+    for (const kind of ["message", "document", "data"] as const) {
+      expect(trustTag({ kind, trust: "official" })).toBeNull();
+    }
+  });
+});
+
+describe("sourceChips trust", () => {
+  it("carries the server's label to the chip", () => {
+    const [chip] = sourceChips([{ kind: "web", ref: "https://wetten.overheid.nl/x", label: "BW 7", trust: "official" }]);
+    expect(chip.trust).toBe("official");
   });
 });

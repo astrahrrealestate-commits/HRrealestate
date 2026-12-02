@@ -84,6 +84,12 @@ RESEARCH_RULES = (
     "  report it as that claim, never as his own promise or decision. Only 'Harjot (sent)' lines are his words.\n"
     "- A message reference opens the first mail of its conversation window; use open_thread to read all of it.\n"
     "- Never put a person's address, phone number, bank account or full name in a web search.\n"
+    "- Advice on a rule, a rent or a price: say what the rule or figure is and which source it comes from, give two\n"
+    "  or three options with what each costs or risks, and compare a market figure with our own when we hold one.\n"
+    "  A web result is tagged official source (government, court, legal body), reference source (market or trade\n"
+    "  site) or unverified source. Only an official source can state the rule; a reference source is a price or a\n"
+    "  product pointer, an unverified one is a lead to check. Say which kind you used, never present a web figure as\n"
+    "  agreed or as law, and end with what Harjot should verify and with whom.\n"
     "- You cannot send or change anything. Offer to prepare a draft for Harjot to approve instead.\n"
 )
 

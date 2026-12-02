@@ -65,6 +65,7 @@ from app.superagent.research_base import (
 )
 from app.superagent.research_run import _conversation, _given_up, _start
 from app.superagent.source_links import with_links
+from app.superagent.source_trust import web_notice
 from app.superagent.sources import screen
 
 __all__ = ["MAX_TOOL_CALLS", "ResearchResult", "SuperAgentDeps", "run_research"]
@@ -325,4 +326,7 @@ def run_research(
     merged_sources = list(screened.sources) + [
         s for s in deps.sources.all() if s.kind == "web" and (s.kind, s.ref) not in seen_refs
     ]
-    return ResearchResult(screened.answer, tuple(deps.steps), with_links(engine, company_id, merged_sources))
+    linked = with_links(engine, company_id, merged_sources)
+    notice = web_notice([s.trust for s in linked if s.kind == "web" and s.trust])
+    answer = f"{screened.answer}\n\n{notice}" if notice else screened.answer  # fixed text: counts and "check it"
+    return ResearchResult(answer, tuple(deps.steps), linked)

@@ -85,7 +85,7 @@ export interface AssistantMessage {
 }
 
 import { useSuperAgent } from "@/context/SuperAgentContext";
-import { sourceChips, type AnswerSource } from "@/lib/sources";
+import { sourceChips, trustTag, type AnswerSource } from "@/lib/sources";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { TranslationToggle } from "@/components/inbox/TranslationToggle";
 import { useLanguage } from "@/context/LanguageContext";
@@ -1708,7 +1708,7 @@ export function AskEstateOSPanel({
             {dbSources.length > 0 && (
               <div className="flex items-start gap-1.5">
                 <Database className="w-3.5 h-3.5 mt-0.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                <div className="leading-snug">
+                <div className="leading-snug min-w-0">
                   <span className="font-semibold text-zinc-900 dark:text-zinc-100">Database: </span>
                   {dbSources.map((s, idx) => (
                     <span key={idx}>
@@ -1773,18 +1773,37 @@ export function AskEstateOSPanel({
                 <Globe className="w-3.5 h-3.5 mt-0.5 text-sky-600 dark:text-sky-400 shrink-0" />
                 <div className="leading-snug">
                   <span className="font-semibold text-zinc-900 dark:text-zinc-100">Web: </span>
-                  {webSources.map((s, idx) => (
-                    <span key={idx}>
-                      {s.href ? (
-                        <a href={s.href} target="_blank" rel="noopener noreferrer" className="underline hover:text-sky-600 dark:hover:text-sky-400 font-medium">
-                          {s.label}
-                        </a>
-                      ) : (
-                        s.label
-                      )}
-                      {idx < webSources.length - 1 ? ", " : ""}
-                    </span>
-                  ))}
+                  <ul className="mt-0.5 space-y-0.5">
+                    {webSources.map((s, idx) => {
+                      const tag = trustTag(s);
+                      return (
+                        <li key={idx} className="flex flex-wrap items-baseline gap-x-1.5 min-w-0">
+                          {tag && (
+                            <span
+                              title={tag.hint}
+                              className={cn(
+                                "shrink-0 rounded border px-1 py-px text-[9.5px] font-semibold uppercase tracking-wide",
+                                s.trust === "official"
+                                  ? "border-emerald-500/50 text-emerald-700 dark:text-emerald-400"
+                                  : s.trust === "reference"
+                                    ? "border-sky-500/50 text-sky-700 dark:text-sky-400"
+                                    : "border-amber-500/60 text-amber-700 dark:text-amber-400"
+                              )}
+                            >
+                              {tag.text}
+                            </span>
+                          )}
+                          {s.href ? (
+                            <a href={s.href} target="_blank" rel="noopener noreferrer" className="underline hover:text-sky-600 dark:hover:text-sky-400 font-medium break-words min-w-0">
+                              {s.label}
+                            </a>
+                          ) : (
+                            <span className="break-words min-w-0">{s.label}</span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </div>
               </div>
             )}
