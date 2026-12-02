@@ -4,6 +4,7 @@ import pytest
 from pydantic_ai import Agent
 
 from app.core.settings import Settings
+from app.llm.guarded_model import unguarded
 from app.llm.runtime import build_model, instrument_agents, model_name_for
 
 
@@ -35,7 +36,7 @@ def test_gemini_model_gets_the_key_from_settings() -> None:
     from pydantic_ai.models.google import GoogleModel
 
     model = build_model(_s(llm_model="google-gla:gemini-2.5-flash", gemini_api_key="g-test"), "understanding")
-    assert isinstance(model, GoogleModel)
+    assert isinstance(unguarded(model), GoogleModel)
     assert model.model_name == "gemini-2.5-flash"
 
 
@@ -43,22 +44,22 @@ def test_openai_model_gets_the_key_from_settings() -> None:
     from pydantic_ai.models.openai import OpenAIChatModel
 
     model = build_model(_s(llm_model="openai:gpt-4.1-mini", openai_api_key="sk-test"), "understanding")
-    assert isinstance(model, OpenAIChatModel)
+    assert isinstance(unguarded(model), OpenAIChatModel)
 
 
 def test_concierge_uses_its_own_model() -> None:
     from pydantic_ai.models.google import GoogleModel
 
     settings = _s(llm_model="fake", concierge_model="google-gla:gemini-2.5-flash", gemini_api_key="g")
-    assert isinstance(build_model(settings, "concierge"), GoogleModel)
-    assert not isinstance(build_model(settings, "proposer"), GoogleModel)
+    assert isinstance(unguarded(build_model(settings, "concierge")), GoogleModel)
+    assert not isinstance(unguarded(build_model(settings, "proposer")), GoogleModel)
 
 
 def test_empty_concierge_model_falls_back_to_llm_model() -> None:
     from pydantic_ai.models.google import GoogleModel
 
     settings = _s(llm_model="google-gla:gemini-2.5-flash", concierge_model="", gemini_api_key="g")
-    assert isinstance(build_model(settings, "concierge"), GoogleModel)
+    assert isinstance(unguarded(build_model(settings, "concierge")), GoogleModel)
     assert build_model(_s(concierge_model=""), "concierge") != "fake"
     assert model_name_for(settings, "concierge") == "google-gla:gemini-2.5-flash"
 

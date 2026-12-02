@@ -68,9 +68,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 @pytest.fixture(autouse=True)
-def _fresh_open_tickets(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Tests change the BRIXX mirror and read again at once: the dashboard's few-seconds ticket cache stays off."""
-    from app.api.maintenance import brixx_tickets
+def _no_short_caches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests change the data and read again at once: the few-seconds caches (app.core.short_cache) stay off."""
+    from app.core import short_cache
 
-    monkeypatch.setattr(brixx_tickets, "OPEN_TICKETS_SECONDS", 0.0)
-    brixx_tickets._open_cache.clear()
+    monkeypatch.setattr(short_cache, "ENABLED", False)

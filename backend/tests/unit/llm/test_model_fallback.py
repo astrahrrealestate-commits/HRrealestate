@@ -8,6 +8,7 @@ from pydantic_ai.models.openai import OpenAIChatModel
 
 from app.core.settings import Settings
 from app.llm.calls import is_transient
+from app.llm.guarded_model import unguarded
 from app.llm.runtime import build_model, describe_model_error
 
 
@@ -27,13 +28,13 @@ def test_fallback_models_are_parsed_from_a_comma_separated_env_value() -> None:
 
 
 def test_no_fallbacks_keeps_the_single_model() -> None:
-    assert isinstance(build_model(_s(**GEMINI), "concierge"), GoogleModel)
+    assert isinstance(unguarded(build_model(_s(**GEMINI), "concierge")), GoogleModel)
 
 
 def test_fallbacks_wrap_the_primary_in_a_fallback_model() -> None:
     model = build_model(_s(**GEMINI, llm_fallback_models="openai:gpt-4.1-mini", openai_api_key="sk-test"), "concierge")
     assert isinstance(model, FallbackModel)
-    assert [type(m) for m in model.models] == [GoogleModel, OpenAIChatModel]
+    assert [type(unguarded(m)) for m in model.models] == [GoogleModel, OpenAIChatModel]
 
 
 def test_a_fallback_without_its_key_is_left_out() -> None:
@@ -44,7 +45,7 @@ def test_a_fallback_without_its_key_is_left_out() -> None:
         groq_api_key=None,
     )
     model = build_model(settings, "x")
-    assert isinstance(model, GoogleModel)
+    assert isinstance(unguarded(model), GoogleModel)
 
 
 def test_the_fake_model_never_gets_fallbacks() -> None:
@@ -87,7 +88,7 @@ def test_gemini_calls_use_the_v1beta_api(monkeypatch: object) -> None:
     (every agent call 400s); agents and embeddings pin v1beta whatever GOOGLE_GENAI_API_VERSION says."""
     from app.llm.embeddings import build_embedder
 
-    model = build_model(_s(**GEMINI), "concierge")
+    model = unguarded(build_model(_s(**GEMINI), "concierge"))
     assert isinstance(model, GoogleModel)
     assert model.client._api_client._http_options.api_version == "v1beta"
 

@@ -681,3 +681,20 @@ Open:
 - Open: no browser check; the research prompt wording (options, source kinds) needs a real-model check; Astra's chat
   summaries need a concierge prompt version plus eval; the draft card's responsive layout needs a visual pass;
   "draft from our chat" (part 2) is not built and needs an ADR
+
+### 2026-12-02 Model fallback: 30 s first-token failover, fallbacks think at most low ([ADR 0024](adr/0024-first-token-deadline-and-low-thinking-fallbacks.md))
+- Stage lost ~59 s to `504 Deadline expired` because a stalled call waited out the whole timeout and its fallback (OpenAI,
+  no key) was skipped. `GuardedModel` (`llm/guarded_model.py`) wraps every real model: `request` streams internally and
+  a call with no first token in `LLM_FIRST_TOKEN_TIMEOUT_SEC` (30) is a 504 that `FallbackModel` fails over on; the
+  total timeouts (60 s interactive, 180 s quality) are unchanged and a started answer is never cut. Fallbacks get
+  `LLM_FALLBACK_THINKING` (low) as a cap (never raised); the primary keeps medium. Long-document agents are exempt
+- Stage and prod terraform: `LLM_FALLBACK_MODELS=google-gla:gemini-3.5-flash,google-gla:gemini-4-hydrogen`,
+  `LLM_FALLBACK_THINKING=low`, `LLM_FIRST_TOKEN_TIMEOUT_SEC=30`. **Not applied**: editing the files changes nothing live
+  until someone registers the task definitions or runs terraform
+- The ticket-cache switch moved to `core/short_cache.py` so the suite-wide test switch imports no API code
+- Tests: `test_guarded_model.py` (21, real stall and failover timing), `test_guarded_build.py` (22, incl. an end-to-end
+  `run_agent` failover), `test_short_cache.py` (6), `test_terraform_llm_env.py` (4)
+- Open: nothing run against the real Gemini API (no key use here): the two fallback model names and the key's access to
+  them are unverified, and a medium-thinking call that thinks >30 s before its first token will fail over (see the ADR
+  risk); `backend/.env` not edited (guarded, holds secrets); the ECS task definitions for api and worker still need
+  the three variables registered

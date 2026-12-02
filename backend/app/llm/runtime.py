@@ -10,7 +10,8 @@ from pydantic_ai.models.instrumented import InstrumentationSettings
 
 from app.core.settings import Settings
 from app.llm import fakes
-from app.llm.tiers import tier_of
+from app.llm.guarded_model import GuardedModel
+from app.llm.tiers import SLOW_AGENTS, tier_of
 
 _KEY_FIELDS = {"google-gla": "gemini_api_key", "openai": "openai_api_key", "groq": "groq_api_key"}
 # Providers echo part of a rejected key ("Incorrect API key provided: sk-proj-abc***wxyz"); never log even that.
@@ -63,15 +64,29 @@ def model_name_for(settings: Settings, agent_name: str) -> str:
     return settings.llm_model
 
 
+def _guard(model: Model | str, settings: Settings, agent_name: str, *, fallback: bool) -> Model | str:
+    """The model behind a `GuardedModel`: a first-token deadline (not for long-document agents, which legitimately wait
+    longer) and, for a fallback only, the reasoning cap. A model named by a bare string is left as it is."""
+    if isinstance(model, str):
+        return model
+    return GuardedModel(
+        model,
+        first_token_timeout=None if agent_name in SLOW_AGENTS else settings.llm_first_token_timeout_sec,
+        thinking_cap=settings.llm_fallback_thinking if fallback else None,
+    )
+
+
 def build_model(settings: Settings, agent_name: str) -> Model | str:
     """`fake` → deterministic offline model for this agent. Otherwise the agent's model (`model_name_for`), wrapped in
-    a FallbackModel when `llm_fallback_models` names any model whose provider key is set."""
+    a FallbackModel when `llm_fallback_models` names any model whose provider key is set. Every model is guarded
+    (`app.llm.guarded_model`): a stalled call fails over at the first-token deadline, a fallback thinks at most
+    `llm_fallback_thinking`, and the primary keeps the level its tier asks for."""
     name = model_name_for(settings, agent_name)
     if name == "fake":
         return fakes.model_for(agent_name)
-    primary = _provider_model(settings, name)
+    primary = _guard(_provider_model(settings, name), settings, agent_name, fallback=False)
     fallbacks = [
-        _provider_model(settings, model)
+        _guard(_provider_model(settings, model), settings, agent_name, fallback=True)
         for model in settings.llm_fallback_models
         if model != name and _key(settings, model.partition(":")[0])
     ]

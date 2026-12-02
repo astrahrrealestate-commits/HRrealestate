@@ -5,7 +5,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import PositiveInt, PostgresDsn, SecretStr, field_validator
+from pydantic import Field, PositiveInt, PostgresDsn, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 import app
@@ -58,6 +58,14 @@ class Settings(BaseSettings):
     # Tried in order when `llm_model` answers an error (Pydantic AI FallbackModel), e.g. "openai:gpt-4.1-mini". A
     # fallback whose provider key is not set is left out, so naming one is harmless until its key exists.
     llm_fallback_models: Annotated[list[str], NoDecode] = []
+    # A fallback never thinks harder than this (it is a rescue call: fast and cheap), whatever its tier asks of the
+    # primary. The primary keeps its own level (`llm_quality_thinking` for drafts, research and Astra's answers).
+    llm_fallback_thinking: Literal["minimal", "low", "medium", "high"] = "low"
+    # A call with no first token after this long is a 504 and fails over at once, instead of waiting out the whole
+    # timeout (a stalled Gemini call answered `504 Deadline expired` after ~59 s). The model's total timeout is
+    # unchanged, and a call that has started answering is never cut. 0 switches it off. Long-document agents
+    # (`app.llm.tiers.SLOW_AGENTS`) are exempt.
+    llm_first_token_timeout_sec: float = Field(default=30.0, ge=0)
     # Advanced retrieval (ADR 0008). `fake` = deterministic hashing embedder (tests, simulator); prod refuses it.
     embedding_model: str = "fake"  # e.g. "openai:text-embedding-3-small" or "google-gla:gemini-embedding-001"
     rag_query_rewrite: bool = True  # one small LLM call per question: keyword variants, HyDE passage, fact label

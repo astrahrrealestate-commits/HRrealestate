@@ -1,9 +1,4 @@
-"""The dashboard calls (pulse, attention, categories, properties) share one read of the open BRIXX tickets.
-
-Each of them used to re-read the whole ticket mirror (every ticket ever, its types, places, units, people and cases)
-and rebuild every row, several times per page load and again on every poll. Tickets change when BRIXX syncs, so a few
-seconds old is as good as live.
-"""
+"""The dashboard calls (pulse, attention, categories, properties) share one read of a company's open BRIXX tickets."""
 
 from typing import Any
 from uuid import uuid4
@@ -11,6 +6,7 @@ from uuid import uuid4
 import pytest
 
 from app.api.maintenance import brixx_tickets as module
+from app.core import short_cache
 
 
 @pytest.fixture
@@ -18,28 +14,22 @@ def reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, bool]]:
     calls: list[tuple[Any, bool]] = []
 
     def fake(session: Any, company_id: Any, *, open_only: bool = False, contacts: bool = True) -> list[dict[str, Any]]:
-        calls.append((company_id, open_only))
+        calls.append((company_id, open_only and not contacts))
         return [{"id": f"brixx-{len(calls)}"}]
 
     monkeypatch.setattr(module, "brixx_tickets", fake)
-    monkeypatch.setattr(module, "OPEN_TICKETS_SECONDS", 15.0)
-    module._open_cache.clear()
+    monkeypatch.setattr(short_cache, "ENABLED", True)
+    module._open_tickets.clear()
     return calls
 
 
-def test_a_second_call_within_the_window_does_not_read_the_mirror_again(
-    reads: list[tuple[Any, bool]], monkeypatch: pytest.MonkeyPatch
+def test_the_second_call_reads_nothing_and_asks_for_open_tickets_without_contacts(
+    reads: list[tuple[Any, bool]],
 ) -> None:
-    clock = [100.0]
-    monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
     company = uuid4()
     first = module.open_brixx_tickets(None, company)  # type: ignore[arg-type]
-    clock[0] += 14.0
     assert module.open_brixx_tickets(None, company) == first  # type: ignore[arg-type]
-    assert len(reads) == 1
-    clock[0] += 2.0  # 16 s after the first read
-    assert module.open_brixx_tickets(None, company) != first  # type: ignore[arg-type]
-    assert len(reads) == 2
+    assert reads == [(company, True)]
 
 
 def test_companies_never_share_a_read(reads: list[tuple[Any, bool]]) -> None:
@@ -49,17 +39,7 @@ def test_companies_never_share_a_read(reads: list[tuple[Any, bool]]) -> None:
     assert [c for c, _ in reads] == [mine, theirs]
 
 
-def test_a_zero_window_always_reads(reads: list[tuple[Any, bool]], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(module, "OPEN_TICKETS_SECONDS", 0.0)
+def test_a_callers_changes_do_not_reach_the_next_caller(reads: list[tuple[Any, bool]]) -> None:
     company = uuid4()
-    module.open_brixx_tickets(None, company)  # type: ignore[arg-type]
-    module.open_brixx_tickets(None, company)  # type: ignore[arg-type]
-    assert len(reads) == 2
-
-
-def test_the_callers_copy_cannot_change_what_the_next_caller_gets(reads: list[tuple[Any, bool]]) -> None:
-    company = uuid4()
-    first = module.open_brixx_tickets(None, company)  # type: ignore[arg-type]
-    first[0]["id"] = "changed"
-    first.clear()
+    module.open_brixx_tickets(None, company)[0]["id"] = "changed"  # type: ignore[arg-type]
     assert module.open_brixx_tickets(None, company) == [{"id": "brixx-1"}]  # type: ignore[arg-type]

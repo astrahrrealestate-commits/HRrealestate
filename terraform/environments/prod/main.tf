@@ -170,8 +170,11 @@ module "ecs" {
     { name = "LLM_TIMEOUT_SEC", value = "30" },
     # Astra stops looking things up at 60% of this and answers from what it found; the browser waits 300 s.
     { name = "SUPER_AGENT_DEADLINE_SEC", value = "270" },
-    # Tried when Gemini answers an error; prod only allows google-gla:* models.
-    { name = "LLM_FALLBACK_MODELS", value = "google-gla:gemini-3.5-flash-lite" },
+    # Tried in order when the primary errors or sends no first token within LLM_FIRST_TOKEN_TIMEOUT_SEC (30 s);
+    # they think at most LLM_FALLBACK_THINKING (low). Prod allows google-gla:* models only (startup.py).
+    { name = "LLM_FALLBACK_MODELS", value = "google-gla:gemini-3.5-flash,google-gla:gemini-4-hydrogen" },
+    { name = "LLM_FALLBACK_THINKING", value = "low" },
+    { name = "LLM_FIRST_TOKEN_TIMEOUT_SEC", value = "30" },
     { name = "WHATSAPP_PROVIDER", value = "cloud_api" },
     { name = "WHATSAPP_API_BASE_URL", value = "https://graph.facebook.com/v23.0" },
     { name = "WHATSAPP_FROM_NUMBER", value = "916364840587" },

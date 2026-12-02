@@ -7,11 +7,8 @@ approve/dispatch actions and its edits belong in BRIXX. Units and people are res
 `brixx_ref`, so only what the mapper already knows is named; anything else is an empty string, never a guess.
 """
 
-import copy
 import html
 import re
-import threading
-import time
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -20,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.maintenance.live import _drafts, _first_inbound_text, category_of, identity_of
+from app.core.short_cache import ShortCache
 from app.db.brixx_erasure import erased_relatie_ids
 from app.db.models import ActionRow, Case, Person, Unit
 from app.directory.brixx import columns as col
@@ -28,9 +26,7 @@ TICKET, TICKET_PK = "tst_ticket", "tst_ticketid"
 TICKET_TYPE, TICKET_TYPE_PK = "typ_tickettype", "typ_tickettypeid"
 LOCATION, LOCATION_PK = "tst_ticket_locatie", "tst_ticket_locatieid"
 PREFIX = "brixx-"
-OPEN_TICKETS_SECONDS = 15.0  # tickets change when BRIXX syncs; the dashboard calls share one read for this long
-_open_cache: dict[UUID, tuple[float, list[dict[str, Any]]]] = {}
-_open_lock = threading.Lock()
+_open_tickets: ShortCache[UUID, list[dict[str, Any]]] = ShortCache(15.0)  # tickets change when BRIXX syncs
 _DONE = ("AFGEHANDELD", "GESLOTEN", "AFGEROND", "GEANNULEERD")
 
 
@@ -120,16 +116,9 @@ def open_brixx_tickets(session: Session, company_id: UUID) -> list[dict[str, Any
     """The open tickets as the dashboard reads them (no contacts), shared by every dashboard call of the company for a
     few seconds: pulse, attention, categories and properties each used to rebuild the whole list on their own. A copy
     is returned, so a caller can change its list without the next caller seeing it."""
-    now = time.monotonic()
-    with _open_lock:
-        hit = _open_cache.get(company_id)
-        if hit is not None and now - hit[0] < OPEN_TICKETS_SECONDS:
-            return copy.deepcopy(hit[1])
-    found = brixx_tickets(session, company_id, open_only=True, contacts=False)
-    if OPEN_TICKETS_SECONDS > 0:
-        with _open_lock:
-            _open_cache[company_id] = (now, found)
-    return copy.deepcopy(found)
+    return _open_tickets.get_or_load(
+        company_id, lambda: brixx_tickets(session, company_id, open_only=True, contacts=False)
+    )
 
 
 def _ticket(
