@@ -172,11 +172,16 @@ def get_pulse_metrics(
         urgent_brixx = ticket_items(session, cid, _today(), Viewer(money=False, inbox=False))
         emergencies = (emergencies or 0) + sum(t.urgent for t in urgent_brixx)  # BRIXX tickets flagged urgent
         total_units = session.scalar(select(func.count(Unit.id)).where(Unit.company_id == cid, Unit.valid_to.is_(None)))
-        occupied = session.scalar(  # a current lease: started, and open-ended or not yet ended (as the units list)
-            select(func.count(func.distinct(Lease.unit_id))).where(
+        today = _today()
+        occupied = session.scalar(  # a current lease on an active unit: started, and open-ended or not yet ended
+            select(func.count(func.distinct(Lease.unit_id)))
+            .join(Unit, Unit.id == Lease.unit_id)
+            .where(
                 Lease.company_id == cid,
-                Lease.valid_from <= now.date(),
-                or_(Lease.valid_to.is_(None), Lease.valid_to >= now.date()),
+                Unit.company_id == cid,
+                Unit.valid_to.is_(None),
+                Lease.valid_from <= today,
+                or_(Lease.valid_to.is_(None), Lease.valid_to >= today),
             )
         )
         sent_week = session.scalar(

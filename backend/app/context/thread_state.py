@@ -1,13 +1,14 @@
 """What a thread is to the owner: needs him, answered, FYI, closed; read or new. One definition (pure) for the inbox
 list, its tabs, the badge counts and the thread detail, so they can never disagree."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
-from app.contracts import CaseState
-from app.db.enums import ApprovalStatus
+from app.contracts import ActionType, CaseState, Channel
+from app.core.email_signals import is_automated_sender, is_bounce_message, is_ooo_message
+from app.db.enums import ActionStatus, ApprovalStatus
 
 ThreadStatus = Literal["needs_approval", "approved", "rejected", "fyi", "closed"]
 DONE_STATES = (CaseState.closed, CaseState.resolved)
@@ -26,6 +27,38 @@ class StatusFacts:
 
 def _utc(stamp: datetime) -> datetime:
     return stamp if stamp.tzinfo is not None else stamp.replace(tzinfo=UTC)
+
+
+def is_automated_inbound(sender_identity: str | None, channel: Channel, meta: Mapping[str, Any] | None) -> bool:
+    """True when an inbound email is automated/noreply, a bounce (DSN), or an out-of-office reply."""
+    if channel is not Channel.gmail:
+        return False
+    sender = sender_identity or ""
+    return is_automated_sender(sender, meta) or is_bounce_message(sender, meta=meta) or is_ooo_message(meta=meta)
+
+
+def effective_requires_reply(
+    raw_requires_reply: bool | None,
+    *,
+    sender_identity: str | None,
+    channel: Channel,
+    meta: Mapping[str, Any] | None,
+) -> bool | None:
+    """Automated/bounce/OOO inbound messages never require a manual reply, even with stale triage metadata."""
+    if is_automated_inbound(sender_identity, channel, meta):
+        return False
+    return raw_requires_reply
+
+
+def action_blocks_fyi(action_type: ActionType, status: ActionStatus) -> bool:
+    """Non-draft notices/reminders/file actions don't hold an Inbox thread in `needs_approval` without a draft;
+    only pending contractor requests or safety-held reply drafts (`exception`) require manual owner action."""
+    if status is ActionStatus.exception and action_type is ActionType.reply_draft:
+        return True
+    return action_type is ActionType.request_contractor and status in (
+        ActionStatus.pending_approval,
+        ActionStatus.exception,
+    )
 
 
 def thread_status(facts: StatusFacts) -> ThreadStatus:

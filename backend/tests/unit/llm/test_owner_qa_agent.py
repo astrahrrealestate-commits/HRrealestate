@@ -53,5 +53,5 @@ def test_fake_flags_off_topic_questions(question: str) -> None:
     assert answer_text(out) == REFUSAL_ANSWER
 
 
-def test_prompt_is_v2() -> None:
-    assert OWNER_QA.prompt.key == "owner_qa/v2"
+def test_prompt_is_v5() -> None:
+    assert OWNER_QA.prompt.key == "owner_qa/v5"

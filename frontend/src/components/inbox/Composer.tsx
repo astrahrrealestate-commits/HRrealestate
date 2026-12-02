@@ -10,7 +10,8 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 import { DraftOption } from "@/types/dashboard";
 import { DraftPersona } from "@/types/inbox";
-import { createGmailDraft, enhanceThreadDraft, translateText, uploadThreadAttachment, UploadedThreadAttachment } from "@/lib/api";
+import { forgetComposerDraft, readComposerDraft, saveComposerDraft } from "@/lib/composerDrafts";
+import { commitEnhancedDraft, createGmailDraft, enhanceThreadDraft, translateText, undoEnhancedDraft, uploadThreadAttachment, UploadedThreadAttachment } from "@/lib/api";
 import { TranslationToggle } from "@/components/inbox/TranslationToggle";
 import { DraftCommitments } from "@/components/inbox/DraftCommitments";
 import { DraftSourcesToggle } from "@/components/inbox/DraftSourcesToggle";
@@ -75,6 +76,7 @@ export interface ComposerProps {
   onSendManualReply?: (text: string, channel: string, replyToMessageId?: string, attachmentIds?: string[], sendMode?: "send" | "draft", recipients?: SendRecipients) => void | Promise<boolean | "draft_saved" | "unconfirmed" | void>;
   onEnhanced?: () => void;
   onUndo?: () => void;
+  draftHoldReason?: string | null;
   isSent?: boolean;
   sentTimestamp?: string;
   className?: string;
@@ -111,6 +113,7 @@ export function Composer({
   onSendManualReply,
   onEnhanced,
   onUndo,
+  draftHoldReason = null,
   isSent: initialSent = false,
   sentTimestamp,
   className,
@@ -140,6 +143,18 @@ export function Composer({
   const [enhanceSources, setEnhanceSources] = useState<string[]>([]);
   const [lastEnhance, setLastEnhance] = useState<{ from: string; to: string } | null>(null);
   const [enhancedDraftsState, setEnhancedDraftsState] = useState<{ threadKey: string; drafts: DraftOption[] } | null>(null);
+  const [enhanceSession, setEnhanceSession] = useState<{
+    threadKey: string;
+    status: "preview" | "applied";
+    fromContent: string;
+    fromDraftId: string;
+    fromDrafts: DraftOption[] | null;
+    toVariants: string[];
+    toCommitments: string[];
+  } | null>(null);
+  const [isCommittingEnhance, setIsCommittingEnhance] = useState(false);
+  const enhanceEpochRef = useRef(0);
+  const enhanceAbortRef = useRef<AbortController | null>(null);
   const [isPersonaModalOpen, setIsPersonaModalOpen] = useState(false);
   const [mobileOpenPopover, setMobileOpenPopover] = useState<"commitments" | "sources" | null>(null);
   const desktopTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -196,6 +211,7 @@ export function Composer({
         setEnhanceError(null);
       } else {
         typedByThread.current[threadKeyRef.current] = liveText;
+        saveComposerDraft(threadKeyRef.current, liveText);
         setContent(liveText);
         if (isEditingFullRef.current) {
           setFullEditText(liveText);
@@ -214,6 +230,38 @@ export function Composer({
   const effectiveDrafts =
     enhancedDraftsState && enhancedDraftsState.threadKey === key ? enhancedDraftsState.drafts : drafts;
 
+  const buildEnhancedDraftOptions = (
+    variants: string[],
+    draftVersion: number | null | undefined,
+    commitmentsByVariant: string[][] | undefined,
+    fallbackCommitments: string[] | undefined,
+    fallbackDraft: DraftOption | undefined
+  ): DraftOption[] =>
+    variants.map((text, idx) => ({
+      id: `${activeChannel === "whatsapp" ? "wd" : "gd"}${idx + 1}`,
+      version: draftVersion ?? (fallbackDraft?.version ?? 0) + 1,
+      label: idx === 0 ? "Draft 1 (Recommended)" : "Draft 2 (Alternative)",
+      channel: activeChannel === "whatsapp" ? "whatsapp" : "gmail",
+      text,
+      tone: fallbackDraft?.tone ?? "direct",
+      recipientType: fallbackDraft?.recipientType ?? "tenant",
+      recipientName: fallbackDraft?.recipientName ?? "",
+      commitments: commitmentsByVariant?.[idx] ?? fallbackCommitments,
+    }));
+
+  const restorePreviousDraftState = (session: NonNullable<typeof enhanceSession>) => {
+    if (session.fromDrafts) {
+      setEnhancedDraftsState({ threadKey: key, drafts: session.fromDrafts });
+    } else {
+      setEnhancedDraftsState((prev) => (prev?.threadKey === key ? null : prev));
+    }
+    selectedDraftByThread.current[key] = session.fromDraftId;
+    setSelectedDraftId(session.fromDraftId);
+    editContent(session.fromContent);
+    setEnhanceSession(null);
+    setLastEnhance(null);
+  };
+
   const handleEnhance = async (instructionOverride?: string) => {
     const rawInstruction = (instructionOverride ?? enhancePrompt).trim();
     const instruction =
@@ -222,43 +270,197 @@ export function Composer({
         ? "Improve clarity, tone, and completeness while keeping all facts accurate."
         : "Draft a helpful, professional reply based on this message and thread context.");
     const targetCaseId = caseId || key;
-    if (!targetCaseId || isEnhancing) return;
+    if (!targetCaseId) return;
     if (isListening && activeVoiceFieldRef.current === "prompt") stopListening();
+
+    enhanceAbortRef.current?.abort();
+    const controller = new AbortController();
+    enhanceAbortRef.current = controller;
+    enhanceEpochRef.current += 1;
+    const reqEpoch = enhanceEpochRef.current;
+    const reqThreadKey = key;
+    const existingPreview = enhanceSession?.threadKey === key ? enhanceSession : null;
+    const baselineContent = existingPreview ? existingPreview.fromContent : content;
+    const baselineDraftId = existingPreview ? existingPreview.fromDraftId : selectedDraftId;
+    const baselineDrafts = existingPreview
+      ? existingPreview.fromDrafts
+      : enhancedDraftsState?.threadKey === key
+        ? enhancedDraftsState.drafts
+        : null;
+    const previewMode = hasDraft;
+
     setIsEnhancing(true);
     setEnhanceError(null);
-    const previous = content;
-    const res = await enhanceThreadDraft(targetCaseId, {
-      instruction,
-      current_text: content,
-      message_id: targetMessageId,
-    });
+    const res = await enhanceThreadDraft(
+      targetCaseId,
+      {
+        instruction,
+        current_text: content,
+        message_id: targetMessageId,
+        preview: previewMode,
+      },
+      controller.signal
+    );
+    if (threadKeyRef.current !== reqThreadKey || enhanceEpochRef.current !== reqEpoch) {
+      return;
+    }
     setIsEnhancing(false);
     if (!res.ok || !res.draftText) {
       setEnhanceError(res.problem || "Could not enhance draft.");
       return;
     }
     const nextVariants = res.variants.length > 0 ? res.variants : [res.draftText];
-    const baseDraft = drafts[0];
-    const nextDrafts: DraftOption[] = nextVariants.map((text, idx) => ({
-      id: `${activeChannel === "whatsapp" ? "wd" : "gd"}${idx + 1}`,
-      version: res.draftVersion ?? (baseDraft?.version ?? 0) + 1,
-      label: idx === 0 ? "Draft 1 (Recommended)" : "Draft 2 (Alternative)",
-      channel: activeChannel === "whatsapp" ? "whatsapp" : "gmail",
-      text,
-      tone: baseDraft?.tone ?? "professional",
-      recipientType: baseDraft?.recipientType ?? "tenant",
-      recipientName: baseDraft?.recipientName ?? "",
-      commitments: res.commitmentsByVariant?.[idx] ?? res.commitments,
-    }));
+    const nextDrafts = buildEnhancedDraftOptions(
+      nextVariants,
+      res.draftVersion,
+      res.commitmentsByVariant,
+      res.commitments,
+      drafts[0]
+    );
     const firstKey = getDraftKey(nextDrafts[0], 0);
     setEnhancedDraftsState({ threadKey: key, drafts: nextDrafts });
     selectedDraftByThread.current[key] = firstKey;
     setSelectedDraftId(firstKey);
     editContent(nextVariants[0]);
-    setLastEnhance({ from: previous, to: nextVariants[0] });
+    setLastEnhance({ from: baselineContent, to: nextVariants[0] });
     setEnhanceSources(res.sourcesUsed ?? []);
+    setEnhanceSession({
+      threadKey: key,
+      status: res.preview ? "preview" : "applied",
+      fromContent: baselineContent,
+      fromDraftId: baselineDraftId,
+      fromDrafts: baselineDrafts,
+      toVariants: nextVariants,
+      toCommitments: res.rawCommitments ?? res.commitments ?? [],
+    });
     if (!instructionOverride) setEnhancePrompt("");
+    if (!res.preview) {
+      onEnhanced?.();
+    }
+  };
+
+  const handleCommitEnhance = async () => {
+    const session = enhanceSession?.threadKey === key ? enhanceSession : null;
+    const targetCaseId = caseId || key;
+    if (!session || session.status !== "preview" || !targetCaseId || isCommittingEnhance) return;
+    const reqThreadKey = key;
+    const reqEpoch = enhanceEpochRef.current;
+    const editedFirst = content.trim() ? content : session.toVariants[0];
+    const variantsToSave =
+      session.toVariants.length > 1
+        ? [editedFirst, ...session.toVariants.slice(1)]
+        : [editedFirst];
+    setIsCommittingEnhance(true);
+    setEnhanceError(null);
+    const res = await commitEnhancedDraft(targetCaseId, {
+      variants: variantsToSave,
+      commitments: session.toCommitments,
+    });
+    if (threadKeyRef.current !== reqThreadKey || enhanceEpochRef.current !== reqEpoch) return;
+    setIsCommittingEnhance(false);
+    if (!res.ok) {
+      setEnhanceError(res.problem || "Could not save enhanced draft.");
+      return;
+    }
+    const nextVariants = res.variants.length > 0 ? res.variants : variantsToSave;
+    const updatedDrafts = buildEnhancedDraftOptions(
+      nextVariants,
+      res.draftVersion,
+      res.commitmentsByVariant,
+      res.commitments,
+      drafts[0]
+    );
+    setEnhancedDraftsState({ threadKey: key, drafts: updatedDrafts });
+    setEnhanceSession({ ...session, status: "applied", toVariants: nextVariants });
     onEnhanced?.();
+  };
+
+  const handleDiscardEnhance = () => {
+    const session = enhanceSession?.threadKey === key ? enhanceSession : null;
+    if (!session || session.status !== "preview") return;
+    restorePreviousDraftState(session);
+  };
+
+  const handleUndoCommittedEnhance = async () => {
+    const session = enhanceSession?.threadKey === key ? enhanceSession : null;
+    const targetCaseId = caseId || key;
+    if (!session || !targetCaseId || isCommittingEnhance) return;
+    const reqThreadKey = key;
+    const reqEpoch = enhanceEpochRef.current;
+    setIsCommittingEnhance(true);
+    setEnhanceError(null);
+    const res = await undoEnhancedDraft(targetCaseId);
+    if (threadKeyRef.current !== reqThreadKey || enhanceEpochRef.current !== reqEpoch) return;
+    setIsCommittingEnhance(false);
+    if (!res.ok) {
+      setEnhanceError(res.problem || "Could not undo enhancement.");
+      return;
+    }
+    restorePreviousDraftState(session);
+    onEnhanced?.();
+  };
+
+  const renderEnhanceStatusBanner = () => {
+    if (enhanceSession?.threadKey === key) {
+      const isPreview = enhanceSession.status === "preview";
+      return (
+        <div
+          className={cn(
+            "flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border text-[11.5px]",
+            isPreview
+              ? "bg-[#EFF6FF] border-[#BFDBFE] text-[#1E3A8A]"
+              : "bg-[var(--bg)] border-[var(--line)] text-[var(--ink-2)]"
+          )}
+        >
+          <span className="inline-flex items-center gap-1.5 font-medium min-w-0 truncate">
+            {isPreview ? <Sparkles className="w-3.5 h-3.5 text-[#1a73e8] shrink-0" /> : <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+            <span className="truncate">
+              {isPreview ? "Previewing AI enhancement (saved draft unchanged)" : "Enhanced draft saved"}
+            </span>
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isPreview ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleCommitEnhance()}
+                  disabled={isCommittingEnhance}
+                  className="px-2 py-0.5 rounded-md bg-[#1a73e8] text-white font-semibold hover:bg-[#1557b0] disabled:opacity-50 cursor-pointer"
+                >
+                  {isCommittingEnhance ? "Saving..." : "Keep draft"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDiscardEnhance}
+                  disabled={isCommittingEnhance}
+                  className="px-2 py-0.5 rounded-md border border-[var(--line)] bg-[var(--pane)] text-[var(--ink-2)] hover:text-[var(--ink)] font-medium cursor-pointer"
+                >
+                  Discard
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleUndoCommittedEnhance()}
+                disabled={isCommittingEnhance}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[var(--line)] bg-[var(--pane)] text-[var(--ink-2)] hover:text-[var(--ink)] font-medium cursor-pointer disabled:opacity-50"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>{isCommittingEnhance ? "Restoring..." : "Undo enhance"}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+    if (!hasDraft && draftHoldReason) {
+      return (
+        <div className="px-3 py-1.5 rounded-xl border border-amber-500/30 bg-amber-500/8 text-[11.5px] text-amber-800 dark:text-amber-200">
+          No auto-draft pre-filled: {draftHoldReason}
+        </div>
+      );
+    }
+    return null;
   };
 
   const handleFilesSelected = async (files: FileList | File[] | null) => {
@@ -410,13 +612,21 @@ export function Composer({
     );
   };
 
-  // The owner's own text, remembered per thread; an incoming draft or a re-render must never overwrite it.
+  // The owner's own text, remembered per thread (and across a reload, ADR 0023); an incoming draft or a re-render
+  // must never overwrite it.
   const [isTranslating, setIsTranslating] = useState(false);
   const [lastTranslation, setLastTranslation] = useState<{ from: string; to: string } | null>(null);
   const [translateNotice, setTranslateNotice] = useState<string | null>(null);
 
+  // Text the AI proposed is the server's to replace with a newer draft, so only text he wrote is kept across a reload;
+  // within this page visit every choice stays, as before.
+  const rememberText = (threadKey: string, value: string) => {
+    typedByThread.current[threadKey] = value;
+    if (effectiveDrafts.some((d) => (d.text ?? "").trim() === value.trim())) forgetComposerDraft(threadKey);
+    else saveComposerDraft(threadKey, value);
+  };
   const editContent = (value: string) => {
-    typedByThread.current[key] = value;
+    rememberText(key, value);
     setContent(value);
     setTranslateNotice(null);
   };
@@ -449,11 +659,17 @@ export function Composer({
   };
   const forgetTyped = () => {
     delete typedByThread.current[key];
+    forgetComposerDraft(key);
     delete selectedDraftByThread.current[key];
     delete desktopCollapsedByThread.current[key];
   };
   const handleRejectClick = () => {
     if (canSend && !canSend()) return;
+    enhanceAbortRef.current?.abort();
+    enhanceEpochRef.current += 1;
+    setIsEnhancing(false);
+    setEnhanceSession(null);
+    setEnhancedDraftsState((prev) => (prev?.threadKey === key ? null : prev));
     forgetTyped();
     setExpandedDraftThreadKey(null);
     setIsMobileEnOpen(false);
@@ -513,6 +729,12 @@ export function Composer({
   const firstDraftKey = hasDrafts ? (drafts[0]?.id ? `${drafts[0].id}-0` : "d1") : "d1";
   const firstDraftText = drafts[0]?.text;
   useEffect(() => {
+    enhanceAbortRef.current?.abort();
+    enhanceAbortRef.current = null;
+    enhanceEpochRef.current += 1;
+    setIsEnhancing(false);
+    setIsCommittingEnhance(false);
+    setEnhanceSession(null);
     setIsSent(initialSent);
     setActiveChannel(channel);
     setAttachments([]);
@@ -520,7 +742,7 @@ export function Composer({
     setEnhanceError(null);
     setEnhanceSources([]);
     setLastEnhance(null);
-    const typed = typedByThread.current[key];
+    const typed = typedByThread.current[key] ?? readComposerDraft(key);
     const rememberedDraft = selectedDraftByThread.current[key];
     if (!initialSent && hasDrafts) {
       setSelectedDraftId(rememberedDraft || firstDraftKey);
@@ -624,7 +846,11 @@ export function Composer({
     const isDraftSave = sendMode === "draft";
     if (mode === "accept" && onAcceptAndSend) {
       const result = await onAcceptAndSend(text, targetChannel, replyId, attachmentIds, sendMode, recipients);
-      if (isDraftSave || result === "draft_saved" || result === false) {
+      if (isDraftSave || result === "draft_saved") return;
+      if (result === false || result === "unconfirmed") {
+        // Refused, failed or not confirmed: his text is never dropped. It stays in the box and survives a reload.
+        typedByThread.current[key] = text;
+        saveComposerDraft(key, text);
         return;
       }
       forgetTyped();
@@ -632,22 +858,25 @@ export function Composer({
       setExpandedDraftThreadKey(null);
       setIsMobileEnOpen(false);
       setAttachments([]);
-      if (result === "unconfirmed") return; // cleared so it is not sent twice, but never shown as sent
       setIsSent(true);
       setUndoSeconds(30);
     } else if (mode === "manual" && onSendManualReply) {
       const result = await onSendManualReply(text, targetChannel, replyId, attachmentIds, sendMode, recipients);
-      if (isDraftSave || result === "draft_saved" || result === false) {
+      if (isDraftSave || result === "draft_saved") return;
+      if (result === false || result === "unconfirmed") {
+        typedByThread.current[key] = text;
+        saveComposerDraft(key, text);
         return;
       }
       forgetTyped();
       if (threadKeyRef.current !== key) return;
+      setEnhanceSession(null);
+      setEnhancedDraftsState((prev) => (prev?.threadKey === key ? null : prev));
       setAttachments([]);
       setContent("");
       if (onClearReplyingTo) {
         onClearReplyingTo();
       }
-      if (result === "unconfirmed") return;
       setIsSent(true);
       setUndoSeconds(30);
     }
@@ -892,6 +1121,8 @@ export function Composer({
                 </button>
               </div>
             )}
+
+            {renderEnhanceStatusBanner()}
 
             {isEnhanceOpen && renderEnhanceBar(true)}
 
@@ -1211,6 +1442,7 @@ export function Composer({
             </div>
 
             {/* Mobile Floating Enhance Prompt Bar (only open when Enhance button clicked) */}
+            {renderEnhanceStatusBanner()}
             {isEnhanceOpen && renderEnhanceBar(true)}
 
             {/* Single Side-by-Side Bottom Action Row (pr-12 avoids overlap with floating Astra FAB) */}
@@ -1522,6 +1754,7 @@ export function Composer({
           </div>
 
           {/* Floating Enhance / Redraft Prompt Bar (only open when Enhance button is clicked) */}
+          {renderEnhanceStatusBanner()}
           {isEnhanceOpen && renderEnhanceBar(false)}
 
           {/* Clean Bottom Utility & Action Row (borderless ghost utilities, single primary CTA) */}

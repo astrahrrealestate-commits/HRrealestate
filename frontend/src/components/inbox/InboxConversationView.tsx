@@ -18,6 +18,7 @@ import {
   AlertTriangle,
   Link2,
   Mail,
+  RotateCcw,
 } from "lucide-react";
 import { InboxThread, ThreadMessage } from "@/types/inbox";
 import { Avatar } from "@/components/ui/Avatar";
@@ -65,6 +66,7 @@ interface InboxConversationViewProps {
     recipients?: SendRecipients
   ) => void | Promise<boolean | "draft_saved" | "unconfirmed">;
   onMarkDone?: (threadId: string) => void;
+  onReopen?: (threadId: string) => void;
   onSnooze?: (threadId: string) => void;
   onMarkUnread?: (threadId: string) => void;
   onTenantLinked?: (threadId: string, tenantName: string) => void;
@@ -86,6 +88,7 @@ export function InboxConversationView({
   canSend,
   onSendManualReply,
   onMarkDone,
+  onReopen,
   onSnooze,
   onMarkUnread,
   onTenantLinked,
@@ -169,17 +172,17 @@ export function InboxConversationView({
       Array.isArray(thread.messages) && thread.messages.length > 0
         ? thread.messages
         : [
-            {
-              id: `msg-${thread.id}-single`,
-              sender: "tenant" as const,
-              senderName: thread.senderName,
-              senderContact: thread.senderContact,
-              sentAt: thread.receivedAt,
-              timeFormatted: thread.relativeTime || "Today",
-              body: thread.latestSnippet || thread.subject || "",
-              channel: thread.channel,
-            },
-          ];
+          {
+            id: `msg-${thread.id}-single`,
+            sender: "tenant" as const,
+            senderName: thread.senderName,
+            senderContact: thread.senderContact,
+            sentAt: thread.receivedAt,
+            timeFormatted: thread.relativeTime || "Today",
+            body: thread.latestSnippet || thread.subject || "",
+            channel: thread.channel,
+          },
+        ];
     setLocalMessages(msgs);
 
     if (prevThreadIdRef.current !== thread.id) {
@@ -349,10 +352,10 @@ export function InboxConversationView({
       channel: outboundChannel,
       replyTo: targetReply
         ? {
-            id: targetReply.id,
-            sender: targetReply.sender,
-            text: targetReply.text,
-          }
+          id: targetReply.id,
+          sender: targetReply.sender,
+          text: targetReply.text,
+        }
         : undefined,
     };
 
@@ -549,15 +552,27 @@ export function InboxConversationView({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => onMarkDone?.(thread.id)}
-              className="w-8 h-8 rounded-[10px] bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[var(--ink)] flex items-center justify-center transition-colors cursor-pointer"
-              title="Mark thread done"
-              aria-label="Mark done"
-            >
-              <Check className="w-4 h-4 stroke-[2.2]" />
-            </button>
+            {thread.status === "closed" && onReopen ? (
+              <button
+                type="button"
+                onClick={() => onReopen(thread.id)}
+                className="w-8 h-8 rounded-[10px] bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[var(--ink)] flex items-center justify-center transition-colors cursor-pointer"
+                title={t("inbox.reopen", "Reopen")}
+                aria-label={t("inbox.reopen", "Reopen")}
+              >
+                <RotateCcw className="w-4 h-4 stroke-[2.2]" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onMarkDone?.(thread.id)}
+                className="w-8 h-8 rounded-[10px] bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[var(--ink)] flex items-center justify-center transition-colors cursor-pointer"
+                title="Mark thread done"
+                aria-label="Mark done"
+              >
+                <Check className="w-4 h-4 stroke-[2.2]" />
+              </button>
+            )}
 
             <div className="relative" ref={mobileMoreMenuRef}>
               <button
@@ -720,16 +735,29 @@ export function InboxConversationView({
             </Button>
           )}
 
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={<Check className="w-3.5 h-3.5" />}
-            onClick={() => onMarkDone?.(thread.id)}
-            className="text-xs px-2 h-7.5"
-            title="Mark thread done"
-          >
-            Done
-          </Button>
+          {thread.status === "closed" && onReopen ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<RotateCcw className="w-3.5 h-3.5" />}
+              onClick={() => onReopen(thread.id)}
+              className="text-xs px-2 h-7.5"
+              title={t("inbox.reopen", "Reopen")}
+            >
+              {t("inbox.reopen", "Reopen")}
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<Check className="w-3.5 h-3.5" />}
+              onClick={() => onMarkDone?.(thread.id)}
+              className="text-xs px-2 h-7.5"
+              title="Mark thread done"
+            >
+              Done
+            </Button>
+          )}
 
           <div className="relative" ref={moreMenuRef}>
             <Button
@@ -1091,26 +1119,26 @@ export function InboxConversationView({
             data={
               thread.aiUnderstanding
                 ? {
-                    urgency: thread.urgency,
-                    contractorName: thread.aiUnderstanding.suggestedContractor || undefined,
-                    facts: thread.aiUnderstanding.customFacts
-                      ?.filter((f) => f.label !== "Ticket" || !f.value?.startsWith("#"))
-                      ?.map((f) => ({
-                        label: f.label,
-                        value: f.value,
-                        isAlert: f.isAlert,
-                      })),
-                  }
+                  urgency: thread.urgency,
+                  contractorName: thread.aiUnderstanding.suggestedContractor || undefined,
+                  facts: thread.aiUnderstanding.customFacts
+                    ?.filter((f) => f.label !== "Ticket" || !f.value?.startsWith("#"))
+                    ?.map((f) => ({
+                      label: f.label,
+                      value: f.value,
+                      isAlert: f.isAlert,
+                    })),
+                }
                 : {
-                    urgency: thread.urgency,
-                    facts: [
-                      { label: "Category", value: thread.category.toUpperCase() },
-                      { label: "Priority", value: (thread.urgency || "normal").toUpperCase(), isAlert: thread.urgency === "emergency" || thread.urgency === "high" },
-                      ...(thread.unitLabel ? [{ label: "Unit", value: thread.unitLabel }] : []),
-                      { label: "Tenant", value: thread.senderName },
-                      { label: "Channel", value: thread.channel.toUpperCase() },
-                    ],
-                  }
+                  urgency: thread.urgency,
+                  facts: [
+                    { label: "Category", value: thread.category.toUpperCase() },
+                    { label: "Priority", value: (thread.urgency || "normal").toUpperCase(), isAlert: thread.urgency === "emergency" || thread.urgency === "high" },
+                    ...(thread.unitLabel ? [{ label: "Unit", value: thread.unitLabel }] : []),
+                    { label: "Tenant", value: thread.senderName },
+                    { label: "Channel", value: thread.channel.toUpperCase() },
+                  ],
+                }
             }
           />
         </div>
@@ -1134,22 +1162,22 @@ export function InboxConversationView({
           isSent
             ? []
             : (() => {
-                const preferred =
-                  thread.channel === "whatsapp"
-                    ? thread.draftProposal?.whatsappDrafts
-                    : thread.draftProposal?.gmailDrafts;
-                if (preferred && preferred.length > 0) return preferred;
-                if (thread.draftProposal?.drafts?.length) return thread.draftProposal.drafts;
-                if (thread.draftProposal?.whatsappDrafts?.length) return thread.draftProposal.whatsappDrafts;
-                if (thread.draftProposal?.gmailDrafts?.length) return thread.draftProposal.gmailDrafts;
-                return [];
-              })()
+              const preferred =
+                thread.channel === "whatsapp"
+                  ? thread.draftProposal?.whatsappDrafts
+                  : thread.draftProposal?.gmailDrafts;
+              if (preferred && preferred.length > 0) return preferred;
+              if (thread.draftProposal?.drafts?.length) return thread.draftProposal.drafts;
+              if (thread.draftProposal?.whatsappDrafts?.length) return thread.draftProposal.whatsappDrafts;
+              if (thread.draftProposal?.gmailDrafts?.length) return thread.draftProposal.gmailDrafts;
+              return [];
+            })()
         }
         draftPersona={isSent ? undefined : thread.draftProposal?.persona}
         detectedLanguage={thread.detectedLanguage || "Dutch (detected)"}
         channel={thread.channel}
         recipientName={thread.senderName}
-        recipientPhone={thread.senderContact}
+        recipientPhone={thread.senderContact && !thread.senderContact.includes("@") ? thread.senderContact : undefined}
         recipientEmail={thread.senderContact?.includes("@") ? thread.senderContact : undefined}
         subject={thread.subject}
         externalThreadId={thread.externalThreadId}
@@ -1164,6 +1192,7 @@ export function InboxConversationView({
           handleAcceptAndSend(text, channel, replyId, true, attachmentIds, sendMode, recipients)
         }
         onUndo={handleUndo}
+        draftHoldReason={thread.draftHoldReason}
         isSent={isSent}
       />
 
@@ -1176,7 +1205,7 @@ export function InboxConversationView({
             issueTitle: thread.issueTitle || thread.subject || "Maintenance Request",
             unitLabel: thread.unitLabel || "Unassigned Unit",
             tenantName: thread.senderName || "Tenant",
-            tenantPhone: thread.senderContact || "",
+            tenantPhone: thread.senderContact && !thread.senderContact.includes("@") ? thread.senderContact : "",
             category: "appliance",
             contractorName: thread.aiUnderstanding?.suggestedContractor || "",
             contractorTrade: "",

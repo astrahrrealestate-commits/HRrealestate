@@ -24,9 +24,10 @@ def test_default_persona_is_real_harjot_persona_under_limit() -> None:
 def test_understanding_v6_handles_category_urgency_waiting_and_invoices() -> None:
     text = load_prompt(PromptRef(name="understanding", version="v6")).text
     v7_text = load_prompt(PromptRef(name="understanding", version="v7")).text
-    assert UNDERSTANDING.prompt.key == "understanding/v7"
+    assert UNDERSTANDING.prompt.key == "understanding/v8"
     assert sees_sender("v6")
     assert sees_sender("v7")
+    assert sees_sender("v8")
     for p_text in (text, v7_text):
         for c in (*SHOWN_CATEGORIES, Category.spam):
             assert f"`{c.value}`" in p_text

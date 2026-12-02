@@ -24,6 +24,7 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy import case as sql_case
 from sqlalchemy.orm import Session
 
+from app.api.agent import coverage_cache
 from app.api.agent.calendar_match import open_case_on, unit_named
 from app.api.agent.cards import ActionButtonData, AssistantCardData, PreviewCardData, build_cards_list
 from app.api.agent.cards import CardActionData as CardActionData  # re-exported: callers import the card shapes here
@@ -59,6 +60,7 @@ from app.contracts.sourced_answer import Source
 from app.core.errors import AgentFailedError, NotFoundError
 from app.core.ids import case_ref as short_case_ref
 from app.core.ids import new_id
+from app.core.language import detect_language
 from app.core.localtime import to_local
 from app.core.logging import get_logger
 from app.core.settings import Settings
@@ -217,9 +219,26 @@ class UpdateConversationRequest(BaseModel):
     hidden: bool | None = None
 
 
-def _case_label(session: Session, case: Case) -> str:
-    unit = session.get(Unit, case.unit_id) if case.unit_id else None
-    person = session.get(Person, case.primary_person_id) if case.primary_person_id else None
+def _case_label(
+    session: Session,
+    case: Case,
+    units_by_id: dict[UUID, Unit] | None = None,
+    people_by_id: dict[UUID, Person] | None = None,
+) -> str:
+    unit = (
+        (units_by_id.get(case.unit_id) if units_by_id is not None else session.get(Unit, case.unit_id))
+        if case.unit_id
+        else None
+    )
+    person = (
+        (
+            people_by_id.get(case.primary_person_id)
+            if people_by_id is not None
+            else session.get(Person, case.primary_person_id)
+        )
+        if case.primary_person_id
+        else None
+    )
     addr = (unit.address or unit.label) if unit else "General"
     name = person.display_name if person else "Unknown sender"
     cat = case.category.value if case.category else "general"
@@ -232,18 +251,24 @@ def _message_coverage_fact(session: Session, company_id: UUID, now: datetime) ->
     lines = [f"Current local time: {local_now:%Y-%m-%d %H:%M} ({local_now:%A})"]
     try:
         is_chat = MessageRow.pipeline_status == PipelineStatus.skipped
-        rows = session.execute(
-            select(
-                MessageRow.channel,
-                is_chat,
-                func.count(MessageRow.id),
-                func.min(MessageRow.sent_at),
-                func.max(MessageRow.sent_at),
-            )
-            .where(MessageRow.company_id == company_id)
-            .group_by(MessageRow.channel, is_chat)
-            .order_by(MessageRow.channel, is_chat)
-        ).all()
+        rows = coverage_cache.cached_rows(
+            company_id,
+            lambda: [
+                tuple(r)
+                for r in session.execute(
+                    select(
+                        MessageRow.channel,
+                        is_chat,
+                        func.count(MessageRow.id),
+                        func.min(MessageRow.sent_at),
+                        func.max(MessageRow.sent_at),
+                    )
+                    .where(MessageRow.company_id == company_id)
+                    .group_by(MessageRow.channel, is_chat)
+                    .order_by(MessageRow.channel, is_chat)
+                ).all()
+            ],
+        )
         if not rows:
             lines.append("Message archive coverage: no messages stored yet.")
         else:
@@ -653,7 +678,7 @@ def _resolve_draft_card(
                 caseId=case_id_str,
                 externalUrl=ext_url,
                 threadSearchUrl=thread_url,
-                personaName=act.persona_name,
+                personaName=("Harjot Singh" if act.persona_name == "Harjot (mock persona)" else act.persona_name),
                 personaVersion=act.persona_version,
             )
         except Exception as e:
@@ -1504,7 +1529,16 @@ def _api_steps(
 
 
 def _plain_reply(
-    engine: Engine, conv_id: UUID, req: AskAgentRequest, text: str, stage: str, reason: str | None, now: datetime
+    engine: Engine,
+    conv_id: UUID,
+    req: AskAgentRequest,
+    text: str,
+    stage: str,
+    reason: str | None,
+    now: datetime,
+    *,
+    user_turn_id: UUID | None = None,
+    started_at: datetime | None = None,
 ) -> AskAgentResponse:
     """A stored turn that is only a sentence: no cards or actions (the usual suggestion pills still show)."""
     return _finish_agent_response(
@@ -1523,6 +1557,8 @@ def _plain_reply(
         suggestions=[],
         now=now,
         briefs=[],
+        user_turn_id=user_turn_id,
+        started_at=started_at,
     )
 
 
@@ -1546,6 +1582,8 @@ def _finish_agent_response(
     turn_id: UUID | None = None,
     sources: Sequence[Source] = (),
     open_case_id: UUID | None = None,
+    user_turn_id: UUID | None = None,
+    started_at: datetime | None = None,
 ) -> AskAgentResponse:
     ans_text = _clean_executive_answer(ans_text)
     effective_preview_cards = (
@@ -1569,16 +1607,20 @@ def _finish_agent_response(
         )
         current_focus = next_focus(base_focus, preview_card.model_dump() if preview_card else None)
 
+        user_at = started_at or now
+        reply_at = max(datetime.now(UTC), user_at + timedelta(microseconds=1))
         conv.focus_state = current_focus
-        conv.last_turn_at = now
+        conv.last_turn_at = reply_at
 
         user_turn = AgentTurn(
+            id=user_turn_id or new_id(),
             company_id=conv.company_id,
             conversation_id=conv.id,
             text=req.query,
             status=TurnStatus.done,
             answer=None,
             page_context={"context": req.context},
+            created_at=user_at,
         )
         session.add(user_turn)
 
@@ -1598,6 +1640,7 @@ def _finish_agent_response(
                 "suggestedPrompts": suggestions,
                 "sources": [s.model_dump() for s in sources],
             },
+            created_at=reply_at,
         )
         session.add(agent_turn)
         session.commit()
@@ -1691,6 +1734,7 @@ def ask_agent(
     principal: Annotated[Principal, Depends(require_session)],
 ) -> AskAgentResponse:
     now = datetime.now(UTC)
+    user_turn_id = new_id()
     pipeline_stage = "llm_concierge"
     fallback_reason = None
     with Session(engine) as session:
@@ -1717,7 +1761,9 @@ def ask_agent(
 
         conv_id = conv.id
         if greeting := greeting_reply(req.query):  # before any query or model call
-            return _plain_reply(engine, conv_id, req, greeting, "greeting", None, now)
+            return _plain_reply(
+                engine, conv_id, req, greeting, "greeting", None, now, user_turn_id=user_turn_id, started_at=now
+            )
         history = (req.history or [])[-MAX_HISTORY:]
 
         q_low = req.query.strip().strip("\"'“”`").lower()
@@ -1797,6 +1843,24 @@ def ask_agent(
             except Exception as e:
                 log.warning("api.superagent.case_msgs_enrich_failed", error=str(e))
 
+        unit_ids = {c.unit_id for c in cases if c.unit_id is not None}
+        person_ids = {c.primary_person_id for c in cases if c.primary_person_id is not None}
+        units_by_id = (
+            {u.id: u for u in session.scalars(select(Unit).where(Unit.company_id == company_id, Unit.id.in_(unit_ids)))}
+            if unit_ids
+            else {}
+        )
+        people_by_id = (
+            {
+                p.id: p
+                for p in session.scalars(
+                    select(Person).where(Person.company_id == company_id, Person.id.in_(person_ids))
+                )
+            }
+            if person_ids
+            else {}
+        )
+
         briefs = []
         for c in cases:
             recent_lines = case_msgs_map.get(c.id, [])
@@ -1805,7 +1869,15 @@ def ask_agent(
                 summary = f"[Linked to BRIXX Work Order #{c.brixx_ref}] {summary}".strip()
             if recent_lines:
                 summary += " | Recent messages: " + " ; ".join(reversed(recent_lines))
-            briefs.append(CaseBrief(c.id, _case_label(session, c), c.state.value, c.urgency.value, summary))
+            briefs.append(
+                CaseBrief(
+                    c.id,
+                    _case_label(session, c, units_by_id=units_by_id, people_by_id=people_by_id),
+                    c.state.value,
+                    c.urgency.value,
+                    summary,
+                )
+            )
 
         # Order briefs by real-world urgency (emergency > high > normal > low), keeping temporal order within a tier
         _urgency_weights = {"emergency": 0, "high": 1, "normal": 2, "low": 3}
@@ -1832,6 +1904,8 @@ def ask_agent(
                 suggestions=["Show my tasks", "What should I do first?", "Show open tickets"],
                 now=now,
                 briefs=briefs,
+                user_turn_id=user_turn_id,
+                started_at=now,
             )
 
         # Document RAG ONLY for explicit document/file/PDF retrieval (never for analytics or counts)
@@ -1932,7 +2006,7 @@ def ask_agent(
                                 isPrimary=False,
                             )
                         )
-                        unit_label = "Portfolio Document"
+                        unit_label = ""
                         doc_text_low = (matched_doc.title + " " + (matched_doc.drive_folder or "")).lower()
                         unit_rows = session.scalars(
                             select(Unit).where(Unit.company_id == company_id, Unit.valid_to.is_(None))
@@ -2091,7 +2165,17 @@ def ask_agent(
             # Every provider failed: further model calls would take minutes to fail the same way. An exact command
             # still runs below without the planner.
             if is_transient(exc) and owner_commands.fallback_command(req.query) is None:
-                return _plain_reply(engine, conv_id, req, PLANNER_DOWN, pipeline_stage, fallback_reason, now)
+                return _plain_reply(
+                    engine,
+                    conv_id,
+                    req,
+                    PLANNER_DOWN,
+                    pipeline_stage,
+                    fallback_reason,
+                    now,
+                    user_turn_id=user_turn_id,
+                    started_at=now,
+                )
 
     # 2. Guard plan steps, compute property scope, expand multi-drafts, understand un-triaged messages, and dispatch
     turn_id = new_id()
@@ -2256,6 +2340,8 @@ def ask_agent(
             preview_cards=preview_cards(segments),
             turn_id=turn_id,
             open_case_id=open_case_id,
+            user_turn_id=user_turn_id,
+            started_at=now,
         )
 
     # If the response is empty or an unhandled placeholder, invoke Gemini or clean executive domain generator
@@ -2518,11 +2604,7 @@ def ask_agent(
         # Check for case status snapshot card
         if r.intent == Intent.case_status and r.data and not preview_card and not draft_cards:
             status_cid = r.data.get("case_id") or cid_str or (str(briefs[0].case_id) if briefs else None)
-            unit_lbl_step = (
-                r.summary.split(":")[0]
-                if ":" in r.summary and len(r.summary.split(":")[0]) < 80
-                else "Portfolio Ticket"
-            )
+            unit_lbl_step = r.summary.split(":")[0] if ":" in r.summary and len(r.summary.split(":")[0]) < 80 else ""
             preview_card = PreviewCardData(
                 type="case_summary",
                 badgeLabel="TICKET",
@@ -2588,9 +2670,14 @@ def ask_agent(
         list(draft_cards) if draft_cards else ([preview_card] if preview_card else [])
     )
 
-    card_briefs = list(scope.briefs) if scope.kind == "scoped" else list(briefs)
+    is_nl_query = detect_language(req.query) == "nl"
+    card_briefs = [] if scope.kind == "unknown" else (list(scope.briefs) if scope.kind == "scoped" else list(briefs))
     if scope.kind == "unknown":
-        ans_text = f"I don't have a property on {scope.street} in your portfolio."
+        ans_text = (
+            f"Ik heb geen pand op {scope.street} in uw portefeuille gevonden."
+            if is_nl_query
+            else f"I don't have a property on {scope.street} in your portfolio."
+        )
         preview_card = None
         preview_cards_list = []
         action_buttons = []
@@ -2598,8 +2685,9 @@ def ask_agent(
         suggested_action = None
 
     # Populate dynamic navigation and micro-cards for priority/maintenance inquiries from real DB state
-    if _is_prioritization_query(q_low) or any(
-        k in q_low for k in ["priority", "first", "ticket", "maintenance", "repair", "urgent", "emergency"]
+    if scope.kind != "unknown" and (
+        _is_prioritization_query(q_low)
+        or any(k in q_low for k in ["priority", "first", "ticket", "maintenance", "repair", "urgent", "emergency"])
     ):
         if not preview_card and card_briefs and not asks_for_clarification(_clean_executive_answer(ans_text)):
             # Smartly cap at top 3 cases ordered by priority
@@ -2704,7 +2792,7 @@ def ask_agent(
                     isPrimary=True,
                 )
             )
-    elif any(k in q_low for k in ["quote", "quotes", "invoice", "factuur", "bill"]):
+    elif scope.kind != "unknown" and any(k in q_low for k in ["quote", "quotes", "invoice", "factuur", "bill"]):
         if not preview_card:
             try:
                 quote_rows = list(
@@ -2770,21 +2858,33 @@ def ask_agent(
     if len(draft_or_notice_cards) > 1 and draft_msg_cards:
         bullet_lines = []
         for d_card in draft_or_notice_cards:
-            unit_name = d_card.unitLabel or d_card.title or "Portfolio Case"
+            unit_name = d_card.unitLabel or d_card.recipient or d_card.title or "Thread"
             if d_card.type == "draft_message":
                 chan_label = "WhatsApp" if (d_card.channel or "").lower() == "whatsapp" else "Gmail"
                 bullet_lines.append(f"• **{unit_name}** ({chan_label})")
             else:
-                bullet_lines.append(f"• **{unit_name}** (Notice — review in Inbox)")
+                bullet_lines.append(
+                    f"• **{unit_name}** ({'Melding — bekijk in Inbox' if is_nl_query else 'Notice — review in Inbox'})"
+                )
         n_d = len(draft_msg_cards)
-        noun = "reply" if n_d == 1 else "replies"
         skipped_note = f" ({'; '.join(skipped_auto_notes)})" if skipped_auto_notes else ""
-        ans_text = (
-            f"Here {'is' if n_d == 1 else 'are'} the {n_d} draft {noun} ready for your review{skipped_note}:\n\n"
-            + "\n".join(bullet_lines)
-            + "\n\nReview each draft and tap **Accept and send** below."
-            + details_removed_note
-        )
+        if is_nl_query:
+            noun_nl = "conceptantwoord" if n_d == 1 else "conceptantwoorden"
+            verb_nl = "staat" if n_d == 1 else "staan"
+            ans_text = (
+                f"Hier {verb_nl} de {n_d} {noun_nl} klaar voor uw beoordeling{skipped_note}:\n\n"
+                + "\n".join(bullet_lines)
+                + "\n\nControleer elk concept en klik hieronder op **Accept and send**."
+                + details_removed_note
+            )
+        else:
+            noun = "reply" if n_d == 1 else "replies"
+            ans_text = (
+                f"Here {'is' if n_d == 1 else 'are'} the {n_d} draft {noun} ready for your review{skipped_note}:\n\n"
+                + "\n".join(bullet_lines)
+                + "\n\nReview each draft and tap **Accept and send** below."
+                + details_removed_note
+            )
     elif len(draft_msg_cards) == 1 and (
         not ans_text
         or "Draft 1:" in ans_text
@@ -2803,17 +2903,33 @@ def ask_agent(
             ]
         )
     ):
-        target_name = draft_msg_cards[0].unitLabel or "Portfolio"
+        target_name = (
+            draft_msg_cards[0].unitLabel
+            or draft_msg_cards[0].recipient
+            or ("dit gesprek" if is_nl_query else "this thread")
+        )
         if plan and any(s.intent == Intent.show_drafts for s in plan.steps) and "reply drafted" not in ans_text.lower():
-            ans_text = (
-                f"Here is the draft reply waiting for **{target_name}**. "
-                "You can review the message and tap **Accept and send** below." + details_removed_note
-            )
+            if is_nl_query:
+                ans_text = (
+                    f"Hier is het conceptantwoord voor **{target_name}**. "
+                    "U kunt het bericht bekijken en hieronder op **Accept and send** klikken." + details_removed_note
+                )
+            else:
+                ans_text = (
+                    f"Here is the draft reply waiting for **{target_name}**. "
+                    "You can review the message and tap **Accept and send** below." + details_removed_note
+                )
         else:
-            ans_text = (
-                f"I have prepared a draft reply for **{target_name}**. "
-                "You can review the message and tap **Accept and send** below." + details_removed_note
-            )
+            if is_nl_query:
+                ans_text = (
+                    f"Ik heb een conceptantwoord klaargezet voor **{target_name}**. "
+                    "U kunt het bericht bekijken en hieronder op **Accept and send** klikken." + details_removed_note
+                )
+            else:
+                ans_text = (
+                    f"I have prepared a draft reply for **{target_name}**. "
+                    "You can review the message and tap **Accept and send** below." + details_removed_note
+                )
 
     if len(draft_msg_cards) == 1:
         note = channel_note(req.query, draft_msg_cards[0].channel, draft_msg_cards[0].recipient)
@@ -2830,15 +2946,30 @@ def ask_agent(
 
     if not _clean_executive_answer(ans_text).strip():  # cards without a sentence, or a property with nothing open
         if scope.kind == "scoped" and not card_briefs:
-            ans_text = "No open cases found for the property you named."
+            ans_text = (
+                "Geen openstaande zaken gevonden voor het genoemde pand."
+                if is_nl_query
+                else "No open cases found for the property you named."
+            )
         elif skipped_auto_notes and not preview_cards_list:
-            ans_text = "None of the open cases currently need a new reply."
+            ans_text = (
+                "Geen van de openstaande zaken vereist momenteel een nieuw antwoord."
+                if is_nl_query
+                else "None of the open cases currently need a new reply."
+            )
         elif preview_cards_list:
-            tail = " for the property you named." if scope.kind == "scoped" else "."
-            n_cards = len(preview_cards_list)
-            noun = "ticket" if n_cards == 1 else "tickets"
-            verb = "is the" if n_cards == 1 else f"are the {n_cards}"
-            ans_text = f"Here {verb} highest-priority {noun}{tail}"
+            if is_nl_query:
+                tail = " voor het genoemde pand." if scope.kind == "scoped" else "."
+                n_cards = len(preview_cards_list)
+                noun = "ticket" if n_cards == 1 else "tickets"
+                verb = "is het" if n_cards == 1 else f"zijn de {n_cards}"
+                ans_text = f"Hier {verb} belangrijkste {noun}{tail}"
+            else:
+                tail = " for the property you named." if scope.kind == "scoped" else "."
+                n_cards = len(preview_cards_list)
+                noun = "ticket" if n_cards == 1 else "tickets"
+                verb = "is the" if n_cards == 1 else f"are the {n_cards}"
+                ans_text = f"Here {verb} highest-priority {noun}{tail}"
 
     # Build polymorphic AssistantCardData list and 3 safe, executable workflow suggestions
     target_cards = preview_cards_list if preview_cards_list else ([preview_card] if preview_card else [])
@@ -2876,6 +3007,8 @@ def ask_agent(
         turn_id=turn_id,
         sources=sources,
         open_case_id=open_case_id,
+        user_turn_id=user_turn_id,
+        started_at=now,
     )
 
 
@@ -2961,7 +3094,9 @@ def get_conversation_detail(
 
         turns_db = list(
             session.scalars(
-                select(AgentTurn).where(AgentTurn.conversation_id == cid).order_by(AgentTurn.created_at.asc())
+                select(AgentTurn)
+                .where(AgentTurn.conversation_id == cid)
+                .order_by(AgentTurn.created_at.asc(), AgentTurn.answer.is_not(None).asc(), AgentTurn.id.asc())
             ).all()
         )
 

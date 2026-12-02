@@ -1,16 +1,17 @@
 """Batched read-only loaders for `/api/inbox/threads` and `/api/inbox/stats`."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.context.message_origin import is_from_owner, mailbox_addresses, owner_emails
 from app.context.sender_label import UNASSIGNED_UNIT
 from app.context.shown_sender import saved_names, sender_person_ids
-from app.contracts import ActionType, Channel, Direction
+from app.contracts import ActionType, Channel
 from app.db.models import (
     ActionRow,
     Approval,
@@ -45,6 +46,8 @@ class ThreadMessagesBatch:
     saved_names: dict[UUID, str]  # message id → the saved contact name of its sender
     sender_person_by_msg: dict[UUID, UUID]  # each case's shown incoming message → who wrote it
     unit_by_person: dict[UUID, str]  # those writers → the flat of their current lease
+    own_addresses: frozenset[str] = frozenset()
+    primary_identities: dict[UUID, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -73,6 +76,8 @@ def _leased_flats(session: Session, company_id: UUID, person_ids: set[UUID]) -> 
             Lease.company_id == company_id,
             Unit.company_id == company_id,
             LeaseParty.person_id.in_(person_ids),
+            Unit.valid_to.is_(None),
+            Lease.valid_from <= today,
             (Lease.valid_to.is_(None)) | (Lease.valid_to >= today),
         )
         .order_by(Lease.valid_to.is_(None).desc(), Lease.valid_to.desc(), Lease.valid_from.desc(), Lease.id.desc())
@@ -86,12 +91,13 @@ def _leased_flats(session: Session, company_id: UUID, person_ids: set[UUID]) -> 
 def load_messages_batch(session: Session, company_id: UUID, cases: list[Case]) -> ThreadMessagesBatch:
     """Prefetches messages (including shared thread_ref siblings), people, units, and understanding in 7 queries."""
     company = session.get(Company, company_id)
+    own_addresses = owner_emails(session, company_id) | mailbox_addresses(session, company_id)
     company_units = [
         (row[0], row[1])
         for row in session.execute(select(Unit.label, Unit.address).where(Unit.company_id == company_id)).all()
     ]
     if not cases:
-        return ThreadMessagesBatch(company, company_units, {}, {}, {}, set(), {}, {}, {}, {})
+        return ThreadMessagesBatch(company, company_units, {}, {}, {}, set(), {}, {}, {}, {}, own_addresses, {})
 
     case_ids = [c.id for c in cases]
     links = session.scalars(
@@ -160,7 +166,7 @@ def load_messages_batch(session: Session, company_id: UUID, cases: list[Case]) -
             continue
         combined.sort(key=lambda m: m.sent_at or epoch)
         msgs_by_case[c.id] = combined
-        inbound_msgs = [m for m in combined if m.direction != Direction.outbound]
+        inbound_msgs = [m for m in combined if not is_from_owner(m, own_addresses)]
         tenant_msg = inbound_msgs[-1] if inbound_msgs else combined[0]
         shown_incoming.extend(inbound_msgs[-1:])
         target_und_msg_ids.add(tenant_msg.id)
@@ -187,6 +193,19 @@ def load_messages_batch(session: Session, company_id: UUID, cases: list[Case]) -
                 )
             ).all()
         )
+    primary_identities: dict[UUID, str] = {}
+    primary_pids = {c.primary_person_id for c in cases if c.primary_person_id}
+    if primary_pids:
+        for pid, ident in session.execute(
+            select(ChannelIdentity.person_id, ChannelIdentity.identity)
+            .where(
+                ChannelIdentity.company_id == company_id,
+                ChannelIdentity.person_id.in_(primary_pids),
+                ChannelIdentity.valid_to.is_(None),
+            )
+            .order_by(ChannelIdentity.valid_from.desc())
+        ).all():
+            primary_identities.setdefault(pid, ident)
 
     units_by_id: dict[UUID, Unit] = {}
     if unit_ids:
@@ -215,6 +234,8 @@ def load_messages_batch(session: Session, company_id: UUID, cases: list[Case]) -
         saved_names=saved_names(session, company_id, [m for rows in msgs_by_case.values() for m in rows]),
         sender_person_by_msg=sender_person_by_msg,
         unit_by_person=_leased_flats(session, company_id, writers),
+        own_addresses=own_addresses,
+        primary_identities=primary_identities,
     )
 
 

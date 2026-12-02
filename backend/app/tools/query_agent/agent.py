@@ -16,6 +16,7 @@ from sqlalchemy import Engine, text
 from app.contracts import PromptRef
 from app.core.errors import AgentFailedError
 from app.core.ids import case_ref
+from app.core.language import Language, detect_language
 from app.core.localtime import to_local
 from app.core.logging import get_logger
 from app.core.settings import Settings
@@ -170,11 +171,9 @@ class QueryAgentResponse:
 
 
 def _gemini_models(settings: Settings) -> list[str]:
-    candidates: list[str] = []
     if settings.llm_model.startswith("google-gla:"):
-        candidates.append(settings.llm_model.removeprefix("google-gla:"))
-    candidates.append("gemini-3.5-flash-lite")
-    return list(dict.fromkeys(candidates))
+        return [settings.llm_model.removeprefix("google-gla:")]
+    return ["gemini-3.5-flash-lite"]
 
 
 def _call_gemini(
@@ -198,7 +197,7 @@ def _call_gemini(
                         "temperature": 0.0,
                     },
                 },
-                timeout=15.0,
+                timeout=12.0,
             )
             if resp.status_code == 200:
                 data = resp.json()
@@ -215,7 +214,7 @@ def _call_gemini(
 
 QUERY_AGENT = AgentSpec(
     name="query_agent",
-    prompt=PromptRef(name="query_agent", version="v4"),
+    prompt=PromptRef(name="query_agent", version="v5"),
     output_type=SQLQueryProposal,
     finalize=lambda output, _loaded: output,
     gemini_prompted=True,
@@ -281,7 +280,20 @@ def propose_sql(
         return None
 
 
-def _human_col_label(col: str) -> str:
+# The aliases the prompt itself tells the model to use for a single number, in Dutch for a Dutch sentence.
+_COUNT_LABELS_NL: dict[str, str] = {
+    "pending_drafts_count": "Concepten die op goedkeuring wachten",
+    "open_cases_count": "Openstaande zaken",
+    "vacant_properties_count": "Leegstaande panden",
+    "total_properties": "Panden in totaal",
+    "current_tenants_count": "Huidige huurders",
+    "total_messages": "Berichten in totaal",
+}
+
+
+def _human_col_label(col: str, lang: Language = "en") -> str:
+    if lang == "nl" and col in _COUNT_LABELS_NL:
+        return _COUNT_LABELS_NL[col]
     if col in _COLUMN_LABELS:
         return _COLUMN_LABELS[col]
     return col.replace("_", " ").strip().title()
@@ -365,6 +377,14 @@ def sanitize_rows_for_display(rows: list[dict[str, Any]]) -> tuple[list[str], li
     used_labels: set[str] = set()
     for raw_col in kept_cols:
         lbl = _human_col_label(raw_col)
+        if "phone" in lbl.lower():
+            vals = [
+                str(r.get(raw_col) or "").strip()
+                for r in rows
+                if r.get(raw_col) is not None and str(r.get(raw_col)).strip()
+            ]
+            if vals and all("@" in v for v in vals):
+                lbl = "Email"
         if lbl in used_labels:
             lbl = raw_col.replace("_", " ").strip().title()
         used_labels.add(lbl)
@@ -373,7 +393,12 @@ def sanitize_rows_for_display(rows: list[dict[str, Any]]) -> tuple[list[str], li
     seen: set[tuple[str, ...]] = set()
     display_rows: list[dict[str, Any]] = []
     for r in rows:
-        formatted = {lbl: _format_cell_value(raw_col, r.get(raw_col)) for raw_col, lbl in col_pairs}
+        formatted = {}
+        for raw_col, lbl in col_pairs:
+            cell = _format_cell_value(raw_col, r.get(raw_col))
+            if "phone" in lbl.lower() and "@" in cell:
+                cell = "—"
+            formatted[lbl] = cell
         sig = tuple(formatted.values())
         if sig in seen:
             continue
@@ -388,6 +413,8 @@ def synthesize_query_answer(
     display_rows: list[dict[str, Any]],
     row_count: int,
     settings: Settings,
+    *,
+    answer_language: Language | None = None,
 ) -> str | None:
     """Turn sanitized query rows into an executive prose/bullet answer via Gemini or Groq.
 
@@ -401,16 +428,16 @@ def synthesize_query_answer(
         or not display_rows
     ):
         return None
-    if row_count == 1 and len(display_rows[0]) <= 1:
-        return None
 
+    lang = answer_language if answer_language in ("nl", "en") else detect_language(question)
+    lang_hint = "\nRespond in Dutch." if lang == "nl" else ("\nRespond in English." if lang == "en" else "")
     payload = {
         "question": question,
         "total_matching_rows": row_count,
         "rows_shown": display_rows[:15],
     }
     prompt = (
-        f"Owner Question: {question}\n\n"
+        f"Owner Question: {question}{lang_hint}\n\n"
         f"Verified Portfolio Query Results:\n{data_block('data', json.dumps(payload, ensure_ascii=False))}\n\n"
         'Respond ONLY with JSON: {"answer": "..."}'
     )
@@ -432,6 +459,8 @@ def _synthesize_occupancy_breakdown(
     question: str,
     col_name: str,
     val: Any,
+    *,
+    lang: Language = "en",
 ) -> str | None:
     """Provides a clear, contextual breakdown for occupancy queries (avoiding confusing bare isolated numbers)."""
     if engine is None or company_id is None:
@@ -444,7 +473,9 @@ def _synthesize_occupancy_breakdown(
         bool(re.search(r"\b(tenant|tenants|tenat|tenats|tenaant|tenaants|huurder|huurders)\b", q_low))
         or "tenant" in col_low
     )
-    is_vacant_q = bool(re.search(r"\b(vacant|vacancy|leegstand|leegstaand)\b", q_low)) or "vacan" in col_low
+    is_vacant_q = (
+        bool(re.search(r"\b(vacant|vacancy|leegstand|leegstaande|leegstaand|leeg)\b", q_low)) or "vacan" in col_low
+    )
     is_occupied_q = bool(re.search(r"\b(occupied|bezet|verhuurd)\b", q_low)) or "occup" in col_low
     is_prop_q = (
         bool(re.search(r"\b(property|properties|unit|units|portfolio|pand|panden)\b", q_low))
@@ -457,18 +488,31 @@ def _synthesize_occupancy_breakdown(
 
     try:
         with engine.connect() as conn:
-            conn.execute(text(f"SET LOCAL app.current_company_id = '{company_id}';"))
             row = (
                 conn.execute(
                     text("""
                     SELECT
-                        (SELECT count(*) FROM units WHERE valid_to IS NULL) AS total_units,
-                        (SELECT count(DISTINCT unit_id) FROM leases
-                         WHERE (valid_to IS NULL OR valid_to > CURRENT_DATE)) AS occupied_units,
+                        (SELECT count(*) FROM units WHERE company_id = :cid AND valid_to IS NULL) AS total_units,
+                        (SELECT count(DISTINCT l.unit_id) FROM leases l
+                         JOIN units u ON u.id = l.unit_id
+                         WHERE l.company_id = :cid AND u.company_id = :cid AND u.valid_to IS NULL
+                           AND l.valid_from <= (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Amsterdam')::date
+                           AND (
+                               l.valid_to IS NULL
+                               OR l.valid_to >= (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Amsterdam')::date
+                           )) AS occupied_units,
                         (SELECT count(DISTINCT lp.person_id) FROM lease_parties lp
                          JOIN leases l ON lp.lease_id = l.id
-                         WHERE (l.valid_to IS NULL OR l.valid_to > CURRENT_DATE)) AS active_tenants;
-                """)
+                         JOIN units u ON u.id = l.unit_id
+                         WHERE lp.company_id = :cid AND l.company_id = :cid AND u.company_id = :cid
+                           AND u.valid_to IS NULL
+                           AND l.valid_from <= (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Amsterdam')::date
+                           AND (
+                               l.valid_to IS NULL
+                               OR l.valid_to >= (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Amsterdam')::date
+                           )) AS active_tenants;
+                """),
+                    {"cid": company_id},
                 )
                 .mappings()
                 .first()
@@ -480,6 +524,28 @@ def _synthesize_occupancy_breakdown(
             occupied = int(row["occupied_units"] or 0)
             vacant = max(0, total - occupied)
             tenants = int(row["active_tenants"] or 0)
+
+            if lang == "nl":
+                if is_vacant_q:
+                    return (
+                        f"Er staan **{vacant} panden leeg** van de **{total} panden** in totaal. "
+                        f"De overige **{occupied} verhuurde panden** hebben **{tenants} actieve huurders**."
+                    )
+                if is_tenant_q:
+                    return (
+                        f"Er zijn **{tenants} actieve huurders** verdeeld over **{occupied} verhuurde panden**. "
+                        f"Er staan **{vacant} panden leeg** op een totaal van **{total} panden**."
+                    )
+                if is_occupied_q:
+                    return (
+                        f"Er zijn **{occupied} verhuurde panden** van de **{total} panden** in totaal, "
+                        f"met **{tenants} actieve huurders**. De overige **{vacant} panden** staan leeg."
+                    )
+                if is_prop_q:
+                    return (
+                        f"Uw portefeuille telt **{total} panden** in totaal "
+                        f"(**{occupied} verhuurd** aan {tenants} actieve huurders en **{vacant} leeg**)."
+                    )
 
             if is_vacant_q:
                 return (
@@ -517,30 +583,39 @@ def format_answer(
     *,
     engine: Engine | None = None,
     company_id: UUID | None = None,
+    answer_language: Language | None = None,
 ) -> str:
     """Formulates a factual, executive summary directly from sanitized rows."""
+    lang = answer_language if answer_language in ("nl", "en") else detect_language(question)
     if row_count == 0 or not rows:
+        if lang == "nl":
+            return f'Ik heb de portefeuillegegevens doorzocht voor *"{question}"*, maar er zijn 0 resultaten gevonden.'
         return f'I queried your portfolio records for *"{question}"*, but found 0 matching entries.'
 
     if row_count == 1 and len(rows[0]) == 1:
         col_name, val = next(iter(rows[0].items()))
         if engine is not None and company_id is not None:
-            breakdown = _synthesize_occupancy_breakdown(engine, company_id, question, col_name, val)
+            breakdown = _synthesize_occupancy_breakdown(
+                engine, company_id, question, col_name, val, lang="nl" if lang == "nl" else "en"
+            )
             if breakdown:
                 return breakdown
-        clean_label = _human_col_label(col_name)
+        clean_label = _human_col_label(col_name, lang)
         formatted_val = _format_cell_value(col_name, val, clip_summary=False)
-        return f"**Result:** **{formatted_val}** ({clean_label})"
+        return f"**{clean_label}:** **{formatted_val}**"
 
     _cols, display_rows = sanitize_rows_for_display(rows)
     if len(display_rows) == 1:
-        lines = ["Found **1** matching record:\n"]
+        lines = ["**1** resultaat gevonden:\n"] if lang == "nl" else ["Found **1** matching record:\n"]
         for k, v in display_rows[0].items():
             if v and v != "—":
                 lines.append(f"- **{k}:** {v}")
-        return "\n".join(lines) if len(lines) > 1 else "Found **1** matching record."
+        empty_one = "**1** resultaat gevonden." if lang == "nl" else "Found **1** matching record."
+        return "\n".join(lines) if len(lines) > 1 else empty_one
 
-    lines = [f"Found **{row_count}** matching records:\n"]
+    lines = [
+        f"**{row_count}** resultaten gevonden:\n" if lang == "nl" else f"Found **{row_count}** matching records:\n"
+    ]
     lead_keys = {"Ticket", "Task", "Tenant", "Contractor", "Name", "Title", "Property", "Unit"}
     for dr in display_rows[:5]:
         lead_parts: list[str] = []
@@ -586,7 +661,10 @@ def format_answer(
         lines.append(bullet)
 
     if row_count > 5:
-        lines.append(f"\nShowing top 5 highlights above; all {row_count} records are in the table below.")
+        if lang == "nl":
+            lines.append(f"\nHierboven ziet u de eerste 5 resultaten; alle {row_count} staan in de tabel hieronder.")
+        else:
+            lines.append(f"\nShowing top 5 highlights above; all {row_count} records are in the table below.")
 
     return "\n".join(lines)
 
@@ -597,7 +675,9 @@ def run_query_agent(
     company_id: UUID,
     question: str,
     history: Sequence[str] | None = None,
-    max_retries: int = 3,
+    max_retries: int = 1,
+    *,
+    answer_language: Language | None = None,
 ) -> QueryAgentResponse:
     """End-to-end execution of the Custom Query Agent:
     1. Proposes SQL from natural language question.
@@ -633,8 +713,15 @@ def run_query_agent(
             continue
 
         cols, display_rows = sanitize_rows_for_display(exec_res.rows)
-        answer = synthesize_query_answer(question, display_rows, exec_res.row_count, settings) or format_answer(
-            question, exec_res.rows, exec_res.row_count, engine=engine, company_id=company_id
+        answer = synthesize_query_answer(
+            question, display_rows, exec_res.row_count, settings, answer_language=answer_language
+        ) or format_answer(
+            question,
+            exec_res.rows,
+            exec_res.row_count,
+            engine=engine,
+            company_id=company_id,
+            answer_language=answer_language,
         )
         return QueryAgentResponse(
             ok=True,

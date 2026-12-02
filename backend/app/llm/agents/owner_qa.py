@@ -40,10 +40,10 @@ def _unchanged(output: OwnerAnswer, _loaded: LoadedPrompt) -> OwnerAnswer:
 
 
 OWNER_QA = AgentSpec(
-    name="owner_qa", prompt=PromptRef(name="owner_qa", version="v2"), output_type=OwnerAnswer, finalize=_unchanged
+    name="owner_qa", prompt=PromptRef(name="owner_qa", version="v5"), output_type=OwnerAnswer, finalize=_unchanged
 )
-OWNER_QA_PAGE = AgentSpec(  # v3: the page rules; used only when the question comes with a dashboard page
-    name="owner_qa", prompt=PromptRef(name="owner_qa", version="v3"), output_type=OwnerAnswer, finalize=_unchanged
+OWNER_QA_PAGE = AgentSpec(  # v4: page rules + match Harjot's message language
+    name="owner_qa", prompt=PromptRef(name="owner_qa", version="v4"), output_type=OwnerAnswer, finalize=_unchanged
 )
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -58,7 +58,7 @@ _PAGE_CASE_LINES = re.compile(
 
 
 def owner_qa_spec(page: PagePrompt) -> AgentSpec[OwnerAnswer]:
-    """v3 when a page is present, else v2 (WhatsApp/Chat questions and page-less agent turns are unchanged)."""
+    """v4 when a page is present, else v5 (v2 plus the language rule: WhatsApp/Chat and page-less turns)."""
     return OWNER_QA_PAGE if page.present else OWNER_QA
 
 

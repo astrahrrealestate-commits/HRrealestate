@@ -2,7 +2,7 @@
 user, 2026-11-30). Pinned after a real-model eval, one run, no worse than v15 (ADR 0019)."""
 
 from app.contracts import PromptRef
-from app.llm.agents.proposer import DOSSIER_PROMPTS, PROPOSER_V16, ROLE_AWARE_PROMPTS, proposer_spec
+from app.llm.agents.proposer import DOSSIER_PROMPTS, PROPOSER_V16, PROPOSER_V18, ROLE_AWARE_PROMPTS, proposer_spec
 from app.llm.prompts import load_prompt
 from tests.unit.llm.test_proposer_v6_prompt import _ctx
 
@@ -45,4 +45,4 @@ def test_v16_is_the_production_dossier_prompt() -> None:
     assert PROPOSER_V16.prompt.key == "proposer/v16"
     assert "v16" in DOSSIER_PROMPTS
     assert "v16" in ROLE_AWARE_PROMPTS
-    assert proposer_spec(_ctx()) is PROPOSER_V16
+    assert proposer_spec(_ctx()) is PROPOSER_V18

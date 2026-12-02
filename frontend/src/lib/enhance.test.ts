@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { enhanceThreadDraft } from "./api";
+import { commitEnhancedDraft, enhanceThreadDraft, undoEnhancedDraft } from "./api";
 
 describe("enhanceThreadDraft", () => {
   afterEach(() => {
@@ -26,6 +26,7 @@ describe("enhanceThreadDraft", () => {
     const res = await enhanceThreadDraft("case-123", {
       instruction: "Shorter",
       current_text: "Beste Jan, dank voor uw mail.",
+      preview: true,
     });
 
     expect(res.ok).toBe(true);
@@ -35,6 +36,32 @@ describe("enhanceThreadDraft", () => {
     const [url, init] = fetchSpy.mock.calls[0];
     expect(String(url)).toContain("/api/inbox/threads/case-123/enhance");
     expect((init as RequestInit).method).toBe("POST");
+    expect(JSON.parse(String((init as RequestInit).body))).toMatchObject({ preview: true });
+  });
+
+  it("commits and undoes enhanced drafts cleanly", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true, draftText: "Kept.", variants: ["Kept."], commitments: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true, draftText: "Orig.", variants: ["Orig."], commitments: [] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+
+    const kept = await commitEnhancedDraft("case-123", { variants: ["Kept."], commitments: [] });
+    expect(kept.ok).toBe(true);
+    const undone = await undoEnhancedDraft("case-123");
+    expect(undone.ok).toBe(true);
+    expect(undone.draftText).toBe("Orig.");
+    expect(String(fetchSpy.mock.calls[0][0])).toContain("/enhance/commit");
+    expect(String(fetchSpy.mock.calls[1][0])).toContain("/enhance/undo");
   });
 
   it("returns problem detail on validation error", async () => {

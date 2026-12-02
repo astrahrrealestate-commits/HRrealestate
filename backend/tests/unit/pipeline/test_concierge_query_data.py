@@ -66,6 +66,7 @@ def test_query_data_executes_query_agent() -> None:
             settings=settings,
             company_id=COMPANY,
             question="How many leases are expiring this year?",
+            answer_language="en",
         )
         assert res.ok
         assert res.intent == Intent.query_data

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.channels.whatsapp import payloads
 from app.context.message_origin import is_history
+from app.core.email_signals import is_bounce_message
 from app.core.errors import BudgetExceededError
 from app.core.logging import get_logger
 from app.core.settings import get_settings
@@ -167,6 +168,9 @@ def attachments_step(message_id: str) -> list[str]:
     with Session(get_engine()) as session:
         msg = session.get(MessageRow, _as_uuid(message_id))
         if msg is None:
+            return []
+        msg_meta = msg.meta if isinstance(msg.meta, dict) else {}
+        if is_bounce_message(msg.sender_identity, str(msg_meta.get("subject") or ""), msg.text, msg_meta):
             return []
         rows = session.scalars(
             select(AttachmentRow.id).where(

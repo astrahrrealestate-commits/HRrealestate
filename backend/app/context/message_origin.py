@@ -41,6 +41,24 @@ def is_owner_authored(msg: MessageRow) -> bool:
     return (msg.meta or {}).get("owner_authored") is True
 
 
+def _untagged(address: str) -> str:
+    clean = address.strip().lower()
+    local, at, domain = clean.rpartition("@")
+    return f"{local.split('+', 1)[0]}@{domain}" if at else clean
+
+
+def is_from_owner(msg: MessageRow, own_addresses: frozenset[str] = frozenset()) -> bool:
+    """True when the message was sent by the owner/team (outbound, owner_authored, or from an owned address)."""
+    from app.contracts import Direction
+
+    if msg.direction is Direction.outbound or is_owner_authored(msg):
+        return True
+    if not own_addresses:
+        return False
+    norm_own = {_untagged(a) for a in own_addresses if a}
+    return _untagged(msg.sender_identity or "") in norm_own
+
+
 def full_text(msg: MessageRow) -> str:
     """The mail as received, quoted history included; `text` alone when ingestion stripped nothing."""
     stored = (msg.meta or {}).get("full_text")

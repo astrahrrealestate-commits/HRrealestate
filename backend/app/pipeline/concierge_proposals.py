@@ -343,12 +343,20 @@ def _redraft(ctx: Ctx, step: PlanStep, message_id: UUID, guidance: Guidance) -> 
     turn = ctx.turn_id
     if turn is None:
         return None
-    req = redraft.Request(
-        ctx.company_id, message_id, guidance.text, turn_prefix(turn), redraft_key(turn, ctx.step_index), ctx.now
-    )
     with Session(ctx.engine) as session:
-        done = redraft.turn_replay(session, ctx.company_id, req.prefix, message_id)
+        done = redraft.turn_replay(session, ctx.company_id, turn_prefix(turn), message_id)
         state = redraft.message_state(session, ctx.company_id, message_id, ctx.now)
+    req = redraft.Request(
+        ctx.company_id,
+        message_id,
+        guidance.text,
+        turn_prefix(turn),
+        redraft_key(turn, ctx.step_index),
+        ctx.now,
+        expected_pending=state.pending,
+        expected_latest_reply=state.latest_reply_id,
+        enforce_baseline=True,
+    )
     if done is not None:  # this turn already drafted for the message: the same revision, no model call
         result = redraft.Redraft(done[0], done[1], _source(ctx, message_id))
         return _redrafted(step, result, guidance, REDRAFTED if done[0].draft_version > 1 else DRAFTED)

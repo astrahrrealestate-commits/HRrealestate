@@ -21,7 +21,8 @@ type Sender = { senderName?: string; senderContact?: string };
 export function replyTicket<T extends Addressed>(ticket: T, thread: Sender): T {
   const name = thread.senderName?.trim();
   if (!name) return ticket;
-  const tenantPhone = thread.senderContact || "";
+  const rawContact = thread.senderContact?.trim() || "";
+  const tenantPhone = rawContact.includes("@") ? "" : rawContact;
   if (name === ticket.tenantName) return { ...ticket, tenantPhone: tenantPhone || ticket.tenantPhone };
   return {
     ...ticket,

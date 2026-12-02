@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useRef, ReactNod
 import { useRouter, usePathname } from "next/navigation";
 import { apiFetch, BACKEND_BASE_URL, onAccessDenied } from "@/lib/backend";
 import { profileKey } from "@/lib/profile";
+import { clearComposerDrafts } from "@/lib/composerDrafts";
 import { clearViews } from "@/lib/viewCache";
 
 export interface AuthUser {
@@ -78,6 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (knownProfile.current !== null && knownProfile.current !== key) {
             // A hard reload: it also drops the pages React keeps mounted, not only the view cache.
             clearViews();
+            clearComposerDrafts();
             window.location.reload();
             return;
           }
@@ -90,6 +92,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Only a 401 or "not authenticated" says he is signed out; a 429 or 5xx while re-checking says nothing.
       if (hasAsked.current && !res.ok && res.status !== 401) return;
       clearViews();
+      clearComposerDrafts();
       if (knownProfile.current !== null) {
         // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- full load on purpose
         window.location.assign("/login");
@@ -152,6 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Also clear client cookie if possible
     document.cookie = "eo_session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:01 GMT;";
     clearViews();
+    clearComposerDrafts();
     // A full load, so nothing still in flight or kept mounted can show this person's data again.
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- full load on purpose
     window.location.assign("/login");

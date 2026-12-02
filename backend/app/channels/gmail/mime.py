@@ -173,10 +173,24 @@ def _payload(part: EmailMessage) -> bytes:
     return payload if isinstance(payload, bytes) else b""
 
 
+_SYSTEM_BOUNCE_MIMES = frozenset(
+    {
+        "message/delivery-status",
+        "text/rfc822-headers",
+        "message/feedback-report",
+        "message/disposition-notification",
+    }
+)
+
+
 def _classify(leaf: _Part, index: int, extra_text: list[str]) -> tuple[str | None, str, bytes] | None:
     """(filename, mime type, data) for an attachment; None for body text (appended) or an alternative."""
     part, ctype = leaf.part, clean_mime(leaf.part.get_content_type())
+    if ctype in _SYSTEM_BOUNCE_MIMES:
+        return None
     if ctype == "message/rfc822":
+        if leaf.parent_type == "multipart/report":
+            return None
         text, data = _forwarded_block(part)
         if text:
             extra_text.append(text)
@@ -189,6 +203,13 @@ def _classify(leaf: _Part, index: int, extra_text: list[str]) -> tuple[str | Non
             return None
         return f"part-{index}{mimetypes.guess_extension(ctype) or '.txt'}", ctype, _payload(part)
     return clean_filename(part.get_filename()), ctype, _payload(part)
+
+
+_INLINE_ASSET_NAME = re.compile(
+    r"(?:^|[-_.])(logo|sign(?:ature)?|handtekening|banner|icon|favicon|spacer|pixel|badge|"
+    r"header|footer|linkedin|facebook|instagram|twitter|whatsapp|youtube|image0\d+)(?:[-_.]|$)",
+    re.IGNORECASE,
+)
 
 
 def _collect(
@@ -205,7 +226,12 @@ def _collect(
         if not budget.admit(filename or mime, len(data)):
             continue
         content_id = (_header(leaf.part, "Content-ID") or "").strip("<>") or None
-        inline = content_id is not None and content_id.lower() in referenced
+        disp_inline = leaf.part.get_content_disposition() == "inline"
+        is_cid_inline = content_id is not None and (content_id.lower() in referenced or disp_inline)
+        is_named_asset = (
+            disp_inline and mime.startswith("image/") and bool(filename and _INLINE_ASSET_NAME.search(filename))
+        )
+        inline = is_cid_inline or is_named_asset
         attachments.append(ParsedAttachment(filename, mime, data, inline=inline, content_id=content_id))
     return extra_text, attachments
 
@@ -263,12 +289,21 @@ def _parse(raw: bytes) -> ParsedEmail:
     text, stripped = _strip_quotes(full_text, is_reply=is_reply)
     sender = _addresses(msg, "From")
     origin = _attached_origin(leaves) or origin_from_text(full_text)
+    is_dsn = clean_mime(msg.get_content_type()) == "multipart/report" or any(
+        clean_mime(leaf.part.get_content_type()) == "message/delivery-status" for leaf in leaves
+    )
     return ParsedEmail(
         from_addr=sender[0][0] if sender else None,
         from_name=(sender[0][1] or None) if sender else None,
         reply_to=[(a, name or None) for a, name in _addresses(msg, "Reply-To")],
         forwarded_from=origin[0] if origin else None,
         forwarded_from_name=origin[1] if origin else None,
+        auto_submitted=_header(msg, "Auto-Submitted"),
+        x_autoreply=_header(msg, "X-Autoreply"),
+        x_autorespond=_header(msg, "X-Autorespond"),
+        precedence=_header(msg, "Precedence"),
+        return_path=_header(msg, "Return-Path"),
+        is_dsn=is_dsn,
         to=[a for a, _ in _addresses(msg, "To")],
         cc=[a for a, _ in _addresses(msg, "Cc")],
         subject=subject,

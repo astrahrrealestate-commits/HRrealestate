@@ -18,8 +18,8 @@ AMS = "Europe/Amsterdam"
 SENT = datetime(2026, 10, 6, 23, 30, tzinfo=UTC)  # 7 Oct in Amsterdam
 
 
-def meta(name: str | None, mime: str = "application/pdf", size: int = 100_000) -> FileMeta:
-    return FileMeta(filename=name, mime_type=mime, size_bytes=size, sent_at=SENT)
+def meta(name: str | None, mime: str = "application/pdf", size: int = 100_000, *, is_inline: bool = False) -> FileMeta:
+    return FileMeta(filename=name, mime_type=mime, size_bytes=size, sent_at=SENT, is_inline=is_inline)
 
 
 def cls(conf: float = 0.9, day: date | None = None, title: str = "Factuur Loodgieter Één") -> DocumentClassification:
@@ -63,6 +63,10 @@ def test_confidence_gate(conf: float, status: DocumentStatus) -> None:
     ("name", "mime", "size", "skip"),
     [
         ("logo.png", "image/png", 5_000, True),
+        ("banner.png", "image/png", 80_000, True),
+        ("logo.svg", "image/svg+xml", 40_000, True),
+        ("status.dat", "message/delivery-status", 500, True),
+        ("headers.txt", "text/rfc822-headers", 800, True),
         ("lekkage.jpg", "image/jpeg", 300_000, False),
         ("invite.ics", "text/calendar", 2_000, True),
         ("signature.asc", "application/pgp-signature", 900, True),
@@ -74,7 +78,39 @@ def test_confidence_gate(conf: float, status: DocumentStatus) -> None:
     ],
 )
 def test_skip_rules(name: str | None, mime: str, size: int, skip: bool) -> None:
-    assert should_skip(meta(name, mime, size)) is skip
+    is_inline = name == "banner.png"
+    assert should_skip(meta(name, mime, size, is_inline=is_inline)) is skip
+
+
+def test_mime_parser_marks_cid_and_signature_assets_inline_but_keeps_apple_photos() -> None:
+    from email.message import EmailMessage
+
+    from app.channels.gmail.mime import parse_email
+
+    msg = EmailMessage()
+    msg["From"] = "Tenant <t@example.com>"
+    msg["To"] = "harjot@example.com"
+    msg["Subject"] = "Foto + logo"
+    msg.set_content("Hier het bericht.")
+    msg.add_alternative("<p>Hier het bericht.<img src='cid:siglogo'></p>", subtype="html")
+    msg.add_attachment(
+        b"\x89PNG" + b"0" * 30_000, maintype="image", subtype="png", filename="IMG_0005.png", disposition="inline"
+    )
+    msg.add_attachment(
+        b"\x89PNG" + b"0" * 30_000, maintype="image", subtype="png", filename="company_logo.png", disposition="inline"
+    )
+    msg.add_attachment(
+        b"\x89PNG" + b"0" * 30_000,
+        maintype="image",
+        subtype="png",
+        filename="image001.png",
+        disposition="inline",
+        cid="<siglogo>",
+    )
+
+    parsed = parse_email(msg.as_bytes())
+    by_name = {a.filename: a.inline for a in parsed.attachments}
+    assert by_name == {"IMG_0005.png": False, "company_logo.png": True, "image001.png": True}
 
 
 @pytest.mark.parametrize(

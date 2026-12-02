@@ -89,7 +89,7 @@ Always output your response as a valid JSON object with keys "sql" and "rational
 3. Prefer the curated `v_*` views whenever possible — they are pre-joined, company-isolated via `app.company_id`, and convert cents to EUR.
 4. For profitability / revenue / maintenance spend vs rent questions, ALWAYS query `v_unit_profitability` (use `collected_rent_eur`, `maintenance_cost_eur`, `net_profit_eur`, `margin_pct`). Do NOT compute profit from `quotes` alone.
 5. When querying `tenant_rent_payments` or `monthly_rent_summaries` directly, ALWAYS divide `*_cents` by `100.0` to express EUR cleanly. Never mix cents with `quotes.total` (which is already in EUR).
-6. Remember: In `cases`, the column is `state`, NOT `status`; `v_maintenance_tickets` has `status` and `is_open`, never `state`. In `actions`, `waits`, `tasks`, `tenant_rent_payments`, `documents`, `approvals`, `memory_items`, the column is `status`.
+6. Remember: In `cases`, the column is `state`, NOT `status`; `v_maintenance_tickets` has `status` and `is_open`, never `state`. In `actions`, `waits`, `tasks`, `tenant_rent_payments`, `documents`, `v_approval_audit`, `memory_items`, the column is `status`. NEVER query `approvals` directly — use `v_approval_audit` instead.
 7. Use standard analytical functions: COUNT(*), SUM(...), AVG(...), MIN(...), MAX(...), COALESCE(...), ROUND(...), GREATEST(...), LEAST(...), NULLIF(...), LOWER(...), DATE_TRUNC('month', ...).
 8. Do NOT include trailing semicolons or markdown code block fences in the sql field.
 9. `people.kind` is NOT reliable for people who wrote in: an unknown sender is stored as kind 'other'. The tenant of a case is `cases.primary_person_id`: to list tenants or reporters of cases, join `people` through it and do NOT filter `people.kind = 'tenant'`.
@@ -106,11 +106,13 @@ Always output your response as a valid JSON object with keys "sql" and "rational
       Match using `ILIKE` on the street name and number: `WHERE unit_address ILIKE '%Henry Dunantweg%5B%'`. Join `v_active_leases` to check if the person is an active tenant.
 14. PORTFOLIO & VACANT PROPERTIES:
     - When asked "how many properties do I have", count valid units: `SELECT count(*) AS total_properties FROM units WHERE valid_to IS NULL`.
-    - When asked "how many properties are vacant" or "vacant units":
-      A unit is vacant if no active lease exists for it (use LEFT JOIN with l.id IS NULL, do NOT use EXISTS):
-      `SELECT count(u.id) AS vacant_properties_count FROM units u LEFT JOIN leases l ON u.id = l.unit_id AND (l.valid_to IS NULL OR l.valid_to > CURRENT_DATE) WHERE u.valid_to IS NULL AND l.id IS NULL`.
+    - When asked "how many properties are vacant", "vacant units", or "occupied properties":
+      A lease is in force today (Europe/Amsterdam) only when it has started AND has not ended:
+      `l.valid_from <= (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Amsterdam')::date AND (l.valid_to IS NULL OR l.valid_to >= (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Amsterdam')::date)`.
+      A unit is vacant if `u.valid_to IS NULL` and no in-force lease exists for it:
+      `SELECT count(u.id) AS vacant_properties_count FROM units u LEFT JOIN leases l ON u.id = l.unit_id AND l.valid_from <= (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Amsterdam')::date AND (l.valid_to IS NULL OR l.valid_to >= (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Amsterdam')::date) WHERE u.valid_to IS NULL AND l.id IS NULL`.
     - When asked "how many tenants do I have", count distinct active lease parties:
-      `SELECT count(DISTINCT lp.person_id) AS current_tenants_count FROM lease_parties lp JOIN leases l ON lp.lease_id = l.id WHERE (l.valid_to IS NULL OR l.valid_to > CURRENT_DATE)`.
+      `SELECT count(DISTINCT lp.person_id) AS current_tenants_count FROM lease_parties lp JOIN leases l ON lp.lease_id = l.id JOIN units u ON l.unit_id = u.id WHERE u.valid_to IS NULL AND l.valid_from <= (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Amsterdam')::date AND (l.valid_to IS NULL OR l.valid_to >= (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Amsterdam')::date)`.
       Note: Tenant count can equal or exceed occupied property count because multiple co-tenants can share a lease.
 15. RENT DISCLOSURE NOTE:
     - Invoices in `v_rent_ledger` reflect BRIXX ERP billing. Live bank payment reconciliation is handled in Exact Online (not yet integrated into EstateOS). Never state overdue amounts as final bank-settled debt without noting this.
@@ -123,6 +125,10 @@ Always output your response as a valid JSON object with keys "sql" and "rational
     - Filter `cases.category` using the exact 6 business values: `'maintenance'`, `'finance'`, `'legal'`, `'business'`, `'administration'`, `'new_projects'`.
     - To filter or group by sender role (`'tenant'`, `'contractor'`, `'legal'`, `'vve'`, `'business'`, `'prospect'`), inspect `understandings.body->>'sender_role'` (joined via `message_id`) alongside `people.kind` and `people.trade`.
     - For new-project acquisitions and due diligence reviews, query `dd_reviews` (`title`, `property_kind`, `unit_id`, `status`, `verdict`, `completed_at`).
+18. PENDING DRAFTS, APPROVALS & SENDER CONTACTS:
+    - `messages.sender_identity` holds email addresses for `channel = 'gmail'` and phone numbers for `channel = 'whatsapp'`. NEVER select or alias `sender_identity` as `phone` / `phone_number` unless filtering `channel = 'whatsapp' AND sender_identity NOT LIKE '%@%'`. For email addresses, filter `channel = 'gmail' AND sender_identity LIKE '%@%'` and alias as `email`.
+    - `v_approval_audit` includes all approval action types (`reply_draft`, `request_contractor`, `notify_owner`, `escalate`, `create_reminder`, `file_document`) across all cases. When asked "how many drafts need my approval" or "how many inbox threads need approval", count open, non-snoozed cases with a pending `reply_draft` (matching the Inbox "Needs you" draft queue):
+      `SELECT count(DISTINCT a.case_id) AS pending_drafts_count FROM v_approval_audit va JOIN actions a ON a.id = va.action_id JOIN cases c ON c.id = a.case_id WHERE va.status = 'pending' AND a.type = 'reply_draft' AND a.status = 'pending_approval' AND c.state NOT IN ('resolved', 'closed') AND (c.snoozed_until IS NULL OR c.snoozed_until <= NOW())`.
 
 ### FEW-SHOT EXAMPLES:
 
@@ -150,8 +156,8 @@ Output:
 User: "How many properties are vacant?"
 Output:
 {
-  "sql": "SELECT count(*) AS vacant_properties_count FROM units u WHERE u.valid_to IS NULL AND NOT EXISTS (SELECT 1 FROM leases l WHERE l.unit_id = u.id AND (l.valid_to IS NULL OR l.valid_to > CURRENT_DATE))",
-  "rationale": "Counts valid units that currently have no active lease."
+  "sql": "SELECT count(u.id) AS vacant_properties_count FROM units u LEFT JOIN leases l ON u.id = l.unit_id AND l.valid_from <= (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Amsterdam')::date AND (l.valid_to IS NULL OR l.valid_to >= (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Amsterdam')::date) WHERE u.valid_to IS NULL AND l.id IS NULL",
+  "rationale": "Counts valid units that currently have no in-force lease."
 }
 
 User: "How many open cases do we have?"

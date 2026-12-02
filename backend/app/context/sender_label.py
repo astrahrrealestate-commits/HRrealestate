@@ -167,10 +167,10 @@ def organisation_of(sender: str) -> str | None:
 
 
 def unit_display(kind: SenderKind, unit: str | None, sender: str) -> str:
-    """What the thread shows where a tenant's unit would be. Only a tenant can be missing a unit; anyone else shows
-    their organisation, or nothing."""
+    """What the thread shows where a tenant's unit would be. Only a real unit (or Unassigned Unit for a tenant); never
+    an email domain or sender address."""
     if unit:
         return unit
     if kind is SenderKind.tenant:
         return UNASSIGNED_UNIT
-    return organisation_of(sender) or ""
+    return ""

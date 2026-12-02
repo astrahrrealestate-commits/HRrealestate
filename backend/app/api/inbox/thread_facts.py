@@ -12,9 +12,20 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session
 
 from app.api.inbox.sender_of import thread_label
+from app.context.message_origin import mailbox_addresses, owner_emails
 from app.context.sender_label import SenderLabel
 from app.context.shown_sender import sender_person_ids
-from app.context.thread_state import DONE_STATES, StatusFacts, ThreadStatus, is_read, newest_decision, thread_status
+from app.context.thread_state import (
+    DONE_STATES,
+    StatusFacts,
+    ThreadStatus,
+    action_blocks_fyi,
+    effective_requires_reply,
+    is_automated_inbound,
+    is_read,
+    newest_decision,
+    thread_status,
+)
 from app.contracts import ActionType, Channel, Direction, OutboundMode
 from app.db.enums import ActionStatus, ApprovalStatus, PersonKind, SendStatus
 from app.db.models import (
@@ -46,29 +57,58 @@ class _Msg(NamedTuple):
     role_pass: Any
     has_role_pass: bool | None
     case_id: UUID | None
+    owner_authored: Any = None
+    reattributed: bool = False
+    auto_submitted: str | None = None
+    x_autoreply: str | None = None
+    x_autorespond: str | None = None
+    precedence: str | None = None
+    return_path: str | None = None
+    is_dsn: bool | None = None
+    subject: str | None = None
 
     @property
     def meta(self) -> dict[str, Any]:
-        return {"sender_role_pass": self.role_pass} if self.has_role_pass else {}
+        out: dict[str, Any] = {}
+        if self.has_role_pass:
+            out["sender_role_pass"] = self.role_pass
+        if self.owner_authored is True:
+            out["owner_authored"] = True
+        if self.reattributed:
+            out["reattributed_from"] = True
+        for key, val in (
+            ("auto_submitted", self.auto_submitted),
+            ("x_autoreply", self.x_autoreply),
+            ("x_autorespond", self.x_autorespond),
+            ("precedence", self.precedence),
+            ("return_path", self.return_path),
+            ("is_dsn", self.is_dsn),
+            ("subject", self.subject),
+        ):
+            if val is not None:
+                out[key] = val
+        return out
 
 
 @dataclass
 class _Replies:
     """The reply drafts of one case."""
 
-    newest: tuple[datetime, UUID, ActionStatus, bool] | None = None  # created, action, status, has text
+    newest: tuple[datetime, UUID, ActionStatus, bool, tuple[UUID, ...]] | None = None
     approvals: list[tuple[UUID, ApprovalStatus, datetime]] = field(default_factory=list)
     pending_action: bool = False
 
-    def waiting_draft(self) -> bool:
+    def waiting_draft(self, rows: list[_Msg] | None = None, shown_sender: str | None = None) -> bool:
         if self.newest is None:
             return False
-        _, action_id, status, has_text = self.newest
-        return (
-            has_text
-            and status not in _NEVER_OFFERED
-            and any(a == action_id and s is ApprovalStatus.pending for a, s, _ in self.approvals)
-        )
+        _, action_id, status, has_text, ctx_ref = self.newest
+        if not has_text or status in _NEVER_OFFERED:
+            return False
+        if rows and shown_sender and any(m.reattributed for m in rows):
+            senders = {m.id: m.sender_identity.lower() for m in rows}
+            if {senders[ref] for ref in ctx_ref if ref in senders} != {shown_sender.lower()}:
+                return False
+        return any(a == action_id and s is ApprovalStatus.pending for a, s, _ in self.approvals)
 
 
 @dataclass(frozen=True)
@@ -99,6 +139,15 @@ def _messages_by_case(session: Session, company_id: UUID) -> dict[UUID, list[_Ms
             MessageRow.meta["sender_role_pass"].astext,
             MessageRow.meta.has_key("sender_role_pass"),
             CaseLink.case_id,
+            MessageRow.meta["owner_authored"].as_boolean(),
+            MessageRow.meta.has_key("reattributed_from"),
+            MessageRow.meta["auto_submitted"].astext,
+            MessageRow.meta["x_autoreply"].astext,
+            MessageRow.meta["x_autorespond"].astext,
+            MessageRow.meta["precedence"].astext,
+            MessageRow.meta["return_path"].astext,
+            MessageRow.meta["is_dsn"].as_boolean(),
+            MessageRow.meta["subject"].astext,
         )
         .outerjoin(CaseLink, (CaseLink.message_id == MessageRow.id) & (CaseLink.company_id == company_id))
         .where(MessageRow.company_id == company_id, not_chat_only())
@@ -127,6 +176,7 @@ def _replies_by_case(session: Session, company_id: UUID) -> dict[UUID, _Replies]
             ActionRow.created_at,
             func.coalesce(ActionRow.payload["body_variants"][0].astext, ActionRow.payload["text"].astext,
                           ActionRow.payload["body"].astext).is_not(None),
+            ActionRow.context_ref,
             Approval.status,
             Approval.created_at,
         )
@@ -134,13 +184,13 @@ def _replies_by_case(session: Session, company_id: UUID) -> dict[UUID, _Replies]
         .where(ActionRow.company_id == company_id)
     ).all()  # fmt: skip
     found: dict[UUID, _Replies] = defaultdict(_Replies)
-    for case_id, action_id, kind, status, created, has_text, approval, asked_at in rows:
+    for case_id, action_id, kind, status, created, has_text, ctx_ref, approval, asked_at in rows:
         replies = found[case_id]
-        replies.pending_action |= status in (ActionStatus.pending_approval, ActionStatus.exception)
+        replies.pending_action |= action_blocks_fyi(kind, status)
         if kind is not ActionType.reply_draft:
             continue
         if replies.newest is None or created > replies.newest[0]:
-            replies.newest = (created, action_id, status, bool(has_text))
+            replies.newest = (created, action_id, status, bool(has_text), tuple(ctx_ref or ()))
         if approval is not None:
             replies.approvals.append((action_id, approval, asked_at))
     return found
@@ -190,16 +240,32 @@ class _Loaded:
     people: dict[UUID, tuple[PersonKind, str | None, bool]]
     replies: dict[UUID, _Replies]
     sent: dict[UUID, datetime]
+    own_addresses: frozenset[str] = frozenset()
 
 
-def _shown(rows: list[_Msg]) -> tuple[_Msg, list[_Msg]]:
-    """The message a thread is named after (the newest incoming one) and all incoming ones."""
-    inbound = [m for m in rows if m.direction != Direction.outbound]
+def _untagged_addr(addr: str) -> str:
+    clean = addr.strip().lower()
+    local, at, domain = clean.rpartition("@")
+    return f"{local.split('+', 1)[0]}@{domain}" if at else clean
+
+
+def _msg_from_owner(m: _Msg, own_addresses: frozenset[str]) -> bool:
+    if m.direction is Direction.outbound or m.owner_authored is True:
+        return True
+    return _untagged_addr(m.sender_identity or "") in own_addresses
+
+
+def _shown(rows: list[_Msg], own_addresses: frozenset[str] = frozenset()) -> tuple[_Msg, list[_Msg]]:
+    """The message a thread is named after (the newest external incoming one) and all external incoming ones."""
+    inbound = [m for m in rows if not _msg_from_owner(m, own_addresses)]
     return (inbound[-1] if inbound else rows[0]), inbound
 
 
 def _load(session: Session, company_id: UUID, messages: dict[UUID, list[_Msg]]) -> _Loaded:
-    shown = {case_id: _shown(rows) for case_id, rows in messages.items()}
+    own_addresses = frozenset(
+        _untagged_addr(a) for a in (owner_emails(session, company_id) | mailbox_addresses(session, company_id)) if a
+    )
+    shown = {case_id: _shown(rows, own_addresses) for case_id, rows in messages.items()}
     wanted = {m.id for m, _ in shown.values()} | {rows[-1].id for rows in messages.values()}
     return _Loaded(
         messages=messages,
@@ -208,11 +274,12 @@ def _load(session: Session, company_id: UUID, messages: dict[UUID, list[_Msg]]) 
         people=_people(session, company_id),
         replies=_replies_by_case(session, company_id),
         sent=_sent_at_by_case(session, company_id),
+        own_addresses=own_addresses,
     )
 
 
 def _label(loaded: _Loaded, rows: list[_Msg], primary_person_id: UUID | None) -> SenderLabel:
-    sender, inbound = _shown(rows)
+    sender, inbound = _shown(rows, loaded.own_addresses)
     person_id = loaded.writers.get(sender.id) if inbound else primary_person_id
     kind, trade, leased = loaded.people.get(person_id, (None, None, False)) if person_id else (None, None, False)
     return thread_label(
@@ -225,19 +292,29 @@ def _label(loaded: _Loaded, rows: list[_Msg], primary_person_id: UUID | None) ->
 def _facts_of(loaded: _Loaded, case: Any) -> ThreadFacts:
     rows = loaded.messages[case.id]
     latest, reply = rows[-1], loaded.replies.get(case.id) or _Replies()
-    inbound = _shown(rows)[1]
+    shown_msg, inbound = _shown(rows, loaded.own_addresses)
     replied_at = loaded.sent.get(case.id)
-    last_from_owner = latest.direction is Direction.outbound or (
+    last_from_owner = _msg_from_owner(latest, loaded.own_addresses) or (
         replied_at is not None and replied_at >= latest.sent_at
     )
-    needs = loaded.understood.get(latest.id, {}).get("requires_reply")
+    check_msg = shown_msg if is_automated_inbound(latest.sender_identity, latest.channel, latest.meta) else latest
+    raw_needs = loaded.understood.get(check_msg.id, {}).get("requires_reply")
+    if raw_needs is None and check_msg.id != shown_msg.id:
+        check_msg = shown_msg
+        raw_needs = loaded.understood.get(shown_msg.id, {}).get("requires_reply")
+    needs = effective_requires_reply(
+        raw_needs if isinstance(raw_needs, bool) else None,
+        sender_identity=check_msg.sender_identity,
+        channel=check_msg.channel,
+        meta=check_msg.meta,
+    )
     status = thread_status(
         StatusFacts(
             state=case.state,
-            pending_reply=reply.waiting_draft(),
+            pending_reply=reply.waiting_draft(rows, shown_msg.sender_identity),
             decided=newest_decision([(s, at) for _, s, at in reply.approvals]),
             pending_action=reply.pending_action,
-            requires_reply=needs if isinstance(needs, bool) else None,
+            requires_reply=needs,
             last_from_owner=last_from_owner,
             last_inbound_at=inbound[-1].sent_at if inbound else None,
         )

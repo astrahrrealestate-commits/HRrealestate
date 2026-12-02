@@ -77,6 +77,7 @@ class CaseEvent(Base, CompanyScoped):
     to_state: Mapped[CaseState | None] = mapped_column(str_enum(CaseState))
     note: Mapped[str | None] = mapped_column(Text)
     actor: Mapped[str] = mapped_column(String(64))  # "system", "owner", "agent:<name>"
+    payload: Mapped[dict[str, Any] | None]  # machine-readable detail; Done lists the approvals it expired (0065)
 
 
 class TicketEdit(Base, CompanyScoped):

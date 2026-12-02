@@ -37,3 +37,9 @@ class ParsedEmail:
     reply_to: list[tuple[str, str | None]] = field(default_factory=list)  # (address, display name)
     forwarded_from: str | None = None  # original sender when this mail is a forward
     forwarded_from_name: str | None = None
+    auto_submitted: str | None = None
+    x_autoreply: str | None = None
+    x_autorespond: str | None = None
+    precedence: str | None = None
+    return_path: str | None = None
+    is_dsn: bool = False

@@ -622,6 +622,14 @@ Open:
       with BRIXX sync (HTTP error tracebacks, schema lookups). RDS memory headroom (tfvars `db.t4g.small`) is a later,
       separate step
 
+### 2026-12-01 BRIXX sync, read-only findings (nothing changed)
+- 414 tables fetched every 15 minutes; about 40,900 pages a day, 67% empty, yet about 5 million row upserts a day:
+  the upsert guard skips only older rows, so unchanged rows are rewritten. `SPATIAL_REF_SYS` alone: 799,000 a day
+- `BRIXXIE_CHAT` answers HTTP 500; 8 attempts with backoff hold each run for about 10 minutes and mark it failed
+- Schema reflection runs once per table per tick (about 40,000 a day); BRIXX makes 76% of worker log lines
+- Connect timeouts are 2.7 times more frequent in the first minute after a tick, but 74% fall outside the first two
+  minutes: BRIXX adds to them and does not explain them all
+
 ### 2026-12-01 Open mail in Astra, stale mail context, BRIXX column cache
 - Leaving the Inbox now clears the open mail; before, the next page still asked about it
 - Astra's page facts for an open mail name sender, subject and attachment names and keep 3,000 characters of the
@@ -636,9 +644,18 @@ Open:
 - Open (security re-check, nits): an address with odd Unicode can still be cut after normalisation; padded sender
   metadata can silently push waits and lease facts out of the research prompt; block-tag spam in a body can take that
   prompt a few hundred characters past 12,000
-- Follow-up to `687413ad`: the vector distance limit is now an opt-in `max_distance`, set only by inbox search with a
-  real embedding model (it had applied to every search caller and failed two tests); the dashboard's "Ask Astra" item
-  is cleared when the page is left
+
+
+### 2026-12-02 Drafts survive Done, failed sends and reloads (ADR 0023)
+- Done can be undone: 10 s "Undo" toast, "Reopen" on a done thread. `POST /api/inbox/threads/{id}/reopen` restores the
+  state before Done and the drafts Done expired (migration 0065 adds `case_events.payload`). A failed Done now reverts
+  the row instead of saying "done locally"
+- The reply box text is kept in `localStorage` per thread (14 days): typed or edited text, and the text of a refused,
+  failed or unconfirmed send. Cleared on confirmed send, reject, logout and profile change. Unconfirmed send keeps the
+  text in the box with a "check the thread first" warning
+- Tests: `test_case_done_reopen.py` (4, mutation-checked red), reopen endpoint unit test, `composerDrafts.test.ts` (5)
+- Open: no browser check of the Undo toast or a reload with kept text; waits/promises closed by Done are not reopened;
+  typed text does not follow him to another device; no `estateos-reviewer` / `estateos-security` pass yet
 
 ### 2026-12-02 Staging QA items 1–7: drafts that lie, and one answer per rent question ([qa-bugs-2026-12-01.md](qa-bugs-2026-12-01.md))
 - Drafts (1, 2): `pipeline/draft_claims.py` finds "payment received/verified", "address/details changed" and "in de
@@ -698,3 +715,39 @@ Open:
   them are unverified, and a medium-thinking call that thinks >30 s before its first token will fail over (see the ADR
   risk); `backend/.env` not edited (guarded, holds secrets); the ECS task definitions for api and worker still need
   the three variables registered
+
+### 2026-12-02 Tests for QA bugs 9–13 and 16 (they had code changes and no proof)
+- New: `tests/integration/test_qa_bugs_9_to_16.py` (7), `tests/unit/tools/test_query_agent_qa_bugs.py` (11),
+  `frontend/src/lib/qaBugs9and13.test.ts` (6). Each was checked red against the old behaviour where noted:
+  - 10: a slower enhance cannot overwrite the newer draft (full redraft and "shorter" path); red with the baseline
+    check off, and with the fast-path conflict result removed too
+  - 11: the ask route reads units and people once for all open cases (4 reads for 2 cases, 32 for 16 without it)
+  - 12: the SQL the prompt prescribes counts the same drafts the Inbox shows; red when it counts every action type
+  - 13: no email under a phone heading or in `replyTicket`; 16: Dutch data answers, Dutch occupancy breakdown with
+    in-force leases only
+  - 9: the chat keeps its order and one conversation when the follow-up carries the id; the gate runs one send at once
+- Fixed on the way: a Dutch single-number answer showed an English alias (`Pending Drafts Count`); the aliases the
+  prompt prescribes now have Dutch labels
+- Open, found by the tests, not changed: `owner_qa` without page facts still uses prompt v2, which says "Answer in
+  English" (pinned by `test_owner_qa_page.py`), so a Dutch question on a page with no facts gets an English answer.
+  Fixing it needs a new prompt version and a golden-set run: his call
+- Open, cannot be tested here (no DOM in vitest): the provider's abort when a chat is switched mid-answer, the
+  Composer ignoring a late Enhance answer for another thread, and the `@` checks inside `InboxConversationView`.
+  Needs jsdom + Testing Library as dev dependencies
+- Open: latency (bug 11) is only structural here: planner `thinking="low"`, no per-case reads, one retry. Nothing
+  measures seconds; `_message_coverage_fact` still scans messages on every ask
+
+### 2026-12-02 Review fixes: Undo only restores a draft that still answers the thread
+- Reopen restores the state always and the drafts only while the thread has not moved on: no mail on it after Done
+  (tenant reply, or his own answer from Gmail), no newer draft version of the action, no newer reply draft on the case.
+  The route answers `draftsRestored`; the toast says so. Done and Undo lock the case row; a malformed restore list is
+  skipped; a Done on an already-closed case that expired a draft is undoable too (7 tests, each red when its guard goes)
+- Published prompt `query_agent/v4` had been edited in place (invariant 9). Restored to HEAD; the edits are `v5`, the
+  agent and its test now read `v5`. `owner_qa/v5` (v2 + the language rule) is the page-less prompt; golden eval for v5
+  not run with a real model (no key here)
+- Found by the bug-16 test: the vacancy/occupancy breakdown counted units, leases and tenants of EVERY company
+  (`SET LOCAL app.current_company_id` is read by nothing). Now filtered by `company_id`; the test seeds another
+  company's units. The ask route's message-archive scan is cached 60 s per company
+- Typed reply text: expired entries are swept once per page load; listed in security.md Known gaps
+- Not done: jsdom + Testing Library could not be installed (the install was denied), so the provider abort on chat
+  switch and the Composer's late-Enhance guard still have no automated test

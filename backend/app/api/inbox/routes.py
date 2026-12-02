@@ -53,10 +53,19 @@ from app.channels.gmail.html_sanitize import (
     normalize_message_whitespace,
     sanitize_email_html,
 )
-from app.context.sender_label import UNASSIGNED_UNIT, unit_display
+from app.context.message_origin import is_from_owner
+from app.context.sender_label import UNASSIGNED_UNIT, organisation_of, unit_display
 from app.context.shown_sender import sender_person_ids, shown_sender_name
-from app.context.thread_state import StatusFacts, is_read, newest_decision, thread_status
-from app.contracts import ActionType, ButtonChoice, CaseState, Category, Channel, Direction, OutboundMode
+from app.context.thread_state import (
+    StatusFacts,
+    action_blocks_fyi,
+    effective_requires_reply,
+    is_automated_inbound,
+    is_read,
+    newest_decision,
+    thread_status,
+)
+from app.contracts import ActionType, ButtonChoice, Category, Channel, Direction, OutboundMode
 from app.core.errors import NotFoundError
 from app.core.ids import case_ref, new_id
 from app.core.language import detect_language
@@ -93,9 +102,10 @@ from app.db.models import (
 from app.directory.contacts import link_secondary_identity
 from app.ingestion.gmail_sync import sync_mailbox
 from app.ingestion.process import IngestDeps, company_mailboxes, owner_addresses
-from app.pipeline import case_repo, dashboard_decisions
+from app.pipeline import case_done, dashboard_decisions
 from app.pipeline.dashboard_decisions import is_suspicious
 from app.pipeline.enhance import enhance_draft
+from app.pipeline.enhance_history import commit_enhanced_draft, undo_enhanced_draft
 from app.storage.ports import ObjectStorage
 
 router = APIRouter(
@@ -231,12 +241,20 @@ def _offered_reply(actions: list[ActionRow], messages: list[MessageRow], shown: 
     return action
 
 
-def _card_waiting(actions: list[ActionRow], approvals_by_action: dict[UUID, list[Approval]]) -> bool:
-    """Whether the newest reply draft waits for his decision (the same test as the list's `thread_facts`). A draft
-    whose text the composer withholds (repaired mail) still waits for him."""
+def _card_waiting(
+    actions: list[ActionRow],
+    approvals_by_action: dict[UUID, list[Approval]],
+    messages: list[MessageRow] | None = None,
+    shown: MessageRow | None = None,
+) -> bool:
+    """Whether the newest reply draft waits for his decision (the same test as the list's `thread_facts`)."""
     action = next((a for a in actions if a.type == ActionType.reply_draft), None)
     if action is None or action.status in _NEVER_OFFERED:
         return False
+    if messages is not None and shown is not None and any("reattributed_from" in (m.meta or {}) for m in messages):
+        senders = {m.id: m.sender_identity.lower() for m in messages}
+        if {senders[ref] for ref in action.context_ref or () if ref in senders} != {shown.sender_identity.lower()}:
+            return False
     payload = action.payload or {}
     if not (payload.get("body_variants") or payload.get("text") or payload.get("body")):
         return False
@@ -351,12 +369,23 @@ def _prepare_cases(cases: list[Case], msg_batch: ThreadMessagesBatch) -> list[_P
         messages = msg_batch.msgs_by_case.get(case.id)
         if not messages:
             continue
-        inbound_msgs = [m for m in messages if m.direction != Direction.outbound]
+        inbound_msgs = [m for m in messages if not is_from_owner(m, msg_batch.own_addresses)]
         tenant_msg = inbound_msgs[-1] if inbound_msgs else messages[0]
         latest_msg = messages[-1]
-        sender_email = tenant_msg.sender_identity
-
         contact = msg_batch.people_by_id.get(case.primary_person_id) if case.primary_person_id else None
+        if inbound_msgs:
+            sender_email = tenant_msg.sender_identity
+        else:
+            to_addrs = (
+                [str(a).strip().lower() for a in (tenant_msg.meta or {}).get("to") or [] if isinstance(a, str)]
+                if isinstance(tenant_msg.meta, dict)
+                else []
+            )
+            ext_to = next((a for a in to_addrs if a not in msg_batch.own_addresses), None)
+            sender_email = (
+                (contact and msg_batch.primary_identities.get(contact.id)) or ext_to or tenant_msg.sender_identity
+            )
+
         # Label and flat belong to the sender shown, who on a shared or older case is not the case's contact.
         writer_id = msg_batch.sender_person_by_msg.get(tenant_msg.id) if tenant_msg in inbound_msgs else None
         writer = msg_batch.people_by_id.get(writer_id) if writer_id else None
@@ -372,9 +401,9 @@ def _prepare_cases(cases: list[Case], msg_batch: ThreadMessagesBatch) -> list[_P
             understanding=sender_und.body if sender_und and isinstance(sender_und.body, dict) else {},
             meta=tenant_msg.meta,
         )
-        if tenant_msg.direction != Direction.outbound:
+        if inbound_msgs and not is_from_owner(tenant_msg, msg_batch.own_addresses):
             sender_name = shown_sender_name(tenant_msg, msg_batch.saved_names.get(tenant_msg.id))
-        else:  # nobody has written in yet: the thread is named after the case's contact
+        else:  # nobody external has written in yet: the thread is named after the case's contact
             sender_name = person.display_name if person else sender_email
         # The flat a case is about stays; the writer's own flat only fills a case that has none.
         own_flat = msg_batch.unit_by_person.get(person.id) if person is not None and not case.unit_id else None
@@ -441,6 +470,7 @@ def _assemble_thread(
                 is_unregistered_sender = True
                 matched_tenant_info = {"id": str(tenant_id), "name": tenant_name, "unit": unit_label}
 
+    organization = organisation_of(prep.sender_email) or ""
     if unit_label == UNASSIGNED_UNIT:
         unit_label = unit_display(prep.sender_label.kind, None, prep.sender_email)
 
@@ -488,6 +518,8 @@ def _assemble_thread(
     all_thread_attachments: list[dict[str, Any]] = []
     for m in messages:
         for att in details.attachments_by_msg.get(m.id, ()):
+            if getattr(att, "is_inline", False) and (att.mime_type or "").startswith("image/"):
+                continue
             size_kb = (att.size_bytes or 0) / 1024
             size_str = f"{size_kb:.0f} KB" if size_kb < 1024 else f"{size_kb / 1024:.1f} MB"
             doc_row = details.docs_by_att.get(att.id)
@@ -525,8 +557,9 @@ def _assemble_thread(
         if m_dt.tzinfo is None:
             m_dt = m_dt.replace(tzinfo=UTC)
         m_time_fmt = when_label(m_dt, now_dt, company_tz)
-        m_is_incoming = m.direction != Direction.outbound
-        if m.direction == Direction.outbound:
+        from_owner = is_from_owner(m, msg_batch.own_addresses)
+        m_is_incoming = not from_owner
+        if from_owner:
             m_sender_type, m_sender_name, m_sender_contact = "owner", "Harjot Singh", m.sender_identity or owner_email
         else:
             m_sender_type, m_sender_name, m_sender_contact = (
@@ -629,10 +662,25 @@ def _assemble_thread(
 
     msgs_data.sort(key=lambda x: x.get("sentAt", ""))
     last_msg_is_owner = bool(msgs_data) and msgs_data[-1].get("sender") == "owner"
-    has_pending_reply = _card_waiting(actions, details.approvals_by_action)
-    has_pending_action = any(a.status in (ActionStatus.pending_approval, ActionStatus.exception) for a in actions)
-    requires_reply = und_body.get("requires_reply") if isinstance(und_body, dict) else None
-    inbound_at = [m.sent_at for m in messages if m.direction != Direction.outbound and m.sent_at is not None]
+    has_pending_reply = _card_waiting(actions, details.approvals_by_action, messages, prep.tenant_msg)
+    has_pending_action = any(action_blocks_fyi(a.type, a.status) for a in actions)
+    check_msg = (
+        prep.tenant_msg
+        if is_automated_inbound(prep.latest_msg.sender_identity, prep.latest_msg.channel, prep.latest_msg.meta)
+        else prep.latest_msg
+    )
+    check_und_row = msg_batch.und_by_msg_id.get(check_msg.id) or msg_batch.und_by_msg_id.get(prep.tenant_msg.id)
+    check_und = check_und_row.body if check_und_row and isinstance(check_und_row.body, dict) else {}
+    raw_requires = check_und.get("requires_reply")
+    requires_reply = effective_requires_reply(
+        raw_requires if isinstance(raw_requires, bool) else None,
+        sender_identity=check_msg.sender_identity,
+        channel=check_msg.channel,
+        meta=check_msg.meta,
+    )
+    inbound_at = [
+        m.sent_at for m in messages if not is_from_owner(m, msg_batch.own_addresses) and m.sent_at is not None
+    ]
     decisions = [
         (ap.status, ap.created_at)
         for act in actions
@@ -646,7 +694,7 @@ def _assemble_thread(
             pending_reply=has_pending_reply,
             decided=newest_decision(decisions),
             pending_action=has_pending_action,
-            requires_reply=requires_reply if isinstance(requires_reply, bool) else None,
+            requires_reply=requires_reply,
             last_from_owner=last_msg_is_owner,
             last_inbound_at=max(inbound_at, default=None),
         )
@@ -663,6 +711,15 @@ def _assemble_thread(
         prep.latest_msg.meta.get("subject") if isinstance(prep.latest_msg.meta, dict) else None
     ) or " - ".join(filter(None, (case.category.value.title(), unit_label)))
     hide_drafts = status_str == "approved" or last_msg_is_owner
+    draft_hold_reason: str | None = None
+    if not hide_drafts and not gmail_drafts and not whatsapp_drafts and status_str == "needs_approval":
+        newest_reply = next((a for a in actions if a.type == ActionType.reply_draft), None)
+        if newest_reply is not None and newest_reply.status is ActionStatus.exception:
+            draft_hold_reason = newest_reply.rationale or "Draft held for safety review"
+        else:
+            notice = next((a for a in actions if a.type == ActionType.notify_owner), None)
+            if notice and isinstance(notice.payload, dict) and isinstance(notice.payload.get("text"), str):
+                draft_hold_reason = notice.payload["text"][:160]
     ticket_code = f"BRIXX-{case.brixx_ref}" if case.brixx_ref else f"#{case_ref(case.id)}"
 
     latest_raw_text = prep.latest_msg.text or ""
@@ -699,6 +756,7 @@ def _assemble_thread(
             "contact": prep.sender_email,
             "role": prep.sender_label.role_detail,
             "unit": unit_label,
+            "organization": organization,
         },
         "aiSummary": und_intent,
         "aiConfidence": int((und_body.get("confidence") or 0.95) * 100),
@@ -717,6 +775,7 @@ def _assemble_thread(
         "snoozedUntil": snoozed_until.isoformat() if snoozed_until else None,
         "gmailDrafts": [] if hide_drafts else gmail_drafts,
         "whatsappDrafts": [] if hide_drafts else whatsapp_drafts,
+        "draftHoldReason": draft_hold_reason,
         "draftPersona": draft_persona,
         "attachments": all_thread_attachments,
         "messages": msgs_data,
@@ -1310,6 +1369,40 @@ class EnhanceDraftRequest(BaseModel):
     instruction: str = Field(default="", max_length=500, description="How to improve or redraft the reply")
     current_text: str = Field(default="", max_length=8000, description="Current text in the composer")
     message_id: str | None = Field(default=None, description="Optional target message UUID on this thread")
+    preview: bool = Field(
+        default=False,
+        description="When true, return the enhanced draft preview without overwriting the saved pending draft.",
+    )
+
+
+class EnhanceCommitRequest(BaseModel):
+    variants: list[str] = Field(min_length=1, max_length=2)
+    commitments: list[str] = Field(default_factory=list)
+
+
+def _format_enhance_payload(
+    *,
+    variants: tuple[str, ...],
+    commitments: tuple[str, ...],
+    approval_id: UUID | None,
+    draft_version: int | None,
+    sources_used: tuple[str, ...],
+    preview: bool = False,
+) -> dict[str, Any]:
+    raw_commitments = list(commitments)
+    per_variant = [_commitments_for_variant(raw_commitments, idx) for idx in (1, 2)]
+    return {
+        "ok": True,
+        "draftText": variants[0] if variants else "",
+        "variants": list(variants),
+        "commitments": per_variant[0],
+        "rawCommitments": raw_commitments,
+        "commitmentsByVariant": per_variant,
+        "approvalId": str(approval_id) if approval_id else None,
+        "draftVersion": draft_version,
+        "sourcesUsed": list(sources_used),
+        "preview": preview,
+    }
 
 
 def _run_enhance(
@@ -1327,21 +1420,18 @@ def _run_enhance(
         instruction=req.instruction,
         current_text=req.current_text,
         message_id=m_uuid,
+        preview=req.preview,
     )
     if not res.ok:
         raise HTTPException(status_code=422, detail=res.problem or "Could not enhance draft.")
-    raw_commitments = list(res.commitments)
-    per_variant = [_commitments_for_variant(raw_commitments, idx) for idx in (1, 2)]
-    return {
-        "ok": True,
-        "draftText": res.variants[0] if res.variants else "",
-        "variants": list(res.variants),
-        "commitments": per_variant[0],
-        "commitmentsByVariant": per_variant,
-        "approvalId": str(res.approval_id) if res.approval_id else None,
-        "draftVersion": res.draft_version,
-        "sourcesUsed": list(res.sources_used),
-    }
+    return _format_enhance_payload(
+        variants=res.variants,
+        commitments=res.commitments,
+        approval_id=res.approval_id,
+        draft_version=res.draft_version,
+        sources_used=res.sources_used,
+        preview=res.preview,
+    )
 
 
 @router.post(
@@ -1396,6 +1486,71 @@ async def enhance_thread_draft(
         _stream(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post(
+    "/threads/{case_id}/enhance/commit",
+    dependencies=[Depends(draft_limit)],
+    summary="Commit an enhanced draft preview",
+)
+def commit_thread_enhance(
+    case_id: str,
+    req: EnhanceCommitRequest,
+    engine: Annotated[Engine, Depends(get_engine)],
+    principal: Annotated[Principal, Depends(require_session)],
+) -> dict[str, Any]:
+    try:
+        c_uuid = UUID(case_id.removeprefix("case-"))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Thread not found") from None
+    ok, variants, commitments, approval_id, draft_version, problem = commit_enhanced_draft(
+        engine,
+        principal.company_id,
+        c_uuid,
+        variants=req.variants,
+        commitments=req.commitments,
+    )
+    if not ok:
+        raise HTTPException(status_code=422, detail=problem or "Could not save enhanced draft.")
+    return _format_enhance_payload(
+        variants=variants,
+        commitments=commitments,
+        approval_id=approval_id,
+        draft_version=draft_version,
+        sources_used=(),
+        preview=False,
+    )
+
+
+@router.post(
+    "/threads/{case_id}/enhance/undo",
+    dependencies=[Depends(draft_limit)],
+    summary="Undo last enhanced draft and restore previous revision",
+)
+def undo_thread_enhance(
+    case_id: str,
+    engine: Annotated[Engine, Depends(get_engine)],
+    principal: Annotated[Principal, Depends(require_session)],
+) -> dict[str, Any]:
+    try:
+        c_uuid = UUID(case_id.removeprefix("case-"))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Thread not found") from None
+    ok, variants, commitments, approval_id, draft_version, problem = undo_enhanced_draft(
+        engine,
+        principal.company_id,
+        c_uuid,
+    )
+    if not ok:
+        raise HTTPException(status_code=422, detail=problem or "Could not undo enhancement.")
+    return _format_enhance_payload(
+        variants=variants,
+        commitments=commitments,
+        approval_id=approval_id,
+        draft_version=draft_version,
+        sources_used=(),
+        preview=False,
     )
 
 
@@ -1726,28 +1881,41 @@ def mark_thread_done(
     c_uuid = _parse_case_uuid(case_id)
     now = datetime.now(UTC)
     with Session(engine) as session, session.begin():
-        case = session.scalar(select(Case).where(Case.id == c_uuid, Case.company_id == principal.company_id))
+        case = session.scalar(
+            select(Case).where(Case.id == c_uuid, Case.company_id == principal.company_id).with_for_update()
+        )  # Done and Undo take turns on one case
         if case is None:
             raise HTTPException(status_code=404, detail="Case not found")
-        prev_state = case.state
-        case.state = CaseState.closed
-        case.resolved_at = now
-        case.last_read_at = now
-        case.snoozed_until = None
-        if prev_state is not CaseState.closed:
-            session.add(
-                CaseEvent(
-                    company_id=principal.company_id,
-                    case_id=case.id,
-                    kind=CaseEventKind.state_change,
-                    from_state=prev_state,
-                    to_state=CaseState.closed,
-                    note="Owner marked inbox thread as done.",
-                    actor="owner",
-                )
-            )
-        case_repo.close_case_pending(session, principal.company_id, case.id)
+        case_done.mark_done(session, principal.company_id, case, now=now)
     return {"ok": True, "caseId": str(c_uuid), "status": "closed"}
+
+
+@router.post(
+    "/threads/{case_id}/reopen",
+    summary="Reopen A Thread Marked Done",
+    dependencies=[Depends(require_section("inbox"))],
+)
+def reopen_thread(
+    case_id: str,
+    engine: Annotated[Engine, Depends(get_engine)],
+    principal: Annotated[Principal, Depends(require_session)],
+) -> dict[str, Any]:
+    """Undo Done: the state before it, and the drafts it expired pending again."""
+    c_uuid = _parse_case_uuid(case_id)
+    now = datetime.now(UTC)
+    with Session(engine) as session, session.begin():
+        case = session.scalar(
+            select(Case).where(Case.id == c_uuid, Case.company_id == principal.company_id).with_for_update()
+        )  # Done and Undo take turns on one case
+        if case is None:
+            raise HTTPException(status_code=404, detail="Case not found")
+        reopened = case_done.reopen(session, principal.company_id, case, now=now)
+    return {
+        "ok": True,
+        "caseId": str(c_uuid),
+        "status": reopened.state.value,
+        "draftsRestored": reopened.drafts_restored,
+    }
 
 
 @router.post(

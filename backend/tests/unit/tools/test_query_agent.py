@@ -182,7 +182,8 @@ def test_format_answer_empty_rows():
 
 def test_format_answer_single_scalar():
     ans = format_answer("How many urgent tickets?", [{"urgent_count": 5}], 1)
-    assert "**Result:** **5**" in ans
+    assert "**Urgent Count:** **5**" in ans
+    assert "Result:" not in ans
 
 
 def test_run_query_agent_retries_on_security_error_and_succeeds():
@@ -404,7 +405,7 @@ def test_query_agent_prompts_are_in_sync():
     from app.llm.prompts import load_prompt
     from app.tools.query_agent.prompt import QUERY_AGENT_SYSTEM_PROMPT
 
-    published = load_prompt(PromptRef(name="query_agent", version="v4")).text
+    published = load_prompt(PromptRef(name="query_agent", version="v5")).text
     assert QUERY_AGENT_SYSTEM_PROMPT.strip() == published.strip()
 
 

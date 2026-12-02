@@ -149,6 +149,7 @@ def _add_attachments(session: Session, company_id: UUID, message_id: UUID, attac
                 filename=att.filename,
                 size_bytes=att.size_bytes,
                 sha256=att.sha256,
+                is_inline=att.is_inline,
             )
         )
 

@@ -13,11 +13,16 @@ describe("replyTicket", () => {
     const shown = replyTicket(ticket, { senderName: "Jan de Vries", senderContact: "jan@example.test" });
     expect([shown.tenantName, shown.tenantPhone, shown.contractorName]).toEqual([
       "Jan de Vries",
-      "jan@example.test",
+      "",
       "Bouw BV",
     ]);
     expect(shown.tenantDraft).toBe("");
     expect(shown.tenantDraft).not.toContain("Anouk");
+  });
+
+  it("keeps phone numbers in tenantPhone for WhatsApp senders", () => {
+    const shown = replyTicket(ticket, { senderName: "Jan de Vries", senderContact: "+31612345678" });
+    expect(shown.tenantPhone).toBe("+31612345678");
   });
 
   it("adds no generic draft when the ticket has none, and clears another tenant's draft without generic copy", () => {

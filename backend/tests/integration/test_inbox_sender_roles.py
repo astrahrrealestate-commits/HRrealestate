@@ -1,5 +1,6 @@
 """Inbox threads label the sender from the directory: only a tenant is a Tenant with a unit; anyone else is a Contact
-shown by property or organisation, never "Unassigned Unit" (spec 2026-11-24-sender-roles-design)."""
+shown by property, never "Unassigned Unit" (spec 2026-11-24-sender-roles-design). Their organisation (the
+sender's domain) has its own `sender.organization` field: it is never put in `unit` (QA 2026-12-01, item 28)."""
 
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -134,18 +135,19 @@ def thread_of(migrated_engine: Engine, pg_url: str) -> Iterator[Thread]:
         s.commit()
 
 
-def test_an_unknown_sender_is_a_contact_shown_by_organisation(thread_of: Thread) -> None:
+def test_an_unknown_sender_is_a_contact_with_its_organisation_but_no_unit(thread_of: Thread) -> None:
     thread = thread_of("klaassen@pactadvocaten.nl")
     assert (thread["audience"], thread["recipientRole"], thread["recipientRoleDetail"]) == (
         "others",
         "contact",
         "Contact",
     )
-    assert (thread["unit"], thread["sender"]["role"], thread["isUnregisteredSender"]) == (
-        "pactadvocaten.nl",
-        "Contact",
-        False,
-    )
+    assert (
+        thread["unit"],
+        thread["sender"]["organization"],
+        thread["sender"]["role"],
+        thread["isUnregisteredSender"],
+    ) == ("", "pactadvocaten.nl", "Contact", False)
     assert {m["sender"] for m in thread["messages"] if m["isIncoming"]} == {"contact"}
 
 
@@ -166,7 +168,7 @@ def test_a_contractor_keeps_the_trade(thread_of: Thread) -> None:
         "contractor",
         "Contractor · Plumber",
     )
-    assert thread["unit"] == "loodgieter.nl"
+    assert (thread["unit"], thread["sender"]["organization"]) == ("", "loodgieter.nl")
 
 
 def test_a_model_role_labels_an_unknown_sender(thread_of: Thread) -> None:
@@ -176,7 +178,11 @@ def test_a_model_role_labels_an_unknown_sender(thread_of: Thread) -> None:
         "contact",
         "Legal",
     )
-    assert (thread["unit"], thread["sender"]["role"]) == ("pactadvocaten.nl", "Legal")
+    assert (thread["unit"], thread["sender"]["organization"], thread["sender"]["role"]) == (
+        "",
+        "pactadvocaten.nl",
+        "Legal",
+    )
 
 
 def test_a_prospect_is_an_inquiry(thread_of: Thread) -> None:

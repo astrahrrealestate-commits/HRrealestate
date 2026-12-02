@@ -97,6 +97,7 @@ class AttachmentRow(Base, CompanyScoped):
     filename: Mapped[str | None] = mapped_column(String(255))
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     sha256: Mapped[str] = mapped_column(String(64))
+    is_inline: Mapped[bool] = mapped_column(default=False, server_default="false")
     extracted_text: Mapped[str | None] = mapped_column(Text)
     extraction_status: Mapped[ExtractionStatus | None] = mapped_column(str_enum(ExtractionStatus))
     page_count: Mapped[int | None]

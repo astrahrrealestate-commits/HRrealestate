@@ -11,6 +11,7 @@ from app.core.ids import new_id
 from app.core.language import Language, detect_language
 from app.core.texthash import normalise, source_hash
 from app.db.models.translation import Translation
+from app.translation.correspondence import normalize_business_translation
 from app.translation.ports import Translator
 from app.translation.text import translate_text
 
@@ -27,7 +28,8 @@ class Translated:
 
 def lookup_translations(session: Session, company_id: UUID, texts: list[str], target: str = "en") -> dict[str, str]:
     """`{source_hash(text): translation}` for the texts already translated into `target`; one query, no model."""
-    hashes = {source_hash(t) for t in texts if t.strip()}
+    by_hash = {source_hash(t): normalise(t) for t in texts if t.strip()}
+    hashes = set(by_hash)
     if not hashes:
         return {}
     rows = session.execute(
@@ -37,7 +39,12 @@ def lookup_translations(session: Session, company_id: UUID, texts: list[str], ta
             Translation.target_lang == target,
         )
     ).all()
-    return {row.source_hash: row.text_translated for row in rows}
+    return {
+        row.source_hash: normalize_business_translation(
+            row.text_translated, target=target, source_text=by_hash.get(row.source_hash)
+        )
+        for row in rows
+    }
 
 
 def cached_translations(engine: Engine, company_id: UUID, texts: list[str], target: str = "en") -> dict[str, str]:
@@ -61,8 +68,12 @@ def translate_cached(
     key = source_hash(clean)
     hit = cached_translations(engine, company_id, [clean], target)
     if key in hit:
-        return Translated(hit[key], cached=True, language=language)
-    translated = translate_text(translator, clean)
+        return Translated(
+            normalize_business_translation(hit[key], target=target, source_text=clean),
+            cached=True,
+            language=language,
+        )
+    translated = normalize_business_translation(translate_text(translator, clean), target=target, source_text=clean)
     with Session(engine) as session:
         session.execute(
             insert(Translation)

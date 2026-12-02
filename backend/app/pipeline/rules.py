@@ -31,6 +31,7 @@ class RuleContext:
     contractor_ids: frozenset[UUID]
     source_text: str = ""
     ledger_text: str = ""  # the BRIXX rent-ledger lines: only they can vouch that a payment arrived
+    automated_sender: bool = False
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,8 @@ def _decide(action: Action, ctx: RuleContext, seen: set[str]) -> RuleDecision:
     if ctx.suspicious:
         return RuleDecision(action, Verdict.exception, "suspicious message")
     payload = action.payload
+    if ctx.automated_sender and isinstance(payload, ReplyDraftPayload):
+        return RuleDecision(action, Verdict.drop, "automated or no-reply sender")
     if isinstance(payload, RequestContractorPayload) and payload.contractor_person_id not in ctx.contractor_ids:
         return RuleDecision(action, Verdict.exception, "contractor is not on file")
     if isinstance(payload, ReplyDraftPayload) and unverified("\n".join(payload.body_variants), ctx.source_text):

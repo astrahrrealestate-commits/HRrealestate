@@ -68,6 +68,11 @@ the architectural invariants in [CLAUDE.md](../../CLAUDE.md). A **blocker** fail
 **nit** (hardening or clarity).
 
 ## Known gaps (2026-11-09; remove an item when it is fixed)
+- **Typed reply text stays in browser storage** (2026-12-02, ADR 0023): `localStorage` keeps the text Harjot typed in a
+  reply box, per thread, for 14 days, in plain text and under a key with no user or company in it. It is cleared on
+  logout, on a 401, on a profile change seen by a mounted app, and entries older than two weeks are swept on the next
+  page load. On a shared browser it can still be read until then. Fix when a second user per browser matters: key by
+  company and user, and clear when the stored profile differs at first load.
 - **Erasure does not reach stored page facts** (2026-12-01): `erase_person` leaves `agent_turns.page_context` and
   `agent_page_state.resolved`, which hold message text and, for an open mail, sender name and address, subject and
   attachment names. `meta.contact_name` and `meta.subject` on messages also survive it. Fix: blank both stores and

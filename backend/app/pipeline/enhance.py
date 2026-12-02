@@ -31,10 +31,13 @@ from app.pipeline.document_qa import case_scope, strip_risky
 from app.pipeline.document_search import DocFilter
 from app.pipeline.dossier import Dossier, build_dossier
 from app.pipeline.draft_guidance import guidance_for
+from app.pipeline.draft_language import detect_thread_reply_language, normalize_variants_signoffs
 from app.pipeline.draft_research import Searcher, ad_hoc_research
+from app.pipeline.enhance_history import ensure_baseline_revision
 from app.pipeline.injection_scan import scan
 from app.pipeline.propose_load import Loaded, with_defaults, with_dossier
 from app.pipeline.rag import retrieve_cheap
+from app.pipeline.rules import Verdict
 from app.pipeline.supersede import supersede_draft
 from app.pipeline.understand import understand_message
 from app.tools.message_rag.search import search_messages
@@ -70,6 +73,7 @@ class EnhanceResult:
     draft_version: int | None = None
     sources_used: tuple[str, ...] = ()
     problem: str | None = None
+    preview: bool = False
 
 
 def _target_message(session: Session, company_id: UUID, case_id: UUID, message_id: UUID | None) -> MessageRow | None:
@@ -281,6 +285,8 @@ def _fast_style_rewrite(
     instruction: str,
     current_text: str,
     now: datetime,
+    *,
+    preview: bool = False,
 ) -> EnhanceResult | None:
     """Single fast-tier rewrite for pure style instructions (avoids rebuilding dossier + heavy proposer)."""
     ctx = CallContext(company_id, "enhance_style", message_ids=(msg.id,))
@@ -292,13 +298,19 @@ def _fast_style_rewrite(
             raise
         log.warning("enhance.fast_style_failed", reason=type(exc).__name__)
         return None
-    variants = tuple(v.strip() for v in out.variants if v and v.strip())[:2]
-    if not variants:
+    raw_variants = [v.strip() for v in out.variants if v and v.strip()][:2]
+    if not raw_variants:
         return None
+    target_lang = detect_thread_reply_language(current_text, getattr(msg, "text", None))
+    variants = tuple(normalize_variants_signoffs(raw_variants, target_lang=target_lang))
+    if preview:
+        return EnhanceResult(ok=True, variants=variants, approval_id=pending_approval_id, preview=True)
     turn_key = f"enhance:{new_id()}"
     persona = load_persona(engine, company_id)  # opens its own session
     with Session(engine) as session, session.begin():
         propose.lock_message(session, msg.id)
+        if (ap_row := session.get(Approval, pending_approval_id)) and (act := session.get(ActionRow, ap_row.action_id)):
+            ensure_baseline_revision(session, company_id, act)
         revision = supersede_draft(
             session,
             company_id,
@@ -310,7 +322,7 @@ def _fast_style_rewrite(
             persona=persona,
         )
         if revision is None:
-            return None
+            return EnhanceResult(ok=False, problem=redraft.NOT_LIVE)
         dashboard_decisions.resolve_feed(session, company_id, pending_approval_id, at=now)
     return EnhanceResult(
         ok=True,
@@ -328,6 +340,8 @@ def _enhance_compose_draft(
     instruction: str,
     current_text: str,
     now: datetime,
+    *,
+    preview: bool = False,
 ) -> EnhanceResult | None:
     """Redraft a pending brand-new `compose: True` email draft (no inbound message yet)."""
     with Session(engine) as session:
@@ -369,9 +383,13 @@ def _enhance_compose_draft(
             return None
     if not variants:
         return None
+    if preview:
+        return EnhanceResult(ok=True, variants=variants, approval_id=pending_approval_id, preview=True)
     turn_key = f"enhance:{new_id()}"
     persona = load_persona(engine, company_id)
     with Session(engine) as session, session.begin():
+        if (ap_row := session.get(Approval, pending_approval_id)) and (act := session.get(ActionRow, ap_row.action_id)):
+            ensure_baseline_revision(session, company_id, act)
         revision = supersede_draft(
             session,
             company_id,
@@ -383,7 +401,7 @@ def _enhance_compose_draft(
             persona=persona,
         )
         if revision is None:
-            return None
+            return EnhanceResult(ok=False, problem=redraft.NOT_LIVE)
         dashboard_decisions.resolve_feed(session, company_id, pending_approval_id, at=now)
     return EnhanceResult(
         ok=True,
@@ -403,6 +421,7 @@ def enhance_draft(
     current_text: str = "",
     message_id: UUID | None = None,
     searcher: Searcher | None = None,
+    preview: bool = False,
 ) -> EnhanceResult:
     """Enhance or create a reply draft using owner instructions or auto-drafting across full RAG/mail/web context."""
     now = datetime.now(UTC)
@@ -413,7 +432,9 @@ def enhance_draft(
             return EnhanceResult(ok=False, problem="Case not found.")
         msg = _target_message(session, company_id, case_id, message_id)
         if msg is None:
-            composed = _enhance_compose_draft(engine, settings, company_id, case_id, instruction, current_text, now)
+            composed = _enhance_compose_draft(
+                engine, settings, company_id, case_id, instruction, current_text, now, preview=preview
+            )
             return composed if composed is not None else EnhanceResult(ok=False, problem=NO_INCOMING)
         target_id = msg.id
     _analyse_if_new(engine, settings, company_id, target_id)  # held or failed old mail is read now
@@ -445,7 +466,16 @@ def enhance_draft(
     norm_instruction = " ".join(clean_guidance.lower().split())
     if norm_instruction in _FAST_STYLE_PHRASES and current_text.strip() and state.kind == "pending" and state.pending:
         fast_result = _fast_style_rewrite(
-            engine, settings, company_id, msg_copy, und, state.pending, clean_guidance, current_text.strip(), now
+            engine,
+            settings,
+            company_id,
+            msg_copy,
+            und,
+            state.pending,
+            clean_guidance,
+            current_text.strip(),
+            now,
+            preview=preview,
         )
         if fast_result is not None:
             return fast_result
@@ -486,6 +516,34 @@ def enhance_draft(
     if decision is None:
         return EnhanceResult(ok=False, problem=redraft.NO_DRAFT)
 
+    commitments = tuple(getattr(decision.action.payload, "commitments", ()) or ())
+    all_sources = tuple(dict.fromkeys([*sources_used, *base_loaded.sources]))
+    if preview:
+        if decision.verdict in (Verdict.paused, Verdict.exception):
+            return EnhanceResult(
+                ok=False,
+                commitments=commitments,
+                sources_used=all_sources,
+                problem=decision.reason or redraft.HELD,
+            )
+        raw_vars = tuple(getattr(decision.action.payload, "body_variants", ()) or ())
+        vars_norm = tuple(normalize_variants_signoffs(raw_vars, target_lang=guided_loaded.ctx.reply_language))
+        if not vars_norm:
+            return EnhanceResult(ok=False, problem=redraft.NO_DRAFT)
+        return EnhanceResult(
+            ok=True,
+            variants=vars_norm,
+            commitments=commitments,
+            approval_id=state.pending,
+            sources_used=all_sources,
+            preview=True,
+        )
+
+    if state.kind == "pending" and state.pending:
+        with Session(engine) as session, session.begin():
+            if (ap_row := session.get(Approval, state.pending)) and (act := session.get(ActionRow, ap_row.action_id)):
+                ensure_baseline_revision(session, company_id, act)
+
     turn_key = f"enhance:{new_id()}"
     req = redraft.Request(
         company_id=company_id,
@@ -494,10 +552,11 @@ def enhance_draft(
         prefix=turn_key,
         key=turn_key,
         now=now,
+        expected_pending=state.pending,
+        expected_latest_reply=state.latest_reply_id,
+        enforce_baseline=True,
     )
     saved = redraft.persist_decision(engine, req, guided_loaded, decision)
-    commitments = tuple(getattr(decision.action.payload, "commitments", ()) or ())
-    all_sources = tuple(dict.fromkeys([*sources_used, *base_loaded.sources]))
     if saved.revision is None:
         return EnhanceResult(
             ok=False,

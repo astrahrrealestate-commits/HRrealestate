@@ -31,9 +31,11 @@ from app.llm.calls import AgentSpec
 from app.llm.prompts import LoadedPrompt
 from app.llm.render import data_block, escape
 
-ROLE_AWARE_PROMPTS = frozenset({"v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17"})
+ROLE_AWARE_PROMPTS = frozenset(
+    {"v5", "v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v18"}
+)
 # the dossier replaces <message>, <waiting> and <excerpts>
-DOSSIER_PROMPTS = frozenset({"v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17"})
+DOSSIER_PROMPTS = frozenset({"v6", "v7", "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15", "v16", "v17", "v18"})
 MAX_PERSONA_CHARS = 8000  # the persona markdown's limit (a data block holds at most this many characters)
 
 
@@ -78,6 +80,7 @@ class ProposerContext:
     today: date | None = None  # Harjot's local date, so old mail is not answered as if it just arrived
     received: date | None = None  # when the message being answered was sent
     quality_feedback: str | None = None  # why the previous attempt was rejected (one retry, draft_quality)
+    reply_language: Literal["en", "nl"] | None = None  # counterparty's detected language ("v18")
 
     @property
     def guided(self) -> bool:
@@ -204,16 +207,23 @@ PROPOSER_V17 = AgentSpec(  # v16 that knows how old the message is and handles q
     finalize=_unchanged,
     gemini_prompted=True,
 )
+PROPOSER_V18 = AgentSpec(  # v17 that enforces counterparty language and matched sign-off
+    name="proposer",
+    prompt=PromptRef(name="proposer", version="v18"),
+    output_type=Proposal,
+    finalize=_unchanged,
+    gemini_prompted=True,
+)
 MAX_GUIDANCE = 400  # the planner's `text` limit
 MAX_CURRENT_VARIANT = 1500
 
 
 def proposer_spec(ctx: ProposerContext) -> AgentSpec[Proposal]:
-    """v16 whenever a dossier is given (every pipeline proposal and owner redraft); v4 whenever the owner's
+    """v18 whenever a dossier is given (every pipeline proposal and owner redraft); v4 whenever the owner's
     persona is given; otherwise v2 only for an owner-requested draft (guidance or a draft to
     replace), v3 when the case's own documents are in view (ADR 0008), v1 for everything else."""
     if ctx.dossier:
-        return PROPOSER_V16  # no worse than v15 on gemini-3.8-flash, one run (2026-11-30, ADR 0019)
+        return PROPOSER_V18
     if ctx.persona is not None:
         return PROPOSER_PERSONA
     if ctx.guided:
@@ -275,9 +285,10 @@ def _dossier_prompt(ctx: ProposerContext, case: str, version: str) -> str:
 def proposer_prompt(ctx: ProposerContext, version: str | None = None) -> str:
     """`version` defaults to the prompt `proposer_spec(ctx)` would load; evals pass the version they are scoring."""
     u = ctx.understanding
+    reply_lang_line = f"reply_language: {ctx.reply_language}\n" if version == "v18" and ctx.reply_language else ""
     case = (
         f"<case>\ncase_id: {ctx.case_id}\nchannel: {ctx.channel.value}\nstate: {ctx.case_state}\n"
-        f"category: {u.category.value}\nurgency: {u.urgency.value}\n</case>"
+        f"category: {u.category.value}\nurgency: {u.urgency.value}\n{reply_lang_line}</case>"
     )
     version = version or proposer_spec(ctx).prompt.version
     if version in DOSSIER_PROMPTS:

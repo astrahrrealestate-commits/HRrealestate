@@ -293,9 +293,11 @@ export function PersonaKnowledgeModal({
     setPersonaSaveMsg(null);
     try {
       const nextFilename = uploadedFilename || persona?.filename || undefined;
+      const rawName = persona?.name || draftPersona?.name;
+      const cleanName = rawName && !rawName.includes("(mock persona)") ? rawName : "Harjot Singh";
       const res = await saveOwnerPersona({
         content: personaContent.trim(),
-        name: persona?.name || draftPersona?.name || "persona.md",
+        name: cleanName,
         filename: nextFilename,
       });
       if ("error" in res) {
@@ -337,7 +339,8 @@ export function PersonaKnowledgeModal({
 
   if (!isOpen || !mounted) return null;
 
-  const actingAsName = draftPersona?.actingAs || persona?.name?.replace(/\.md$/i, "") || "Harjot";
+  const rawPersonaName = draftPersona?.actingAs || persona?.name?.replace(/\.md$/i, "") || "Harjot Singh";
+  const actingAsName = rawPersonaName.includes("(mock persona)") ? "Harjot Singh" : rawPersonaName;
   const versionNum = persona?.version ?? draftPersona?.version ?? 1;
   const activeFilename = uploadedFilename || persona?.filename || persona?.name || "persona.md";
 

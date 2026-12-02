@@ -81,8 +81,10 @@ def _seed_many_cases(engine: Engine, count: int) -> tuple[UUID, UUID, str]:
         return company_id, owner_id, email
 
 
-def test_inbox_threads_uses_bounded_queries_and_no_commit(migrated_engine: Engine, pg_url: str) -> None:
-    company_id, owner_id, email = _seed_many_cases(migrated_engine, count=18)
+def _threads_and_stats_queries(migrated_engine: Engine, pg_url: str, count: int) -> tuple[list[str], float, int]:
+    """The SQL one `/api/inbox/threads` plus `/api/inbox/stats` run for `count` threads, how long the list took, and
+    how many threads it returned. Cleans its rows up."""
+    company_id, owner_id, email = _seed_many_cases(migrated_engine, count=count)
     settings = Settings(
         database_url=pg_url,  # type: ignore[arg-type]
         env="test",
@@ -102,7 +104,6 @@ def test_inbox_threads_uses_bounded_queries_and_no_commit(migrated_engine: Engin
     try:
         with TestClient(app) as client:
             client.cookies.set(COOKIE, issue_session(settings, principal, datetime.now(UTC)))
-            # Warm auth lookup once, then count queries strictly during GET routes
             event.listen(migrated_engine, "before_cursor_execute", _record_sql)
             try:
                 t0 = perf_counter()
@@ -111,23 +112,18 @@ def test_inbox_threads_uses_bounded_queries_and_no_commit(migrated_engine: Engin
                 stats_res = client.get("/api/inbox/stats")
             finally:
                 event.remove(migrated_engine, "before_cursor_execute", _record_sql)
-
             assert res.status_code == 200
             assert stats_res.status_code == 200
-            assert len(res.json()["threads"]) == 18
-            # Bounded O(1) batch query count (well below the old 18 * ~15 = 270+ N+1 queries)
-            assert len(queries) <= 35, f"Expected batched O(1) queries, saw {len(queries)} in {inbox_ms:.1f}ms"
-            assert not any(sql.startswith(("INSERT", "UPDATE", "DELETE", "COMMIT")) for sql in queries)
-
-            # Verify directory/ops batched endpoints also respond cleanly
-            for path in (
-                "/api/properties",
-                "/api/tenants",
-                "/api/contacts",
-                "/api/maintenance/tickets",
-                "/api/dashboard/radar",
-            ):
-                assert client.get(path).status_code == 200
+            if count == 18:  # the directory and ops endpoints also answer cleanly on this data
+                for path in (
+                    "/api/properties",
+                    "/api/tenants",
+                    "/api/contacts",
+                    "/api/maintenance/tickets",
+                    "/api/dashboard/radar",
+                ):
+                    assert client.get(path).status_code == 200
+            return queries, inbox_ms, len(res.json()["threads"])
     finally:
         with Session(migrated_engine) as s:
             s.query(CaseLink).filter(CaseLink.company_id == company_id).delete(synchronize_session=False)
@@ -135,3 +131,19 @@ def test_inbox_threads_uses_bounded_queries_and_no_commit(migrated_engine: Engin
                 s.query(model).filter(model.company_id == company_id).delete(synchronize_session=False)
             s.query(Company).filter(Company.id == company_id).delete(synchronize_session=False)
             s.commit()
+
+
+def test_inbox_threads_uses_bounded_queries_and_no_commit(migrated_engine: Engine, pg_url: str) -> None:
+    queries, inbox_ms, shown = _threads_and_stats_queries(migrated_engine, pg_url, count=18)
+    assert shown == 18
+    # A fixed batch of queries (the old per-thread N+1 was 18 * ~15 = 270+); the ceiling only catches a blow-up,
+    # `test_the_query_count_does_not_grow_with_the_number_of_threads` catches any per-thread query.
+    assert len(queries) <= 50, f"Expected batched O(1) queries, saw {len(queries)} in {inbox_ms:.1f}ms"
+    assert not any(sql.startswith(("INSERT", "UPDATE", "DELETE", "COMMIT")) for sql in queries)
+
+
+def test_the_query_count_does_not_grow_with_the_number_of_threads(migrated_engine: Engine, pg_url: str) -> None:
+    few, _, few_shown = _threads_and_stats_queries(migrated_engine, pg_url, count=4)
+    many, _, many_shown = _threads_and_stats_queries(migrated_engine, pg_url, count=18)
+    assert (few_shown, many_shown) == (4, 18)
+    assert len(few) == len(many), f"{len(few)} queries for 4 threads, {len(many)} for 18: a query runs per thread"

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.contracts import Channel, PlanStep
 from app.core import rent_data
+from app.core.language import detect_language
 from app.core.settings import Settings
 from app.db.enums import TaskStatus, WaitStatus
 from app.db.models import MessageRow, TaskRow
@@ -37,7 +38,20 @@ NO_RENT_DATA_ANSWER = (
     "(not connected yet). Because bank settlements are not mirrored in BRIXX, I cannot confirm which tenants have paid "
     "or who is actually overdue."
 )
+NO_RENT_DATA_ANSWER_NL = (
+    "Huurfacturen worden in BRIXX aangemaakt, maar de bankafstemming gebeurt extern in Exact Online "
+    "(nog niet gekoppeld). Omdat betalingen nog niet in BRIXX zijn gesynchroniseerd, kan ik niet bevestigen wie er "
+    "heeft betaald of werkelijk achterloopt."
+)
 CALENDAR_POINTER = "I can't book or look up visits from here yet. Open the Calendar page to book, move or check one."
+CALENDAR_POINTER_NL = (
+    "Ik kan hier nog geen afspraken inplannen of opzoeken. "
+    "Open de pagina Agenda om een bezichtiging of bezoek in te plannen."
+)
+
+
+def _is_nl(ctx: Ctx) -> bool:
+    return detect_language(ctx.question) == "nl"
 
 
 def answer(ctx: Ctx, step: PlanStep) -> StepResult:
@@ -98,7 +112,10 @@ def list_tasks(ctx: Ctx, step: PlanStep) -> StepResult:
         f"{f' (due {t.due_at.astimezone(tz):%a %d %b %H:%M})' if t.due_at else ''} #{work_repo.short_ref(t.id)}"
         for i, t in enumerate(tasks[:MAX_LISTED], 1)
     ]
-    summary = "Open tasks:\n" + "\n".join(lines) if lines else "No open tasks."
+    if _is_nl(ctx):
+        summary = "Openstaande taken:\n" + "\n".join(lines) if lines else "Geen openstaande taken."
+    else:
+        summary = "Open tasks:\n" + "\n".join(lines) if lines else "No open tasks."
     return StepResult(step.intent, True, summary, {"tasks": rows}, "tasks")
 
 
@@ -168,11 +185,14 @@ def list_waiting(ctx: Ctx, step: PlanStep) -> StepResult:
         promise_lines.append(f"{i}. {p.title} ({tag})")
 
     parts: list[str] = []
+    is_nl = _is_nl(ctx)
     if wait_lines:
-        parts.append("Owed by Others (waiting):\n" + "\n".join(wait_lines))
+        parts.append(("Wachten op anderen:\n" if is_nl else "Owed by Others (waiting):\n") + "\n".join(wait_lines))
     if promise_lines:
-        parts.append("Owed by Us (promises):\n" + "\n".join(promise_lines))
-    summary = "\n\n".join(parts) if parts else "Not waiting on anyone."
+        parts.append(("Door ons toegezegd:\n" if is_nl else "Owed by Us (promises):\n") + "\n".join(promise_lines))
+    summary = (
+        "\n\n".join(parts) if parts else ("We wachten momenteel op niemand." if is_nl else "Not waiting on anyone.")
+    )
     return StepResult(step.intent, True, summary, {"waits": rows, "promises": promise_rows}, "waiting")
 
 
@@ -372,7 +392,10 @@ def search_inbox(ctx: Ctx, step: PlanStep) -> StepResult:
             }
             for mid, channel, thread_ref, provider_msg_id, sent_at, text, sender_identity in hits
         ]
-        summary = _format_thread_summary("message(s)", rows) if rows else "No messages match that search."
+        if _is_nl(ctx):
+            summary = f"{len(rows)} gevonden berichten:" if rows else "Geen berichten gevonden voor die zoekopdracht."
+        else:
+            summary = _format_thread_summary("message(s)", rows) if rows else "No messages match that search."
         return StepResult(step.intent, True, summary, {"messages": rows}, "inbox")
 
 
@@ -397,8 +420,17 @@ def file_document(ctx: Ctx, step: PlanStep) -> StepResult:
         for d in docs
     ]
     if not rows:
-        return StepResult(step.intent, True, "No documents are waiting for a filing choice.", {"documents": []}, None)
-    summary = f"{len(rows)} document(s) wait for your filing choice. Choose the type for each in the dashboard."
+        msg = (
+            "Er wachten geen documenten op een archiveringskeuze."
+            if _is_nl(ctx)
+            else "No documents are waiting for a filing choice."
+        )
+        return StepResult(step.intent, True, msg, {"documents": []}, None)
+    summary = (
+        f"{len(rows)} document(en) wachten op uw archiveringskeuze. Kies het type in het dashboard."
+        if _is_nl(ctx)
+        else f"{len(rows)} document(s) wait for your filing choice. Choose the type for each in the dashboard."
+    )
     return StepResult(step.intent, True, summary, {"documents": rows}, None)
 
 
@@ -416,14 +448,14 @@ def clarify(ctx: Ctx, step: PlanStep) -> StepResult:
 def calendar(ctx: Ctx, step: PlanStep) -> StepResult:
     """The calendar helpers live in the API layer, which the pipeline may not import: a fixed pointer to the Calendar
     page. The step's text is model output and is never echoed."""
-    return StepResult(step.intent, True, CALENDAR_POINTER, None, None)
+    return StepResult(step.intent, True, CALENDAR_POINTER_NL if _is_nl(ctx) else CALENDAR_POINTER, None, None)
 
 
 def rent_status(ctx: Ctx, step: PlanStep) -> StepResult:
     """Who owes or paid rent. While no rent data is mirrored (`app.core.rent_data`) the honest answer, never a figure
     counted from tables that hold none; once it is, the query agent answers the owner's question."""
     if not rent_data.RENT_DATA_AVAILABLE:
-        return StepResult(step.intent, True, NO_RENT_DATA_ANSWER, None, None)
+        return StepResult(step.intent, True, NO_RENT_DATA_ANSWER_NL if _is_nl(ctx) else NO_RENT_DATA_ANSWER, None, None)
     return query_data(ctx, step)
 
 
@@ -440,6 +472,7 @@ def query_data(ctx: Ctx, step: PlanStep) -> StepResult:
         settings=ctx.settings,
         company_id=ctx.company_id,
         question=query,
+        answer_language=detect_language(ctx.question),
     )
 
     data = {

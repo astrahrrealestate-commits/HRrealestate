@@ -54,7 +54,12 @@ def _real_sender(
         if _untagged(address) not in ours and _is_address(address):
             # The From name belongs to another address, so it is only kept when both headers name the same one.
             return address, name or (parsed.from_name if address == from_addr else None), None
-    if from_addr in forwarders and parsed.forwarded_from and parsed.forwarded_from not in forwarders:
+    norm_forwarders = {_untagged(a.lower()) for a in forwarders}
+    if (
+        _untagged(from_addr.lower()) in norm_forwarders
+        and parsed.forwarded_from
+        and _untagged(parsed.forwarded_from.lower()) not in norm_forwarders
+    ):
         return parsed.forwarded_from, parsed.forwarded_from_name, from_addr
     return from_addr, parsed.from_name, None
 
@@ -122,5 +127,11 @@ def to_message(
         "labels": gm.label_ids,
         "quote_stripped": parsed.quote_stripped,
         "history_id": gm.history_id,
+        "auto_submitted": parsed.auto_submitted,
+        "x_autoreply": parsed.x_autoreply,
+        "x_autorespond": parsed.x_autorespond,
+        "precedence": parsed.precedence,
+        "return_path": parsed.return_path,
+        "is_dsn": parsed.is_dsn or None,
     }
     return message, {k: v for k, v in metadata.items() if v not in (None, [], "")}, parsed.attachments

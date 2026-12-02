@@ -65,7 +65,7 @@ def test_documented_limits_match_the_contract() -> None:
 def test_documented_answers_use_the_page() -> None:
     section = _section()
     assert "`answer` step" in section
-    assert "owner_qa/v3" in section
+    assert "owner_qa/v4" in section
     assert "advisory" in section
     assert "follow-up" not in section.lower()
 

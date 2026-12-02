@@ -35,7 +35,7 @@ def conversation_turns(
     newest = session.scalars(
         select(AgentTurn)
         .where(AgentTurn.company_id == company_id, AgentTurn.conversation_id == conversation_id)
-        .order_by(AgentTurn.created_at.desc(), AgentTurn.id.desc())
+        .order_by(AgentTurn.created_at.desc(), AgentTurn.answer.is_not(None).desc(), AgentTurn.id.desc())
         .limit(MAX_CONVERSATION_TURNS)
     ).all()
     return list(reversed(newest))

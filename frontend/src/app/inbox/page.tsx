@@ -1,6 +1,7 @@
 "use client";
 
 import { sendOutcome } from "@/lib/delivery";
+import { reopenMessage } from "@/lib/reopen";
 import type { SendRecipients } from "@/lib/emailRecipients";
 import { approveOrReply } from "@/lib/approveDraft";
 import { bindThreadContext } from "@/lib/inboxPageContext";
@@ -24,6 +25,7 @@ import {
   syncGmailInbox,
   markThreadRead,
   markThreadDone,
+  reopenThread,
   snoozeThread,
 } from "@/lib/api";
 import { isUrgent } from "@/lib/selectors";
@@ -106,7 +108,8 @@ function InboxContent() {
   const [selectedFilterIds, setSelectedFilterIds] = useState<string[]>(() => urlFilterIds(urgencyParam));
   const [sortBy, setSortBy] = useState<string>("latest");
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; actionLabel?: string; onAction?: () => void } | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isComposeOpen, setIsComposeOpen] = useState<boolean>(false);
   const [showThreadsDrawer, setShowThreadsDrawer] = useState<boolean>(false);
@@ -352,9 +355,20 @@ function InboxContent() {
   // Poll live threads every 8s while visible; background worker handles Gmail ingestion.
   usePolling(fetchThreads, 8000);
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+  const showToast = (msg: string, action?: { label: string; run: () => void }) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast({
+      message: msg,
+      actionLabel: action?.label,
+      onAction: action
+        ? () => {
+            setToast(null);
+            action.run();
+          }
+        : undefined,
+    });
+    // An Undo stays long enough to be seen and clicked; a plain message goes sooner.
+    toastTimer.current = setTimeout(() => setToast(null), action ? 10000 : 3000);
   };
 
   const handleSyncMailbox = async () => {
@@ -470,7 +484,7 @@ function InboxContent() {
     if (outcome.kind !== "sent") {
       // Not confirmed: no outgoing bubble, and the used draft goes so it is not approved again.
       setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, draftProposal: undefined } : t)));
-      showToast(outcome.message);
+      showToast(`${outcome.message} Your text stays in the reply box. Check the thread before sending it again.`);
       return "unconfirmed";
     }
 
@@ -525,6 +539,22 @@ function InboxContent() {
     showToast("Draft dismissed. Thread remains in queue.");
   };
 
+  const handleReopen = async (threadId: string) => {
+    const target = threads.find((t) => t.id === threadId);
+    const caseId = target?.caseId || threadId;
+    const reopened = await reopenThread(caseId);
+    if (!reopened.ok) {
+      showToast(reopenMessage(reopened));
+      return;
+    }
+    // The server restored the drafts Done expired: take the thread (and its drafts) back from it at once.
+    const fresh = await fetchInboxThreadById(caseId);
+    setThreads((prev) =>
+      prev.map((t) => (t.id === threadId ? (fresh ? { ...fresh, id: t.id } : { ...t, status: "needs_approval" as const }) : t))
+    );
+    showToast(reopenMessage(reopened));
+  };
+
   const handleMarkDone = async (threadId: string) => {
     const target = threads.find((t) => t.id === threadId);
     setThreads((prev) =>
@@ -535,7 +565,13 @@ function InboxContent() {
       )
     );
     const ok = await markThreadDone(target?.caseId || threadId);
-    showToast(ok ? "Thread marked as done." : "Thread marked done locally.");
+    if (!ok) {
+      // Not saved: the thread and its drafts stay as they were, never closed on screen only.
+      if (target) setThreads((prev) => prev.map((t) => (t.id === threadId ? target : t)));
+      showToast("Could not mark the thread done. Nothing changed.");
+      return;
+    }
+    showToast("Thread marked as done.", { label: "Undo", run: () => void handleReopen(threadId) });
   };
 
   const handleSnooze = async (threadId: string) => {
@@ -971,6 +1007,7 @@ function InboxContent() {
               return handleApproveDraft(threadId, text, chan, replyToId, true, attachmentIds, sendMode, recipients);
             }}
             onMarkDone={handleMarkDone}
+            onReopen={handleReopen}
             onSnooze={handleSnooze}
             onMarkUnread={handleMarkUnread}
             onTenantLinked={handleTenantLinked}
@@ -984,10 +1021,19 @@ function InboxContent() {
         onToast={showToast}
       />
 
-      {toastMessage && (
+      {toast && (
         <div className="fixed bottom-6 right-6 z-50 bg-[#0A0A0A] text-[#FFFFFF] text-[13px] font-semibold px-4 py-2.5 rounded-[12px] shadow-lg flex items-center gap-2.5 animate-in fade-in slide-in-from-bottom-2 duration-150">
           <Check className="w-4 h-4 text-[#1a73e8]" />
-          <span>{toastMessage}</span>
+          <span>{toast.message}</span>
+          {toast.onAction && (
+            <button
+              type="button"
+              onClick={toast.onAction}
+              className="ml-1 underline underline-offset-2 text-[#8ab4f8] hover:text-white cursor-pointer"
+            >
+              {toast.actionLabel}
+            </button>
+          )}
         </div>
       )}
     </WorkspaceShell>

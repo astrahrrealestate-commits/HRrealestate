@@ -209,47 +209,48 @@ export async function getInboxThreads(
             attachments: t.attachments || [],
             messages: (Array.isArray(t.messages) && t.messages.length > 0)
               ? t.messages.map((m: any) => ({
-                  id: m.id || `msg-${Math.random()}`,
-                  sender: m.sender === "owner" ? "owner" : "tenant",
-                  senderName: m.senderName || "Sender",
-                  senderContact: m.senderContact || "",
-                  sentAt: m.sentAt || parseTimestampToIso(m.timestamp || t.timestamp),
-                  timeFormatted: m.timeFormatted || (m.timestamp || "Today"),
-                  body: m.body || m.content || "",
-                  bodyHtml: m.bodyHtml || null,
-                  bodyEnglish: m.bodyEnglish || undefined,
-                  bodyDutch: m.bodyDutch || undefined,
-                  language: m.language,
-                  channel: m.channel || channel,
-                  subject: m.subject,
-                  to: Array.isArray(m.to) ? m.to : undefined,
-                  cc: Array.isArray(m.cc) ? m.cc : undefined,
-                  replyTo: m.replyTo,
-                  attachments: m.attachments || [],
-                }))
+                id: m.id || `msg-${Math.random()}`,
+                sender: m.sender === "owner" ? "owner" : "tenant",
+                senderName: m.senderName || "Sender",
+                senderContact: m.senderContact || "",
+                sentAt: m.sentAt || parseTimestampToIso(m.timestamp || t.timestamp),
+                timeFormatted: m.timeFormatted || (m.timestamp || "Today"),
+                body: m.body || m.content || "",
+                bodyHtml: m.bodyHtml || null,
+                bodyEnglish: m.bodyEnglish || undefined,
+                bodyDutch: m.bodyDutch || undefined,
+                language: m.language,
+                channel: m.channel || channel,
+                subject: m.subject,
+                to: Array.isArray(m.to) ? m.to : undefined,
+                cc: Array.isArray(m.cc) ? m.cc : undefined,
+                replyTo: m.replyTo,
+                attachments: m.attachments || [],
+              }))
               : [
-                  {
-                    id: `msg-${t.id}-1`,
-                    sender: "tenant",
-                    senderName: t.sender?.name || "Tenant",
-                    senderContact: t.sender?.contact || "",
-                    sentAt: new Date().toISOString(),
-                    timeFormatted: "Today",
-                    body: t.lastMessageSnippet || "",
-                    channel,
-                    attachments: t.attachments || [],
-                  },
-                ],
+                {
+                  id: `msg-${t.id}-1`,
+                  sender: "tenant",
+                  senderName: t.sender?.name || "Tenant",
+                  senderContact: t.sender?.contact || "",
+                  sentAt: new Date().toISOString(),
+                  timeFormatted: "Today",
+                  body: t.lastMessageSnippet || "",
+                  channel,
+                  attachments: t.attachments || [],
+                },
+              ],
+            draftHoldReason: t.draftHoldReason ?? null,
             draftProposal: (!isApproved && !lastMsgIsOutbound && (gDrafts.length > 0 || wDrafts.length > 0))
               ? {
-                  confidence: (t.aiConfidence || 95) / 100,
-                  recommendedAction: t.aiSummary || "Review and approve staged draft reply.",
-                  activeChannel: channel,
-                  persona: t.draftPersona || undefined,
-                  whatsappDrafts: wDrafts,
-                  gmailDrafts: gDrafts,
-                  drafts: activeDrafts.length > 0 ? activeDrafts : (gDrafts.length > 0 ? gDrafts : wDrafts),
-                }
+                confidence: (t.aiConfidence || 95) / 100,
+                recommendedAction: t.aiSummary || "Review and approve staged draft reply.",
+                activeChannel: channel,
+                persona: t.draftPersona || undefined,
+                whatsappDrafts: wDrafts,
+                gmailDrafts: gDrafts,
+                drafts: activeDrafts.length > 0 ? activeDrafts : (gDrafts.length > 0 ? gDrafts : wDrafts),
+              }
               : undefined,
           };
         });
@@ -517,6 +518,23 @@ export async function markThreadDone(caseId: string): Promise<boolean> {
     return res.ok;
   } catch {
     return false;
+  }
+}
+
+export type ReopenResult = { ok: boolean; status?: string; draftsRestored?: boolean };
+
+export async function reopenThread(caseId: string): Promise<ReopenResult> {
+  try {
+    const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/threads/${encodeURIComponent(caseId)}/reopen`, {
+      method: "POST",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) return { ok: false };
+    const body = await res.json().catch(() => ({}));
+    return { ok: true, status: body?.status, draftsRestored: body?.draftsRestored === true };
+  } catch {
+    return { ok: false };
   }
 }
 
@@ -1164,13 +1182,34 @@ export interface AskAgentPageItem {
   ticketNumber?: string | null;
 }
 
+function combineAbortSignals(external?: AbortSignal, timeoutMs: number = 300000): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), timeoutMs);
+  const onExternalAbort = () => controller.abort(external?.reason);
+  if (external) {
+    if (external.aborted) {
+      controller.abort(external.reason);
+    } else {
+      external.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      external?.removeEventListener("abort", onExternalAbort);
+    },
+  };
+}
+
 export async function askAgent(
   query: string,
   context?: string,
   history?: string[],
   conversationId?: string | null,
   onStatus?: (status: { stage?: string; step?: string }) => void,
-  pageItem?: AskAgentPageItem | null
+  pageItem?: AskAgentPageItem | null,
+  signal?: AbortSignal
 ): Promise<AskAgentResponse> {
   const buildErrorResponse = (
     answer: string,
@@ -1195,6 +1234,7 @@ export async function askAgent(
     },
   });
 
+  const combined = combineAbortSignals(signal, 300000);
   try {
     const res = await apiFetch(`${BACKEND_BASE_URL}/api/agent/ask/stream`, {
       method: "POST",
@@ -1213,7 +1253,7 @@ export async function askAgent(
         task_ref: pageItem?.ticketNumber ? `#${pageItem.ticketNumber}` : null,
       }),
       // A researched answer takes the planner plus SUPER_AGENT_DEADLINE_SEC (270 s backend, 300 s / 5 min client).
-      signal: AbortSignal.timeout(300000),
+      signal: combined.signal,
     });
 
     if (res.ok) {
@@ -1290,14 +1330,19 @@ export async function askAgent(
       `HTTP ${res.status}`
     );
   } catch (err) {
+    if (signal?.aborted) {
+      throw err;
+    }
     console.warn("Failed to reach /api/agent/ask, using contextual fallback:", err);
     if (err instanceof DOMException && err.name === "TimeoutError") {
       return buildErrorResponse(
-        "The request took too long to answer (>55s). Try a shorter or more specific question.",
+        "The request took too long to answer (>5m). Try a shorter or more specific question.",
         "timeout",
-        "Client timeout (55s)"
+        "Client timeout (300s)"
       );
     }
+  } finally {
+    combined.cleanup();
   }
 
   return buildErrorResponse(
@@ -1929,11 +1974,13 @@ export interface EnhanceDraftResult {
   draftText: string;
   variants: string[];
   commitments: string[];
+  rawCommitments?: string[];
   commitmentsByVariant?: string[][];
   approvalId?: string | null;
   draftVersion?: number | null;
   sourcesUsed?: string[];
   problem?: string;
+  preview?: boolean;
 }
 
 export interface UploadedThreadAttachment {
@@ -2054,14 +2101,16 @@ export async function enhanceContactWhatsAppDraft(
 
 export async function enhanceThreadDraft(
   caseId: string,
-  payload: { instruction: string; current_text: string; message_id?: string }
+  payload: { instruction: string; current_text: string; message_id?: string; preview?: boolean },
+  signal?: AbortSignal
 ): Promise<EnhanceDraftResult> {
+  const combined = combineAbortSignals(signal, 300000);
   try {
     const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/threads/${encodeURIComponent(caseId)}/enhance`, {
       method: "POST",
       headers: { Accept: "text/event-stream, application/json", "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(300000),
+      signal: combined.signal,
     });
     if (res.ok) {
       const contentType = res.headers.get("content-type") || "";
@@ -2095,7 +2144,7 @@ export async function enhanceThreadDraft(
               } else if (evt.type === "error") {
                 streamError = evt.detail || "Could not enhance draft.";
               }
-            } catch {}
+            } catch { }
           }
         }
         if (finalResult) return finalResult;
@@ -2117,7 +2166,16 @@ export async function enhanceThreadDraft(
       commitments: [],
       problem: err.detail || "Could not enhance draft.",
     };
-  } catch {
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "AbortError") {
+      return {
+        ok: false,
+        draftText: "",
+        variants: [],
+        commitments: [],
+        problem: "Superseded by a newer request.",
+      };
+    }
     return {
       ok: false,
       draftText: "",
@@ -2125,6 +2183,48 @@ export async function enhanceThreadDraft(
       commitments: [],
       problem: "Enhance request timed out or could not reach the server.",
     };
+  } finally {
+    combined.cleanup();
+  }
+}
+
+export async function commitEnhancedDraft(
+  caseId: string,
+  payload: { variants: string[]; commitments?: string[] }
+): Promise<EnhanceDraftResult> {
+  try {
+    const res = await apiFetch(
+      `${BACKEND_BASE_URL}/api/inbox/threads/${encodeURIComponent(caseId)}/enhance/commit`,
+      {
+        method: "POST",
+        headers: { Accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(30000),
+      }
+    );
+    if (res.ok) return (await res.json()) as EnhanceDraftResult;
+    const err = (await res.json().catch(() => ({}))) as { detail?: string };
+    return { ok: false, draftText: "", variants: [], commitments: [], problem: err.detail || "Could not save draft." };
+  } catch {
+    return { ok: false, draftText: "", variants: [], commitments: [], problem: "Could not reach the server." };
+  }
+}
+
+export async function undoEnhancedDraft(caseId: string): Promise<EnhanceDraftResult> {
+  try {
+    const res = await apiFetch(
+      `${BACKEND_BASE_URL}/api/inbox/threads/${encodeURIComponent(caseId)}/enhance/undo`,
+      {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(30000),
+      }
+    );
+    if (res.ok) return (await res.json()) as EnhanceDraftResult;
+    const err = (await res.json().catch(() => ({}))) as { detail?: string };
+    return { ok: false, draftText: "", variants: [], commitments: [], problem: err.detail || "Could not undo draft." };
+  } catch {
+    return { ok: false, draftText: "", variants: [], commitments: [], problem: "Could not reach the server." };
   }
 }
 
