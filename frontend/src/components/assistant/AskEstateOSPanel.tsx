@@ -47,8 +47,8 @@ import {
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { askAgent, approveInboxDraft, approveStandingRule, AssistantCard, PreviewCardData, updateAgentConversation } from "@/lib/api";
-import { formatClock, formatShortDate } from "@/lib/clock";
+import { approveInboxDraft, approveStandingRule, AssistantCard, PreviewCardData, updateAgentConversation } from "@/lib/api";
+import { formatShortDate } from "@/lib/clock";
 import { AstraIcon, AstraWordmark } from "@/components/ui/AstraBrand";
 import { SendConfirmModal } from "@/components/common/SendConfirmModal";
 
@@ -136,7 +136,7 @@ export function AskEstateOSPanel({
 
 
   const [inputQuery, setInputQuery] = useState("");
-  const [isTyping, setIsTyping] = useState(false);
+  const isTyping = superAgent.isTyping;
   const [isFullScreen, setIsFullScreen] = useState(false);
   const {
     size: agentWidth,
@@ -195,8 +195,8 @@ export function AskEstateOSPanel({
   };
 
   const [sendingCardId, setSendingCardId] = useState<string | null>(null);
-  const [liveStage, setLiveStage] = useState<string>("thinking");
-  const [liveSteps, setLiveSteps] = useState<string[]>([]);
+  const liveStage = superAgent.liveStage;
+  const liveSteps = superAgent.liveSteps;
   const [activeStageIdx, setActiveStageIdx] = useState(0);
   const [expandedSourcesMsgIds, setExpandedSourcesMsgIds] = useState<Set<string>>(new Set());
 
@@ -349,101 +349,12 @@ export function AskEstateOSPanel({
 
   const handleSendQuery = async (queryText: string) => {
     const trimmed = queryText.trim();
-    if (!trimmed) return;
+    if (!trimmed || isTyping) return;
     if (isListening) stopListening();
-
-    const userMsg: AssistantMessage = {
-      id: `user-${Date.now()}`,
-      sender: "user",
-      timestamp: formatClock(new Date()),
-      text: trimmed,
-    };
-
-    const updatedMessages = [...messages, userMsg];
-    setMessages(updatedMessages);
     setInputQuery("");
-    setLiveStage("thinking");
-    setLiveSteps([]);
-    setIsTyping(true);
-
-    // Extract recent conversation history strings for Super Agent context
-    const recentHistory = updatedMessages
-      .slice(-6)
-      .map((m) => `${m.sender === "user" ? "Owner" : "Agent"}: ${m.text}`);
-
-    try {
-      const res = await askAgent(
-        trimmed,
-        `${currentPageName}: ${selectedContext}`,
-        recentHistory,
-        superAgent.currentConversationId,
-        (status) => {
-          if (status.stage && status.stage !== "step") {
-            setLiveStage(status.stage);
-          }
-          if (status.step) {
-            setLiveSteps((prev) => (prev.includes(status.step!) ? prev : [...prev, status.step!]));
-          }
-        },
-        superAgent.activePageItem
-      );
-
-      if (res.conversation_id) {
-        superAgent.setCurrentConversationId(res.conversation_id);
-      }
-      if (res.conversation_title) {
-        superAgent.setConversationTitle(res.conversation_title);
-      }
-      superAgent.refreshConversations();
-      if (
-        typeof window !== "undefined" &&
-        Array.isArray(res.previewCards) &&
-        res.previewCards.some((c) => c.type === "draft_message")
-      ) {
-        window.dispatchEvent(new CustomEvent("estateos:draft-updated", { detail: { caseId: res.previewCards[0]?.caseId } }));
-      }
-
-      const parsedActions: AssistantAction[] = [];
-      if (res.actions && res.actions.length > 0) {
-        parsedActions.push(...res.actions);
-      } else if (res.suggestedAction) {
-        const fallbackTarget =
-          res.previewCard?.targetUrl ||
-          (res.previewCard?.caseId ? `/maintenance?ticket=${res.previewCard.caseId}` : "/maintenance");
-        parsedActions.push({
-          label: res.suggestedAction,
-          actionType: "navigate",
-          payload: fallbackTarget,
-          isPrimary: true,
-        });
-      }
-
-      const botMsg: AssistantMessage = {
-        id: `agent-${Date.now()}`,
-        sender: "assistant",
-        timestamp: formatClock(new Date()),
-        text: res.answer,
-        steps: res.steps,
-        sources: res.sources,
-        previewCard: res.previewCard,
-        previewCards: res.previewCards || (res.previewCard ? [res.previewCard] : []),
-        cards: res.cards,
-        debugInfo: res.debugInfo,
-        actions: parsedActions.length > 0 ? parsedActions : undefined,
-        suggestedPrompts: res.suggestedPrompts,
-      };
-      setMessages((prev) => [...prev, botMsg]);
-    } catch (err) {
-      console.error("Super Agent query failed:", err);
-      const errorMsg: AssistantMessage = {
-        id: `err-${Date.now()}`,
-        sender: "assistant",
-        timestamp: formatClock(new Date()),
-        text: "I was unable to complete your request right now. Please verify the backend connection and try again.",
-      };
-      setMessages((prev) => [...prev, errorMsg]);
-    } finally {
-      setIsTyping(false);
+    const started = await superAgent.sendQuery(trimmed, `${currentPageName}: ${selectedContext}`);
+    if (!started) {
+      setInputQuery(queryText);
     }
   };
 
@@ -1025,7 +936,7 @@ export function AskEstateOSPanel({
                   const cleanBody = cleanCardBody(pCard.body || pCard.title);
                   const contractor = resolveContractorName(pCard);
                   const isUrgent = pCard.badgeLabel === "URGENT" || pCard.badgeColor === "rose" || /emergency|urgent/i.test(pCard.title || "");
-                  const poCap = pCard.amount || (cleanBody.match(/€\s*\d+(?:[.,]\d+)?/)?.[0] ? `${cleanBody.match(/€\s*\d+(?:[.,]\d+)?/)?.[0]} PO Cap` : null);
+                  const poCap = pCard.amount || (cleanBody.match(/€\s*\d+(?:[.,]\d+)*(?:,-)?/)?.[0] ? `${cleanBody.match(/€\s*\d+(?:[.,]\d+)*(?:,-)?/)?.[0]} PO Cap` : null);
 
                   return (
                     <div className="space-y-2.5">
@@ -1045,9 +956,11 @@ export function AskEstateOSPanel({
                           >
                             {isUrgent ? "URGENT" : "TICKET"}
                           </span>
-                          <span className={cn("font-medium truncate", cardDark ? "text-[#F3F4F6]" : "text-[#0A0A0A]")}>
-                            {pCard.unitLabel || "Portfolio"}
-                          </span>
+                          {pCard.unitLabel && (
+                            <span className={cn("font-medium truncate", cardDark ? "text-[#F3F4F6]" : "text-[#0A0A0A]")}>
+                              {pCard.unitLabel}
+                            </span>
+                          )}
                         </div>
                         {pCard.status && (
                           <span
@@ -1162,9 +1075,11 @@ export function AskEstateOSPanel({
                         <Calendar className="w-3 h-3 text-[#1a73e8]" />
                         {pCard.badgeLabel || "GOOGLE CALENDAR"}
                       </span>
-                      <span className={cn("font-medium truncate max-w-[200px]", cardDark ? "text-[#F3F4F6]" : "text-[#0A0A0A]")}>
-                        {pCard.unitLabel || "Portfolio Visit"}
-                      </span>
+                      {pCard.unitLabel && (
+                        <span className={cn("font-medium truncate max-w-[200px]", cardDark ? "text-[#F3F4F6]" : "text-[#0A0A0A]")}>
+                          {pCard.unitLabel}
+                        </span>
+                      )}
                     </div>
                     <span
                       className={cn(
@@ -1251,9 +1166,11 @@ export function AskEstateOSPanel({
                         <FileText className="w-3 h-3 text-[#1a73e8]" />
                         {pCard.badgeLabel || "GOOGLE DRIVE"}
                       </span>
-                      <span className={cn("font-medium truncate max-w-[200px]", cardDark ? "text-[#F3F4F6]" : "text-[#0A0A0A]")}>
-                        {pCard.unitLabel || "Portfolio Document"}
-                      </span>
+                      {pCard.unitLabel && (
+                        <span className={cn("font-medium truncate max-w-[200px]", cardDark ? "text-[#F3F4F6]" : "text-[#0A0A0A]")}>
+                          {pCard.unitLabel}
+                        </span>
+                      )}
                     </div>
                     {pCard.status && (
                       <span className={cn("text-[10.5px] font-mono shrink-0", cardDark ? "text-emerald-400" : "text-emerald-700")}>
@@ -1302,9 +1219,11 @@ export function AskEstateOSPanel({
                         <Sparkles className="w-3 h-3 text-[#1a73e8]" />
                         {pCard.badgeLabel || "POLICY PROPOSAL"}
                       </span>
-                      <span className={cn("font-medium truncate max-w-[200px]", cardDark ? "text-[#F3F4F6]" : "text-[#0A0A0A]")}>
-                        {pCard.unitLabel || "Company Portfolio"}
-                      </span>
+                      {pCard.unitLabel && (
+                        <span className={cn("font-medium truncate max-w-[200px]", cardDark ? "text-[#F3F4F6]" : "text-[#0A0A0A]")}>
+                          {pCard.unitLabel}
+                        </span>
+                      )}
                     </div>
                     <span
                       className={cn(
@@ -1397,9 +1316,10 @@ export function AskEstateOSPanel({
                       {pCard.caseId && (
                         <button
                           type="button"
+                          disabled={isTyping}
                           onClick={() => handleSendQuery(`draft a reply for case ${pCard?.caseId}`)}
                           className={cn(
-                            "px-2.5 py-1 rounded-[6px] border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+                            "px-2.5 py-1 rounded-[6px] border text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed",
                             cardDark
                               ? "bg-[#181818] hover:bg-[#222222] border-[#262626] text-[#FFFFFF]"
                               : "bg-[#0A0A0A] hover:bg-[#222222] border-[#0A0A0A] text-[#FFFFFF]"
@@ -1708,7 +1628,7 @@ export function AskEstateOSPanel({
             {dbSources.length > 0 && (
               <div className="flex items-start gap-1.5">
                 <Database className="w-3.5 h-3.5 mt-0.5 text-blue-600 dark:text-blue-400 shrink-0" />
-                <div className="leading-snug min-w-0">
+                <div className="leading-snug">
                   <span className="font-semibold text-zinc-900 dark:text-zinc-100">Database: </span>
                   {dbSources.map((s, idx) => (
                     <span key={idx}>
@@ -1771,7 +1691,7 @@ export function AskEstateOSPanel({
             {webSources.length > 0 && (
               <div className="flex items-start gap-1.5">
                 <Globe className="w-3.5 h-3.5 mt-0.5 text-sky-600 dark:text-sky-400 shrink-0" />
-                <div className="leading-snug">
+                <div className="leading-snug min-w-0">
                   <span className="font-semibold text-zinc-900 dark:text-zinc-100">Web: </span>
                   <ul className="mt-0.5 space-y-0.5">
                     {webSources.map((s, idx) => {
@@ -2051,16 +1971,18 @@ export function AskEstateOSPanel({
               <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
+                  disabled={isTyping}
                   onClick={() => handleSendQuery("Check unread messages and summarize urgent ones")}
-                  className="px-4 py-2 rounded-full bg-[#091526]/90 hover:bg-[#10223d] border border-[#1b3152] text-white text-xs font-medium flex items-center gap-2 shadow-sm transition-all cursor-pointer active:scale-95"
+                  className="px-4 py-2 rounded-full bg-[#091526]/90 hover:bg-[#10223d] border border-[#1b3152] text-white text-xs font-medium flex items-center gap-2 shadow-sm transition-all cursor-pointer active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <MessageSquare className="w-3.5 h-3.5 text-[#38bdf8]" />
                   <span>Unread Messages</span>
                 </button>
                 <button
                   type="button"
+                  disabled={isTyping}
                   onClick={() => handleSendQuery("Review active maintenance tickets and dispatch status")}
-                  className="px-4 py-2 rounded-full bg-[#091526]/90 hover:bg-[#10223d] border border-[#1b3152] text-white text-xs font-medium flex items-center gap-2 shadow-sm transition-all cursor-pointer active:scale-95"
+                  className="px-4 py-2 rounded-full bg-[#091526]/90 hover:bg-[#10223d] border border-[#1b3152] text-white text-xs font-medium flex items-center gap-2 shadow-sm transition-all cursor-pointer active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Wrench className="w-3.5 h-3.5 text-[#38bdf8]" />
                   <span>Maintenance Ticket</span>
@@ -2137,6 +2059,7 @@ export function AskEstateOSPanel({
               <textarea
                 ref={dockInputRef}
                 rows={1}
+                disabled={isTyping}
                 value={inputQuery}
                 onChange={(e) => {
                   setInputQuery(e.target.value);
@@ -2684,6 +2607,7 @@ export function AskEstateOSPanel({
                   type="button"
                   onClick={() => {
                     superAgent.setActiveDrawerInfo(null);
+                    superAgent.setActivePageItem(null);
                     superAgent.setSelectedContext(propContext || "The whole page");
                   }}
                   className="text-[10.5px] opacity-75 hover:opacity-100 px-1.5 py-0.5 rounded cursor-pointer shrink-0"
@@ -2874,6 +2798,7 @@ export function AskEstateOSPanel({
                   <textarea
                     ref={inputRef}
                     rows={1}
+                    disabled={isTyping}
                     value={inputQuery}
                     onChange={(e) => {
                       setInputQuery(e.target.value);
@@ -3100,7 +3025,7 @@ function formatMarkdown(text: string, isDark: boolean = false): string {
     ? "text-emerald-300 bg-emerald-500/15 border-emerald-500/30"
     : "text-emerald-800 bg-emerald-50 border-emerald-200";
   clean = clean.replace(
-    /(€\s?\d+(?:[.,]\d+)?)/g,
+    /(€\s?\d+(?:[.,]\d+)*(?:,-)?)/g,
     `<span class="font-mono tabular-nums font-semibold ${currClass} px-1.5 py-0.5 rounded border text-[12px] inline-block">$1</span>`
   );
 

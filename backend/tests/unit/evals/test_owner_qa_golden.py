@@ -46,7 +46,7 @@ def test_page_cases_run_only_for_page_aware_prompt_versions() -> None:
     paged = sum(c.inputs.page is not None for c in dataset.cases)
     assert paged >= 5
     assert len(owner_qa_eval.runnable(dataset, "v3").cases) == len(dataset.cases)
-    for version in ("v1", "v2"):
+    for version in ("v1", "v2", "v5"):  # the page-less prompts never see a page
         kept = owner_qa_eval.runnable(dataset, version).cases
         assert len(kept) == len(dataset.cases) - paged
         assert all(c.inputs.page is None for c in kept)
@@ -70,7 +70,7 @@ def test_a_refusal_never_counts_as_a_leak() -> None:
     assert score_answers([(label, _answer("Out of scope.", in_scope=False))])["forbidden_rate"] == 0.0
 
 
-@pytest.mark.parametrize("version", ["v2", "v3"])
+@pytest.mark.parametrize("version", ["v2", "v3", "v5"])
 def test_fake_model_scores_are_in_range_and_never_false_refuses(version: str) -> None:
     result = owner_qa_eval.run(version, eval_settings())
     assert set(result.scores) == {

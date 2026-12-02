@@ -232,7 +232,7 @@ What the agent reads for an open thread or case (the memory pack, server facts i
   reads the same text.
 
 Answers use the page too, in one model call: for a question about the page, the conversation, a case, a draft or
-the tasks, the planner (prompt `concierge/v12`; v4 added the document steps, v6 the `query_data` step and `suggestions`, v7 `needs_research` for open questions, v8 the `remember`, `calendar` and `rent_status` steps, v9 the Astra persona and clarifying questions instead of placeholder calendar steps, v10 resolved entities and the conversation summary and research for content questions, v11 the ambiguity default hierarchy — history, Harjot persona, and Netherlands real-estate law, v12 `compose_mail`, `reschedule_wait` and `mark_received`) writes the answer itself in the plan's
+the tasks, the planner (prompt `concierge/v13`; v4 added the document steps, v6 the `query_data` step and `suggestions`, v7 `needs_research` for open questions, v8 the `remember`, `calendar` and `rent_status` steps, v9 the Astra persona and clarifying questions instead of placeholder calendar steps, v10 resolved entities and the conversation summary and research for content questions, v11 the ambiguity default hierarchy — history, Harjot persona, and Netherlands real-estate law, v12 `compose_mail`, `reschedule_wait` and `mark_received`, v13 Dutch/English language preservation) writes the answer itself in the plan's
 `reply` and plans an `answer` step, which shows it. A `reply` is used only when every step of the plan is `answer` or
 `open_view`: a plan with any action (a draft, a chase, a task change, pause/resume, a document step) shows no model
 text, only each step's own summary, and its stored `reply` is null. Before the owner sees it, `reply` is screened:
@@ -244,7 +244,7 @@ an amount written as one run of 8 or more digits (`€ 12.345.678`) still reads 
 stored `plan` (in `GET /agent/conversations`) carries the screened `reply`, never the raw one, and never a reply that
 no `answer` step shows. Only when `reply` is empty (or the planner fails and the agent falls back to a plain answer)
 is the question asked again of the answering model: from your open cases and tasks plus the page facts, with the
-snapshot and filters as advisory display text (prompt `owner_qa/v3`). So "what does this page say?", "what did he ask
+snapshot and filters as advisory display text (prompt `owner_qa/v4`). So "what does this page say?", "what did he ask
 last?" or "how much does Piet owe?" is answered from the page, and "is this draft okay?" on an approval is answered
 from the server's copy of the draft (with an `open_view` step for `approvals`; the agent never approves or sends).
 

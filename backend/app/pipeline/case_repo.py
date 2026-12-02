@@ -299,6 +299,17 @@ def expire_pending_reply_drafts(
     before: datetime | None = None,
 ) -> int:
     """Expire pending draft approvals on `case_id` (e.g. owner replied straight in Gmail or closed the case)."""
+    return len(expire_pending_reply_draft_ids(session, company_id, case_id, before=before))
+
+
+def expire_pending_reply_draft_ids(
+    session: Session,
+    company_id: UUID,
+    case_id: UUID,
+    *,
+    before: datetime | None = None,
+) -> list[UUID]:
+    """Like `expire_pending_reply_drafts`, returning the approvals expired so a caller can restore them."""
     action_ids = list(
         session.scalars(
             select(ActionRow.id).where(
@@ -309,7 +320,7 @@ def expire_pending_reply_drafts(
         ).all()
     )
     if not action_ids:
-        return 0
+        return []
     stmt = (
         update(Approval)
         .where(
@@ -321,9 +332,9 @@ def expire_pending_reply_drafts(
     )
     if before is not None:
         stmt = stmt.where(Approval.created_at <= before)
-    expired = list(session.scalars(stmt.returning(Approval.action_id)))
-    _supersede(session, company_id, expired)
-    return len(expired)
+    rows = session.execute(stmt.returning(Approval.id, Approval.action_id)).all()
+    _supersede(session, company_id, [action_id for _, action_id in rows])
+    return [approval_id for approval_id, _ in rows]
 
 
 def _supersede(session: Session, company_id: UUID, action_ids: list[UUID]) -> None:
@@ -364,14 +375,15 @@ def expire_card(session: Session, company_id: UUID, action_id: UUID, *, draft_ve
     _supersede(session, company_id, list(expired))
 
 
-def close_case_pending(session: Session, company_id: UUID, case_id: UUID) -> None:
-    """Close open waits/promises and expire pending approvals when a case is resolved or marked done."""
+def close_case_pending(session: Session, company_id: UUID, case_id: UUID) -> list[UUID]:
+    """Close open waits/promises and expire pending approvals when a case is resolved or marked done. Returns the
+    approvals expired."""
     from app.pipeline import work_repo
 
     work_repo.resolve_case_waits(session, company_id, case_id)
     work_repo.close_case_tasks(session, company_id, case_id, source="promise")
     work_repo.close_case_tasks(session, company_id, case_id, source="reminder")
-    expire_pending_reply_drafts(session, company_id, case_id)
+    return expire_pending_reply_draft_ids(session, company_id, case_id)
 
 
 def link_outbound_reply(session: Session, message_id: UUID) -> UUID | None:

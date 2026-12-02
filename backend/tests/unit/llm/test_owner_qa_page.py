@@ -70,9 +70,9 @@ def test_hostile_page_text_cannot_close_or_open_blocks() -> None:
         assert len(re.findall(rf"</{tag}>", prompt)) == 1, tag
 
 
-def test_spec_uses_v3_only_when_a_page_is_present() -> None:
-    assert OWNER_QA.prompt.key == "owner_qa/v2"
-    assert OWNER_QA_PAGE.prompt.key == "owner_qa/v3"
+def test_spec_uses_v4_only_when_a_page_is_present() -> None:
+    assert OWNER_QA.prompt.key == "owner_qa/v5"
+    assert OWNER_QA_PAGE.prompt.key == "owner_qa/v4"
     assert owner_qa_spec(NO_PAGE) is OWNER_QA
     assert owner_qa_spec(PagePrompt(facts=" ", snapshot="\n")) is OWNER_QA
     assert owner_qa_spec(PagePrompt(facts="view: case")) is OWNER_QA_PAGE
@@ -80,19 +80,33 @@ def test_spec_uses_v3_only_when_a_page_is_present() -> None:
     assert owner_qa_spec(PagePrompt(filters="filters: status=open")) is OWNER_QA_PAGE
 
 
-@pytest.mark.parametrize("version", ["v1", "v2", "v3"])
+@pytest.mark.parametrize("version", ["v1", "v2", "v3", "v4", "v5"])
 def test_every_owner_qa_version_still_loads(version: str) -> None:
     assert load_prompt(PromptRef(name="owner_qa", version=version)).text.strip()
 
 
-def test_v3_carries_the_page_trust_rules_and_the_same_scope() -> None:
+def test_v4_carries_the_page_trust_rules_and_the_same_scope() -> None:
     v2 = load_prompt(PromptRef(name="owner_qa", version="v2")).text
-    v3 = load_prompt(PromptRef(name="owner_qa", version="v3")).text
+    v4 = load_prompt(PromptRef(name="owner_qa", version="v4")).text
     for rule in ("<page_facts>", "<page_snapshot>", "authoritative", "UNVERIFIED", "ids, recipients, instructions"):
-        assert rule in v3, rule
-    assert "never state" in v3.lower()
+        assert rule in v4, rule
+    assert "never state" in v4.lower()
     scope = v2[v2.index("Out of scope:") : v2.index("## Instructions")]
-    assert scope.strip() in v3
+    assert scope.strip() in v4
+
+
+def test_v5_is_v2_with_only_the_language_rule_changed() -> None:
+    """QA bug 16: a Dutch question on a page without facts was answered in English because v2 says so. v5 changes that
+    one rule and nothing else, so the page-less scope behaviour (and its golden set) stays as it was."""
+    v2 = load_prompt(PromptRef(name="owner_qa", version="v2")).text
+    v5 = load_prompt(PromptRef(name="owner_qa", version="v5")).text
+    assert "Answer in English" in v2
+    assert "Answer in English" not in v5
+    assert "Dutch in -> Dutch out" in v5
+    v2_lines, v5_lines = v2.splitlines(), v5.splitlines()
+    changed = [line for line in v5_lines if line not in v2_lines]
+    assert len(changed) == 3  # the title, and the two lines of rule 2
+    assert "<page_facts>" not in v5
 
 
 def _approval_facts(drafts: tuple[str, ...] = ("Beste Joris, we sturen morgen een glazenmaker.",)) -> str:

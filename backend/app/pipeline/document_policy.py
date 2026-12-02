@@ -17,6 +17,18 @@ from app.db.enums import DocumentStatus
 FILE_THRESHOLD = 0.80
 MIN_IMAGE_BYTES = 20_000  # smaller images are logos, signatures and tracking pixels
 ROOT_FOLDER = "EstateOS"
+_SKIP_MIME_TYPES = frozenset(
+    {
+        "image/svg+xml",
+        "image/gif",
+        "image/x-icon",
+        "image/vnd.microsoft.icon",
+        "message/delivery-status",
+        "text/rfc822-headers",
+        "message/feedback-report",
+        "message/disposition-notification",
+    }
+)
 _SKIP_MIME_PREFIXES = (
     "text/html",
     "text/calendar",
@@ -26,7 +38,7 @@ _SKIP_MIME_PREFIXES = (
     "application/pgp-signature",
     "application/pkcs7-signature",
 )
-_SKIP_SUFFIXES = (".ics", ".vcf", ".p7s", ".asc")
+_SKIP_SUFFIXES = (".ics", ".vcf", ".p7s", ".asc", ".svg", ".ico")
 _MIME_EXT = {
     "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic", "image/webp": "webp",
     "image/tiff": "tif", "application/msword": "doc", "application/vnd.ms-excel": "xls",
@@ -43,13 +55,16 @@ class FileMeta:
     mime_type: str
     size_bytes: int
     sent_at: datetime
+    is_inline: bool = False
 
 
 def should_skip(meta: FileMeta) -> bool:
     name = (meta.filename or "").lower()
     if meta.size_bytes <= 0:
         return True
-    if meta.mime_type.startswith("image/") and meta.size_bytes < MIN_IMAGE_BYTES:
+    if meta.mime_type in _SKIP_MIME_TYPES:
+        return True
+    if meta.mime_type.startswith("image/") and (meta.is_inline or meta.size_bytes < MIN_IMAGE_BYTES):
         return True
     if meta.mime_type == "text/plain" and not meta.filename:
         return True

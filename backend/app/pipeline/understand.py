@@ -7,7 +7,8 @@ from sqlalchemy import Engine, exists, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.context.message_origin import is_history
-from app.contracts import Direction, Suspicious, Understanding
+from app.contracts import Category, Direction, Suspicious, Understanding, Urgency, WaitingSide
+from app.core.email_signals import is_bounce_message, is_ooo_message
 from app.core.errors import AgentFailedError, BudgetExceededError
 from app.core.logging import get_logger
 from app.core.settings import Settings
@@ -87,6 +88,9 @@ def understand_message(
         ]
         subject = msg.meta.get("subject") if msg.meta else None
         clean_text = msg.text[:MAX_UNDERSTANDING_BODY_CHARS] if msg.text else ""
+        msg_meta = msg.meta if isinstance(msg.meta, dict) else None
+        is_bounce = is_bounce_message(msg.sender_identity, subject or "", clean_text, msg_meta)
+        is_ooo = not is_bounce and is_ooo_message(subject or "", clean_text, msg_meta)
         scan_reason = scan(f"{subject or ''}\n{clean_text}")
         prompt_text = understanding_prompt(
             text=msg.text,
@@ -103,7 +107,34 @@ def understand_message(
         ctx = CallContext(company_id=company_id, purpose="triage", message_ids=(message_id,))
         res = run_agent(engine, settings, UNDERSTANDING, prompt_text, ctx)
         understanding_data = res.output
-        if wordless_with_files and not understanding_data.requires_reply:
+        if is_bounce:
+            understanding_data = understanding_data.model_copy(
+                update={
+                    "category": Category.administration,
+                    "urgency": Urgency.low,
+                    "requires_reply": False,
+                    "waiting_side": WaitingSide.none,
+                    "open_obligation": None,
+                    "expected_days": None,
+                    "expected_date": None,
+                    "sender_role": None,
+                    "needs_research": False,
+                    "research_questions": [],
+                }
+            )
+        elif is_ooo:
+            understanding_data = understanding_data.model_copy(
+                update={
+                    "requires_reply": False,
+                    "waiting_side": WaitingSide.none,
+                    "open_obligation": None,
+                    "expected_days": None,
+                    "expected_date": None,
+                    "needs_research": False,
+                    "research_questions": [],
+                }
+            )
+        if wordless_with_files and not is_bounce and not is_ooo and not understanding_data.requires_reply:
             # a photo or file with no words (a leak, a document) is never skipped as "nothing to answer"
             understanding_data = understanding_data.model_copy(update={"requires_reply": True})
         if scan_reason is not None and not understanding_data.suspicious.flag:

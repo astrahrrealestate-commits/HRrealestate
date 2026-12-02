@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.context.person_profile import mark_stale, person_profile_line
 from app.contracts import CaseState, Category, Channel, Direction, Urgency, WaitingSide
+from app.core.email_signals import is_bounce_message, is_ooo_message
 from app.core.errors import AgentFailedError
 from app.core.logging import get_logger
 from app.core.settings import Settings
@@ -66,6 +67,7 @@ class _Facts:
     open_obligation: str | None = None
     expected_days: int | None = None
     expected_date: date | None = None
+    is_auto_notice: bool = False  # bounce/DSN or OOO auto-reply: never opens/closes waits or bumps case urgency
 
 
 def _has_attachments(session: Session, msg: MessageRow) -> bool:
@@ -128,6 +130,9 @@ def _load(session: Session, message_id: UUID) -> _Facts | LinkResult | None:
             expected_date = date.fromisoformat(raw_date.strip()[:10])
         except ValueError:
             expected_date = None
+    meta = msg.meta if isinstance(msg.meta, dict) else None
+    subj = str((meta or {}).get("subject") or "")
+    auto_notice = is_bounce_message(msg.sender_identity, subj, msg.text, meta) or is_ooo_message(subj, msg.text, meta)
     return _Facts(
         msg.id,
         msg.company_id,
@@ -145,6 +150,7 @@ def _load(session: Session, message_id: UUID) -> _Facts | LinkResult | None:
         open_obligation,
         expected_days,
         expected_date,
+        is_auto_notice=auto_notice,
     )
 
 
@@ -345,6 +351,9 @@ def _after_link(session: Session, f: _Facts, person_id: UUID, case_id: UUID) -> 
     """An awaited answer arrived (#5) or an outbound/inbound obligation updated: track waits semantically."""
     case = case_repo.get_case(session, f.company_id, case_id)
     tz = _company_tz(session, f.company_id)
+    if f.is_auto_notice:
+        mark_stale(session, f.company_id, person_id, f.sent_at)
+        return
     if f.direction is Direction.inbound:
         extending_promise = (
             f.waiting_side is WaitingSide.third_party

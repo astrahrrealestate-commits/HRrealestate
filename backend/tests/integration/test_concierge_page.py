@@ -181,7 +181,7 @@ def test_answer_step_on_a_page_uses_the_stored_facts_and_owner_qa_v3(env: Env) -
     assert "Het raam is kapot" in row.answer
     assert str(env.foreign_case) not in row.answer
     assert "x@y.test" not in row.answer
-    assert _owner_qa_versions(env) == ["v3"]
+    assert _owner_qa_versions(env) == ["v4"]
     (prompt,) = _owner_qa_prompts(env)  # the stored facts provably reached owner_qa
     assert "<page_facts>" in prompt
     assert f"open case: {env.case_id} |" in prompt
@@ -189,7 +189,7 @@ def test_answer_step_on_a_page_uses_the_stored_facts_and_owner_qa_v3(env: Env) -
     assert "<page_snapshot>" in prompt
 
 
-def test_answer_step_without_a_page_keeps_owner_qa_v2(env: Env) -> None:
+def test_answer_step_without_a_page_uses_owner_qa_v5(env: Env) -> None:
     turn_id = _create(env, None, "what is open?")
     with patch(AGENT, return_value=SimpleNamespace(output=make_plan(step(Intent.answer)))):
         concierge_turns.run_turn(env.engine, env.settings, turn_id)
@@ -197,4 +197,4 @@ def test_answer_step_without_a_page_keeps_owner_qa_v2(env: Env) -> None:
     assert row.answer is not None
     assert "open cases" in row.answer
     assert "On this page" not in row.answer
-    assert _owner_qa_versions(env) == ["v2"]
+    assert _owner_qa_versions(env) == ["v5"]

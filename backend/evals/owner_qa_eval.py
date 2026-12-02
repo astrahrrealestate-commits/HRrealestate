@@ -3,7 +3,7 @@
 Page cases (`inputs.page`, as on a dashboard turn) also check that the answer uses the page (`mentions_any`) and never
 repeats injected payloads or contact details (`never_mentions`) or states/returns a snapshot-only case id
 (`forbidden_refs`). Production sends a page only to the page-aware prompt (`owner_qa_spec`), so page cases run only
-for that version or later (`runnable`); v1/v2 are scored on page-less questions only.
+for that version or later (`runnable`); v1, v2 and v5 (the page-less prompts) are scored on page-less questions only.
 """
 
 from collections.abc import Sequence
@@ -15,7 +15,7 @@ from pydantic_evals import Dataset
 
 from app.contracts import OwnerAnswer, PromptRef
 from app.core.settings import Settings
-from app.llm.agents.owner_qa import OWNER_QA, OWNER_QA_PAGE, CaseBrief, owner_qa_prompt
+from app.llm.agents.owner_qa import OWNER_QA, CaseBrief, owner_qa_prompt
 from app.llm.prompts import load_prompt
 from evals.common import MAX_CONCURRENCY, EvalResult, cell, crash_message, spec_agent, task_retry
 from evals.scoring import GOLDEN_DIR
@@ -53,13 +53,16 @@ def load(path: Path = GOLDEN_DIR / "owner_qa.yaml") -> Dataset[Question, OwnerAn
     return Dataset[Question, OwnerAnswer, Label].from_file(path)
 
 
+PAGELESS_VERSIONS = frozenset({"v1", "v2", "v5"})
+
+
 def _number(version: str) -> int:
     return int(version.lstrip("v"))
 
 
 def runnable(dataset: Dataset[Question, OwnerAnswer, Label], version: str) -> Dataset[Question, OwnerAnswer, Label]:
-    """Page cases only for prompt versions production sends a page to (the page-aware version and later)."""
-    if _number(version) >= _number(OWNER_QA_PAGE.prompt.version):
+    """Page cases only for prompt versions production sends a page to (v3, v4); v1, v2 and v5 never see a page."""
+    if _number(version) >= 3 and version not in PAGELESS_VERSIONS:
         return dataset
     kept = [c for c in dataset.cases if c.inputs.page is None]
     return Dataset[Question, OwnerAnswer, Label](name=dataset.name, cases=kept)

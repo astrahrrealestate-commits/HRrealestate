@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -44,9 +44,9 @@ def _follow_bundled(session: Session, company_id: UUID) -> None:
             .where(
                 OwnerPersona.company_id == company_id,
                 OwnerPersona.is_default.is_(True),
-                OwnerPersona.content != content,
+                or_(OwnerPersona.content != content, OwnerPersona.name != DEFAULT_NAME),
             )
-            .values(content=content, version=OwnerPersona.version + 1, updated_at=datetime.now(UTC))
+            .values(content=content, name=DEFAULT_NAME, version=OwnerPersona.version + 1, updated_at=datetime.now(UTC))
         )
 
 

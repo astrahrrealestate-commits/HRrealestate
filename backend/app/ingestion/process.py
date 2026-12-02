@@ -177,17 +177,27 @@ def _normalise(
     mailbox = deps.gmail_mailbox(str(payload["mailbox"]))
     gm = mailbox.get_message(str(payload["message_id"]))  # NotFoundError: deleted since the push
     owners = owner_addresses(deps.engine, company_id)
+    mailboxes = company_mailboxes(deps.engine, company_id)
     message, meta, parts = gmail_to_message(
         gm,
         company_id=company_id,
         raw_event_id=raw_event_id,
         mailbox=str(payload["mailbox"]),
-        forwarders=owners,
-        own_addresses=company_mailboxes(deps.engine, company_id),
+        forwarders=owners | mailboxes,
+        own_addresses=mailboxes,
     )
-    if message.direction is Direction.inbound and message.sender_identity.lower() in owners:
+    norm_owners = {a.split("@")[0].split("+", 1)[0] + "@" + a.partition("@")[2] for a in owners if "@" in a}
+    sender_low = message.sender_identity.lower()
+    sender_untagged = (
+        sender_low.split("@")[0].split("+", 1)[0] + "@" + sender_low.partition("@")[2]
+        if "@" in sender_low
+        else sender_low
+    )
+    if message.direction is Direction.inbound and (sender_low in owners or sender_untagged in norm_owners):
         meta = {**meta, "owner_authored": True}  # Harjot's own mail, copied in: context, never drafted to
-    stored = [store_attachment(deps.storage, company_id, p.data, p.mime_type, p.filename) for p in parts]
+    stored = [
+        store_attachment(deps.storage, company_id, p.data, p.mime_type, p.filename, is_inline=p.inline) for p in parts
+    ]
     return message, meta, stored
 
 

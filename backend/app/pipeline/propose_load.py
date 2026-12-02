@@ -13,8 +13,9 @@ from sqlalchemy.orm import Session
 
 from app.context.persona import get_persona_row
 from app.context.sender_label import sender_label_for
-from app.contracts import Category, Understanding
+from app.contracts import Category, Channel, Understanding
 from app.contracts.categories import current_category
+from app.core.email_signals import is_automated_sender, is_bounce_message, is_ooo_message
 from app.core.ids import case_ref
 from app.db.enums import PersonKind
 from app.db.models import Case, Company, MessageRow, Person
@@ -23,6 +24,7 @@ from app.llm.embeddings import TextEmbedder
 from app.pipeline.conversation import new_part
 from app.pipeline.dossier import Dossier, build_dossier
 from app.pipeline.dossier_render import render_dossier
+from app.pipeline.draft_language import detect_thread_reply_language
 from app.pipeline.draft_research import LEGAL_DOMAINS
 from app.pipeline.ticket_lookup import inspect_ticket_references
 
@@ -37,6 +39,7 @@ class Loaded:
     dossier_source: str = ""  # verified dossier text for output_guard (never guidance, draft, flagged or owner_copy)
     cited: tuple[str, ...] = ()  # documents, references and pages in view, named on the card
     ledger: str = ""  # the directory and BRIXX rent-ledger lines only: what may vouch that a payment arrived
+    automated_sender: bool = False  # True for noreply/bounce/OOO senders (rules defense in depth)
 
     def guided(self, guidance: str | None, current: Sequence[str] = ()) -> "Loaded":
         return replace(self, ctx=replace(self.ctx, guidance=guidance, current_draft=tuple(current)))
@@ -153,6 +156,16 @@ def load(session: Session, msg: MessageRow, case: Case, und: Understanding, embe
     ticket_notes, _ = inspect_ticket_references(session, msg.company_id, search_text, own_ref=case.brixx_ref)
     zone = ZoneInfo(company.timezone if company else "Europe/Amsterdam")
     brixx_needed = case.category == Category.maintenance and not case.brixx_ref
+    reply_lang = detect_thread_reply_language(
+        new_part(msg),
+        (msg.meta or {}).get("subject") if isinstance(msg.meta, dict) else None,
+        *(line.text for line in d.thread if not line.owner_copy),
+    )
+    automated = msg.channel is Channel.gmail and (
+        is_automated_sender(msg.sender_identity, msg.meta)
+        or is_bounce_message(msg.sender_identity, meta=msg.meta)
+        or is_ooo_message(meta=msg.meta)
+    )
     ctx = ProposerContext(
         case_id=case.id, channel=msg.channel, subject=(msg.meta or {}).get("subject"), message_text=d.current.text,
         understanding=und, case_state=case.state.value, case_summary=case.summary, waiting=d.waiting,
@@ -160,6 +173,7 @@ def load(session: Session, msg: MessageRow, case: Case, und: Understanding, embe
         persona=_persona(session, msg.company_id), sender_kind=sender.kind.value, dossier=tuple(render_dossier(d)),
         brixx_ref=case.brixx_ref, brixx_needed=brixx_needed, ticket_notes=ticket_notes,
         today=datetime.now(zone).date(), received=msg.sent_at.astimezone(zone).date(),
+        reply_language=reply_lang,
     )  # fmt: skip
     case_code = f"#{case_ref(case.id)}" if case and case.id else None
     return Loaded(
@@ -171,6 +185,7 @@ def load(session: Session, msg: MessageRow, case: Case, und: Understanding, embe
         _dossier_source(d),
         _cited(d),
         "\n".join(d.tenancy),
+        automated,
     )
 
 
@@ -187,4 +202,5 @@ def with_dossier(loaded: Loaded, dossier: Dossier) -> Loaded:
         _dossier_source(dossier),
         _cited(dossier),
         "\n".join(dossier.tenancy),
+        loaded.automated_sender,
     )

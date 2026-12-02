@@ -47,12 +47,12 @@ def test_routine_business_and_unknown_mail_does_not(role: SenderRole | None) -> 
 @pytest.mark.parametrize(
     "sender",
     ["no-reply@bank.test", "NoReply@x.test", "do-not-reply@x.test", "donotreply@x.test", "mailer-daemon@x.test",
-     "notifications@x.test", "billing.no-reply@x.test",
+     "notifications@x.test", "notifications-billing@x.test", "billing.no-reply@x.test",
      "geen-antwoord@x.test", "niet-beantwoorden@x.test", "bounce@x.test", "postmaster@x.test"],
 )  # fmt: skip
-def test_an_automated_address_is_never_drafted_to_unless_triage_asks(sender: str) -> None:
+def test_an_automated_address_is_never_drafted_to_even_when_triage_asks(sender: str) -> None:
     assert not wants_draft(_und(urgency=Urgency.high, role=SenderRole.contractor), sender, Channel.gmail)
-    assert wants_draft(_und(requires_reply=True), sender, Channel.gmail)
+    assert not wants_draft(_und(requires_reply=True), sender, Channel.gmail)
 
 
 def test_spam_and_suspicious_mail_are_left_to_triage() -> None:

@@ -16,12 +16,14 @@ from app.api.inbox.routes import (
     create_gmail_draft,
     mark_thread_done,
     mark_thread_read,
+    reopen_thread,
     send_thread_reply,
     snooze_thread,
 )
 from app.api.v1.auth import Principal
 from app.api.v1.sections import Access
 from app.db.models.pipeline import CaseState
+from app.pipeline.case_done import Reopened
 
 PRINCIPAL = Principal(company_id=uuid4(), owner_id=uuid4(), email="owner@example.test")
 
@@ -82,6 +84,29 @@ def test_mark_thread_done_closes_case_and_records_event() -> None:
     assert case_obj.last_read_at is not None
     assert case_obj.snoozed_until is None
     assert session.add.called
+
+
+def test_reopen_thread_returns_the_restored_state_and_404s_on_a_missing_case() -> None:
+    case_uuid = uuid4()
+    case_obj = SimpleNamespace(id=case_uuid, company_id=PRINCIPAL.company_id, state=CaseState.closed)
+    session = _mock_session_with_case(case_obj)
+
+    with (
+        patch("app.api.inbox.routes.Session", return_value=session),
+        patch(
+            "app.api.inbox.routes.case_done.reopen", return_value=Reopened(CaseState.waiting_on_owner, False)
+        ) as reopen,
+    ):
+        res = reopen_thread(f"case-{case_uuid}", engine=MagicMock(), principal=PRINCIPAL)
+    assert res == {"ok": True, "caseId": str(case_uuid), "status": "waiting_on_owner", "draftsRestored": False}
+    reopen.assert_called_once()
+
+    with (
+        patch("app.api.inbox.routes.Session", return_value=_mock_session_with_case(None)),
+        pytest.raises(HTTPException) as missing,
+    ):
+        reopen_thread(str(uuid4()), engine=MagicMock(), principal=PRINCIPAL)
+    assert missing.value.status_code == 404
 
 
 def test_snooze_thread_persists_timestamp_and_rejects_bad_iso() -> None:

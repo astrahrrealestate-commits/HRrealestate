@@ -10,8 +10,8 @@ FORWARD_MARKERS = re.compile(
     r"|^(Begin forwarded message|Anfang der weitergeleiteten Nachricht|Begin doorgestuurd bericht):\s*$",
     re.IGNORECASE | re.MULTILINE,
 )
-_FROM_LINE = re.compile(r"^\s*(?:From|Van|Von)\s*:\s*(?P<value>.+)$", re.IGNORECASE)
-_HEADER_LINES = 8  # the quoted header block sits right under the marker
+_FROM_LINE = re.compile(r"^\s*(?:From|Van|Von|Afzender)\s*:\s*(?P<value>.+)$", re.IGNORECASE)
+_HEADER_LINES = 14  # the quoted header block sits right under the marker (extra lines in Outlook/Apple Mail)
 _EMAIL = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
 
 

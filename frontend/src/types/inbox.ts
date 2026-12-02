@@ -97,6 +97,7 @@ export interface InboxThread {
   attachments?: ThreadMessage["attachments"];
   messages: ThreadMessage[];
   inResponseToSnippet?: string; // What message the draft is answering
+  draftHoldReason?: string | null; // Explanation if a needs_approval thread has no offered AI draft
   draftProposal?: {
     persona?: DraftPersona; // the owner persona the drafts were written in (absent for canned drafts)
     confidence: number;

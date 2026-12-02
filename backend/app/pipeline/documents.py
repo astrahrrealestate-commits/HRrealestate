@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 
 from app.context.message_origin import is_history
 from app.contracts import DocType, DocumentClassification
+from app.core.email_signals import is_bounce_message
 from app.core.errors import AgentFailedError, BudgetExceededError, NotFoundError
 from app.core.logging import get_logger
 from app.core.settings import Settings
@@ -68,6 +69,7 @@ class Filing:
     message_id: UUID
     sha256: str = ""
     history: bool = False  # reloaded mail: a Drive file with the same content is reused, not uploaded again
+    from_bounce: bool = False
 
 
 @dataclass(frozen=True)
@@ -100,11 +102,19 @@ def load_filing(engine: Engine, company_id: UUID, attachment_id: UUID) -> Filing
             raise NotFoundError(f"attachment {attachment_id} not found for company {company_id}")
         att, msg, display_name, tz, case_summary = found
         existing = session.scalar(_row_query(company_id, attachment_id))
-    meta = FileMeta(filename=att.filename, mime_type=att.mime_type, size_bytes=att.size_bytes, sent_at=msg.sent_at)
+    meta = FileMeta(
+        filename=att.filename,
+        mime_type=att.mime_type,
+        size_bytes=att.size_bytes,
+        sent_at=msg.sent_at,
+        is_inline=getattr(att, "is_inline", False),
+    )
     party = display_name or "unknown"  # never a raw phone number or email address in Harjot's Drive
+    msg_meta = msg.meta if isinstance(msg.meta, dict) else {}
+    from_bounce = is_bounce_message(msg.sender_identity, str(msg_meta.get("subject") or ""), msg.text, msg_meta)
     return Filing(
         company_id, attachment_id, att.s3_key, meta, party, tz, msg.text, case_summary, existing, msg.id,
-        sha256=att.sha256, history=is_history(msg),
+        sha256=att.sha256, history=is_history(msg), from_bounce=from_bounce,
     )  # fmt: skip
 
 
@@ -200,10 +210,33 @@ def _readable(settings: Settings, extractor: TextExtractor | None, f: Filing, cl
     )
 
 
+def _duplicate_document_exists(engine: Engine, company_id: UUID, attachment_id: UUID, sha256: str) -> bool:
+    if not sha256:
+        return False
+    with Session(engine) as session:
+        existing_id = session.scalar(
+            select(DocumentRow.id)
+            .join(AttachmentRow, AttachmentRow.id == DocumentRow.attachment_id)
+            .where(
+                DocumentRow.company_id == company_id,
+                AttachmentRow.company_id == company_id,
+                AttachmentRow.sha256 == sha256,
+                AttachmentRow.id != attachment_id,
+                DocumentRow.status.in_((DocumentStatus.filed, DocumentStatus.review)),
+            )
+            .limit(1)
+        )
+        return existing_id is not None
+
+
 def _decide(engine: Engine, settings: Settings, f: Filing, storage: ObjectStorage,
             extractor: TextExtractor | None) -> _Decision | DocumentStatus:  # fmt: skip
     """Model path for a new or failed row: a final status, or the decision to file."""
-    if should_skip(f.meta):
+    if (
+        f.from_bounce
+        or should_skip(f.meta)
+        or _duplicate_document_exists(engine, f.company_id, f.attachment_id, f.sha256)
+    ):
         _upsert(engine, f, _values(f, DocumentStatus.skipped, _placeholder(f)))
         return DocumentStatus.skipped
     try:
@@ -259,7 +292,7 @@ def file_document(
         return plan
     if plan.status in _FINAL:  # already done, possibly by a concurrent caller
         return plan.status
-    content = ContentKey(f.sha256, reuse=f.history)
+    content = ContentKey(f.sha256, reuse=True)
     upload_planned(engine, drive, storage, f.company_id, f.attachment_id, f.s3_key, f.meta.mime_type, plan, content)
     return DocumentStatus.filed
 

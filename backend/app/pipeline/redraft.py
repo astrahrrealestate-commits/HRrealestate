@@ -51,6 +51,7 @@ class MessageState:
     kind: Kind
     pending: UUID | None  # the live pending reply approval
     current: tuple[str, ...]  # the variants of the message's latest reply draft
+    latest_reply_id: UUID | None = None  # latest reply_draft ActionRow id (for optimistic concurrency)
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,9 @@ class Request:
     prefix: str  # `agent:{turn_id}:`: any revision of this turn on the message counts as done
     key: str  # `agent:{turn_id}:{step}`
     now: datetime
+    expected_pending: UUID | None = None
+    expected_latest_reply: UUID | None = None
+    enforce_baseline: bool = False
 
 
 @dataclass(frozen=True)
@@ -125,7 +129,7 @@ def message_state(session: Session, company_id: UUID, message_id: UUID, now: dat
     current = _variants(replies[0].payload) if replies else ()
     pending = _live_reply(session, company_id, replies, now)
     kind = classify([(a.type, a.status) for a in actions], pending is not None)
-    return MessageState(kind, pending, current)
+    return MessageState(kind, pending, current, replies[0].id if replies else None)
 
 
 def turn_replay(
@@ -214,6 +218,14 @@ def persist_decision(engine: Engine, req: Request, loaded: propose.Loaded, decis
         if (done := turn_replay(session, req.company_id, req.prefix, req.message_id)) is not None:
             return Redraft(done[0], done[1], loaded.source)
         state = message_state(session, req.company_id, req.message_id, req.now)
+        if req.enforce_baseline and (
+            (req.expected_pending is not None and state.pending != req.expected_pending)
+            or (
+                req.expected_pending is None
+                and (state.pending is not None or state.latest_reply_id != req.expected_latest_reply)
+            )
+        ):
+            return Redraft(None, (), loaded.source, NOT_LIVE)
         if state.kind == "pending" and state.pending is not None:
             return _supersede_in(session, req, loaded, state.pending, variants, commitments=commitments)
         if state.kind in ("busy", "held"):

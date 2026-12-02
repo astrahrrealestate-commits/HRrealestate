@@ -21,12 +21,15 @@ from app.contracts import (
     Entities,
     EscalatePayload,
     OutboundMode,
+    ReplyDraftPayload,
     RequestContractorPayload,
     Suspicious,
     Understanding,
     WaitingSide,
 )
+from app.core.email_signals import is_automated_sender, is_bounce_message, is_ooo_message
 from app.core.errors import AgentFailedError, NotFoundError
+from app.core.language import detect_language
 from app.core.logging import get_logger
 from app.core.settings import Settings
 from app.db.enums import ActionStatus, ApprovalStatus, PersonKind, SendStatus, WaitStatus
@@ -46,6 +49,7 @@ from app.llm.agents.proposer import Persona, ProposerContext, proposer_prompt, p
 from app.llm.calls import CallContext, run_agent
 from app.pipeline import approvals, case_repo, work_repo
 from app.pipeline.chasing import ChasePolicy, ChaseStep, add_business_days, next_morning_after, next_step
+from app.pipeline.draft_language import detect_thread_reply_language, normalize_variants_signoffs
 
 log = get_logger(__name__)
 CONTRACTOR_CHASE = (
@@ -58,6 +62,11 @@ TENANT_CHASE = (
     "Geachte heer/mevrouw,\n\nGraag herinneren wij u aan ons eerdere bericht: {about}. Kunt u reageren?\n\n"
     "Met vriendelijke groet,\nHarjot",
     "Beste,\n\nWij wachten nog op uw reactie ({about}). Laat u het ons weten?\n\nMet vriendelijke groet,\nHarjot",
+)
+TENANT_CHASE_EN = (
+    "Dear Sir/Madam,\n\nThis is a friendly follow-up regarding our earlier message: {about}. "
+    "Could you please reply?\n\nBest regards,\nHarjot Singh",
+    "Hello,\n\nWe are still awaiting your response ({about}). Could you let us know?\n\nBest regards,\nHarjot Singh",
 )
 
 
@@ -163,7 +172,7 @@ def open_waits_after_execute(engine: Engine, action_id: UUID, *, now: datetime) 
 
 
 def _latest_inbound(session: Session, case: Case) -> MessageRow | None:
-    return session.scalar(
+    rows = session.scalars(
         select(MessageRow)
         .join(CaseLink, CaseLink.message_id == MessageRow.id)
         .where(
@@ -172,7 +181,29 @@ def _latest_inbound(session: Session, case: Case) -> MessageRow | None:
             MessageRow.direction == Direction.inbound,
         )
         .order_by(MessageRow.sent_at.desc())
-        .limit(1)
+        .limit(10)
+    ).all()
+    for m in rows:
+        meta = m.meta if isinstance(m.meta, dict) else {}
+        subj = str(meta.get("subject") or "")
+        if not (
+            is_automated_sender(m.sender_identity, meta)
+            or is_bounce_message(m.sender_identity, subj, m.text, meta)
+            or is_ooo_message(subj, m.text, meta)
+        ):
+            return m
+    return rows[0] if rows else None
+
+
+def _is_non_chaseable_inbound(msg: MessageRow | None) -> bool:
+    if msg is None:
+        return False
+    meta = msg.meta if isinstance(msg.meta, dict) else {}
+    subj = str(meta.get("subject") or "")
+    return (
+        is_automated_sender(msg.sender_identity, meta)
+        or is_bounce_message(msg.sender_identity, subj, msg.text, meta)
+        or is_ooo_message(subj, msg.text, meta)
     )
 
 
@@ -199,6 +230,11 @@ def _tenant_chaser(
         prompt_version="understanding/v2",
     )
     persona = load_persona(engine, case.company_id)
+    reply_lang = detect_thread_reply_language(
+        msg.text if msg else None,
+        msg.meta.get("subject") if msg and isinstance(msg.meta, dict) else None,
+        wait.about,
+    )
     ctx = ProposerContext(
         case_id=case.id,
         channel=channel,
@@ -211,18 +247,23 @@ def _tenant_chaser(
         contractors=(),
         mode="chase",
         persona=persona,
+        reply_language=reply_lang,
     )
     try:
         call = CallContext(case.company_id, "chaser")
         out = run_agent(engine, settings, proposer_spec(ctx), proposer_prompt(ctx), call)
         reply = next(a for a in out.output.actions if a.type is ActionType.reply_draft)
+        if not isinstance(reply.payload, ReplyDraftPayload):
+            raise StopIteration
+        normalized = normalize_variants_signoffs(reply.payload.body_variants, target_lang=reply_lang)
         payload = reply.payload.model_copy(
-            update={"channel": channel}
+            update={"channel": channel, "body_variants": normalized}
         )  # the channel comes from the case, not the model
         return reply.model_copy(update={"case_id": case.id, "draft_version": 1, "payload": payload}), persona
     except (AgentFailedError, StopIteration):
         log.warning("followups.chaser_fallback", wait_id=str(wait.id))
-        variants = [v.format(about=wait.about) for v in TENANT_CHASE]
+        tpl = TENANT_CHASE_EN if (msg and detect_language(msg.text) == "en") else TENANT_CHASE
+        variants = [v.format(about=wait.about) for v in tpl]
         subject = (
             f"Re: {msg.meta.get('subject')}" if msg and channel is Channel.gmail and msg.meta.get("subject") else None
         )
@@ -383,6 +424,8 @@ def handle_wait_due(
     if decision is ChaseStep.none:
         return None
     if decision is ChaseStep.chase:
+        if not contractor and _is_non_chaseable_inbound(msg):
+            return None
         with Session(engine) as session:
             action, persona = (
                 (_contractor_chaser(session, case, wait), None)
@@ -475,6 +518,8 @@ def ensure_case_chaser_draft(
             is PersonKind.contractor
         )
         msg = _latest_inbound(session, case)
+        if not contractor and _is_non_chaseable_inbound(msg):
+            return None
         action, persona = (
             (_contractor_chaser(session, case, synthetic), None)
             if contractor

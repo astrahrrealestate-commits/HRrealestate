@@ -13,7 +13,7 @@ from typing import Literal
 from app.llm.agents.owner_qa import CaseBrief
 
 _STREET = re.compile(
-    r"\b([a-zà-ÿ]+(?:gracht|straat|laan|weg|plein|singel|kade|dijk|steeg|hof|dreef|pad|allee|park|markt|wal|veld|haven|veste|plantsoen|passage|baan))\b",
+    r"\b([a-zà-ÿ]+(?:gracht|straat|laan|weg|plein|singel|kade|dijk|steeg|hof|dreef|pad|allee|park|markt|wal|veld|haven|veste|plantsoen|passage|baan))\b(?:\s+(\d+[a-z0-9\-]*))?",
     re.IGNORECASE,
 )
 
@@ -42,17 +42,40 @@ def property_scope(
     person_names: Sequence[str] = (),
 ) -> PropertyScope:
     """`units` are the company's (label, address) pairs; `briefs` its case summaries (labels carry the address)."""
-    streets = list(dict.fromkeys(m.lower() for m in _STREET.findall(query)))
-    if not streets:
+    hits = _STREET.findall(query)
+    if not hits:
         return PropertyScope("none")
+    streets = list(dict.fromkeys((s.lower(), n.lower()) for s, n in hits))
     lowered = query.lower()
-    matched = [(label, address) for label, address in units if any(s in label.lower() for s in streets)]
+    matched = [
+        (label, address)
+        for label, address in units
+        if any(s in label.lower() or s in (address or "").lower() for s, _ in streets)
+    ]
     if not matched:
         person_tokens = {tok for name in person_names for tok in re.findall(r"[a-zà-ÿ]+", name.lower())}
         has_address_hint = bool(_ADDRESS_CONTEXT.search(query))
-        if any(s in person_tokens for s in streets) or (_PERSON_QUERY.search(query) and not has_address_hint):
+        if any(s in person_tokens for s, _ in streets) or (_PERSON_QUERY.search(query) and not has_address_hint):
             return PropertyScope("none")
-        return PropertyScope("unknown", street=streets[0].capitalize())
+        s0, n0 = streets[0]
+        return PropertyScope("unknown", street=f"{s0.capitalize()} {n0}".strip())
     exact = [u for u in matched if u[0].lower() in lowered]
+    if not exact and any(n for _, n in streets):
+        numbered = [
+            u
+            for u in matched
+            if any(
+                n
+                and (
+                    re.search(rf"\b{re.escape(n)}\b", u[0].lower())
+                    or re.search(rf"\b{re.escape(n)}\b", (u[1] or "").lower())
+                )
+                for _, n in streets
+            )
+        ]
+        if not numbered:
+            s0, n0 = next(((s, n) for s, n in streets if n), streets[0])
+            return PropertyScope("unknown", street=f"{s0.capitalize()} {n0}".strip())
+        exact = numbered
     wanted = [label.lower() for label, _ in (exact or matched)]
     return PropertyScope("scoped", briefs=tuple(b for b in briefs if any(w in b.label.lower() for w in wanted)))

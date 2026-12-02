@@ -16,7 +16,8 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
 from app.context.message_origin import is_owner_authored
-from app.contracts import Action, ActionType, NotifyOwnerPayload, ReplyDraftPayload, Understanding
+from app.contracts import Action, ActionType, Channel, NotifyOwnerPayload, ReplyDraftPayload, Understanding
+from app.core.email_signals import is_automated_sender, is_bounce_message, is_ooo_message
 from app.core.errors import AgentFailedError
 from app.core.logging import get_logger
 from app.core.settings import Settings
@@ -26,6 +27,7 @@ from app.llm.calls import CallContext, run_agent
 from app.llm.embeddings import TextEmbedder, build_embedder
 from app.pipeline import case_repo
 from app.pipeline.draft_claims import clean_variants
+from app.pipeline.draft_language import any_language_mismatch, language_feedback, normalize_variants_signoffs
 from app.pipeline.draft_quality import usable_variants
 from app.pipeline.draft_scope import wants_draft
 from app.pipeline.propose_load import Loaded, load, with_defaults
@@ -93,7 +95,14 @@ def _run_proposer(engine: Engine, settings: Settings, loaded: Loaded) -> list[Ac
     return [_trusted(a, loaded) for a in result.output.actions]
 
 
-def _keep_usable(actions: list[Action], ledger: str = "", claims: list[str] | None = None) -> list[Action] | None:
+def _keep_usable(
+    actions: list[Action],
+    ledger: str = "",
+    claims: list[str] | None = None,
+    *,
+    target_lang: str | None = None,
+    check_language: bool = False,
+) -> list[Action] | None:
     """Generic variants and variants claiming something that did not happen dropped (their claim kinds are added to
     `claims`); None when a reply is left with fewer than two (it must be redrafted)."""
     out: list[Action] = []
@@ -105,7 +114,10 @@ def _keep_usable(actions: list[Action], ledger: str = "", claims: list[str] | No
             good = usable_variants(honest)
             if len(good) < 2:
                 return None
-            a = a.model_copy(update={"payload": a.payload.model_copy(update={"body_variants": good})})
+            normalized = normalize_variants_signoffs(good, target_lang=target_lang)
+            if check_language and any_language_mismatch(normalized, target_lang):
+                return None
+            a = a.model_copy(update={"payload": a.payload.model_copy(update={"body_variants": normalized})})
         out.append(a)
     return out
 
@@ -115,10 +127,16 @@ def _has_reply(actions: list[Action]) -> bool:
 
 
 def _acceptable(
-    actions: list[Action], needs_reply: bool, ledger: str = "", claims: list[str] | None = None
+    actions: list[Action],
+    needs_reply: bool,
+    ledger: str = "",
+    claims: list[str] | None = None,
+    *,
+    target_lang: str | None = None,
+    check_language: bool = False,
 ) -> list[Action] | None:
-    """The usable proposal; None when a reply is generic or untrue, or missing although the message needs one."""
-    kept = _keep_usable(actions, ledger, claims)
+    """The usable proposal; None when a reply is generic, untrue, wrong-language, or missing although needed."""
+    kept = _keep_usable(actions, ledger, claims, target_lang=target_lang, check_language=check_language)
     return None if kept is None or (needs_reply and not _has_reply(kept)) else kept
 
 
@@ -157,20 +175,33 @@ def _without_reply(loaded: Loaded, first: list[Action], retry: list[Action]) -> 
     return [*sorted(others, key=_rank)[:3], _notice(loaded.ctx.case_id, text, why)]
 
 
-def _optional(actions: list[Action], ledger: str = "") -> list[Action]:
+def _optional(actions: list[Action], ledger: str = "", *, target_lang: str | None = None) -> list[Action]:
     """A draft nobody asked for: a real reply is kept with its proposal, otherwise only an escalation. No retry and no
     notice, so thanks and FYI mail never turns into a card that says no draft could be made."""
-    kept = _keep_usable(actions, ledger)
+    kept = _keep_usable(actions, ledger, target_lang=target_lang)
     if kept is not None and _has_reply(kept):
         return kept
     return [a for a in actions if a.type is ActionType.escalate][:1]
 
 
 def _retried(
-    engine: Engine, settings: Settings, loaded: Loaded, first: list[Action], claims: list[str]
+    engine: Engine,
+    settings: Settings,
+    loaded: Loaded,
+    first: list[Action],
+    claims: list[str],
+    *,
+    wrong_lang: bool = False,
 ) -> list[Action]:
     """One more attempt, told what was wrong with the first."""
-    feedback = NO_REPLY_FEEDBACK if not _has_reply(first) else _claims_feedback(claims) if claims else QUALITY_FEEDBACK
+    if not _has_reply(first):
+        feedback = NO_REPLY_FEEDBACK
+    elif wrong_lang:
+        feedback = language_feedback(loaded.ctx.reply_language)
+    elif claims:
+        feedback = _claims_feedback(claims)
+    else:
+        feedback = QUALITY_FEEDBACK
     return _run_proposer(engine, settings, loaded.retry(feedback))
 
 
@@ -181,21 +212,36 @@ def _drafted(engine: Engine, settings: Settings, loaded: Loaded) -> list[Action]
     if loaded.ctx.mode != "reply":
         return actions
     und = loaded.ctx.understanding
+    target_lang = None if loaded.ctx.guided else loaded.ctx.reply_language
     if not (und.requires_reply or und.suspicious.flag or loaded.ctx.guided):
-        return _optional(actions, loaded.ledger)
+        return _optional(actions, loaded.ledger, target_lang=target_lang)
     needs_reply = und.requires_reply and not und.suspicious.flag
     claims: list[str] = []
-    if (kept := _acceptable(actions, needs_reply, loaded.ledger, claims)) is not None:
+    check_lang = bool(target_lang) and needs_reply
+    if (
+        kept := _acceptable(
+            actions, needs_reply, loaded.ledger, claims, target_lang=target_lang, check_language=check_lang
+        )
+    ) is not None:
         return kept
+    wrong_lang = bool(
+        check_lang
+        and any(
+            isinstance(a.payload, ReplyDraftPayload) and any_language_mismatch(a.payload.body_variants, target_lang)
+            for a in actions
+        )
+    )
     try:
-        retry = _retried(engine, settings, loaded, actions, claims)
+        retry = _retried(engine, settings, loaded, actions, claims, wrong_lang=wrong_lang)
     except AgentFailedError:
         carried = sorted((a for a in actions if a.type in _CARRIED), key=_rank)
         if not carried:
             raise
         log.warning("pipeline.proposer_failed", case_id=str(loaded.ctx.case_id))
         return [*carried[:3], *_fallback(loaded.ctx.case_id)]
-    if (kept := _acceptable(retry, needs_reply, loaded.ledger)) is not None:
+    if (
+        kept := _acceptable(retry, needs_reply, loaded.ledger, target_lang=target_lang, check_language=False)
+    ) is not None:
         return _carrying(kept, actions)
     return _without_reply(loaded, actions, retry)
 
@@ -217,6 +263,7 @@ def rule_context(loaded: Loaded) -> RuleContext:
         contractor_ids=contractors,
         source_text=loaded.source,
         ledger_text=loaded.ledger,
+        automated_sender=loaded.automated_sender,
     )
 
 
@@ -266,7 +313,14 @@ def _prepare(
             return ProposeResult()
         case = case_repo.get_case(session, msg.company_id, case_id)
         understanding = Understanding.model_validate(with_defaults(und.body))
-        wanted = force_reply or wants_draft(understanding, msg.sender_identity, msg.channel)
+        automated = msg.channel is Channel.gmail and (
+            is_automated_sender(msg.sender_identity, msg.meta)
+            or is_bounce_message(msg.sender_identity, meta=msg.meta)
+            or is_ooo_message(meta=msg.meta)
+        )
+        if automated and not force_reply:
+            return ProposeResult()
+        wanted = force_reply or wants_draft(understanding, msg.sender_identity, msg.channel, meta=msg.meta)
         if not wanted and not understanding.suspicious.flag:
             return ProposeResult()  # nothing to answer: no proposal, no draft, no model call (suspicious mail stays)
         if force_reply and not understanding.requires_reply:

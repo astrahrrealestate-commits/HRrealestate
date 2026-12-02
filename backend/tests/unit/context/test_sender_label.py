@@ -71,9 +71,10 @@ def test_a_contact_shows_the_property_named_in_the_thread() -> None:
     assert unit_display(SenderKind.contact, "Duinvlietstraat 42", "klaassen@pactadvocaten.nl") == "Duinvlietstraat 42"
 
 
-def test_a_contact_without_a_property_shows_the_organisation_never_unassigned_unit() -> None:
-    assert unit_display(SenderKind.contact, None, "klaassen@pactadvocaten.nl") == "pactadvocaten.nl"
-    assert unit_display(SenderKind.contractor, None, "info@loodgieter.nl") == "loodgieter.nl"
+def test_a_contact_without_a_property_shows_no_domain_as_unit() -> None:
+    assert unit_display(SenderKind.contact, None, "klaassen@pactadvocaten.nl") == ""
+    assert unit_display(SenderKind.contractor, None, "info@loodgieter.nl") == ""
+    assert organisation_of("klaassen@pactadvocaten.nl") == "pactadvocaten.nl"
 
 
 def test_a_free_mail_address_is_not_an_organisation() -> None:
@@ -132,8 +133,8 @@ def test_only_a_tenant_or_an_unplaced_contact_can_be_an_unregistered_tenant() ->
     assert not _label(PersonKind.contractor).may_be_tenant
 
 
-def test_other_senders_show_their_organisation_not_a_unit() -> None:
-    assert unit_display(SenderKind.legal, None, "klaassen@pactadvocaten.nl") == "pactadvocaten.nl"
+def test_other_senders_do_not_put_their_organisation_in_unit() -> None:
+    assert unit_display(SenderKind.legal, None, "klaassen@pactadvocaten.nl") == ""
 
 
 def test_the_stored_role_is_read_tolerantly() -> None:

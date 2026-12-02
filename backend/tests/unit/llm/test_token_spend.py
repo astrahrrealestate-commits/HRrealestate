@@ -51,7 +51,8 @@ def test_both_levels_can_be_changed_by_environment() -> None:
 
 
 def test_astra_thinks_like_the_drafts_on_the_fast_model_and_caps() -> None:
-    for spec in (CONCIERGE, OWNER_QA, DOC_QA):
+    assert model_settings(_s(), CONCIERGE)["thinking"] == "low"
+    for spec in (OWNER_QA, DOC_QA):
         chosen = model_settings(_s(), spec)
         assert (chosen["thinking"], chosen["timeout"], chosen["max_tokens"]) == ("medium", 60, 4000)
 

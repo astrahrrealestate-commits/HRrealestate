@@ -1,6 +1,6 @@
 # Project context (auto)
 
-Generated: 2026-11-27T09:41:34.796Z
+Generated: 2026-12-02T11:08:07.893Z
 
 ## Detected stack
 
@@ -9,56 +9,65 @@ Generated: 2026-11-27T09:41:34.796Z
 ## Git
 
 - Branch: `dev`
-- HEAD: `f8312c8`
+- HEAD: `9e62678e`
 
 ## Recent commits
 
-- `f8312c8` fix(migrations,pipeline,tests): fix view downgrade, reuse open_waits, align calendar test, ease worker timeout _(Aditya Jain, 2026-11-27)_
-- `d7ffd4c` Merge remote-tracking branch 'hr-remote/m13-ai-staff' into dev _(Suryansh Tyagi, 2026-11-27)_
-- `9be386f` fix(auth): keep ensureAuthenticated passive via /login and AuthContext _(Suryansh Tyagi, 2026-11-27)_
-- `e0d3b75` ci: run push CI only on main, stage, and dev [skip ci] _(Aditya Jain, 2026-11-27)_
-- `995e6f7` ci: exclude m13-ai-staff from push CI trigger [skip ci] _(Aditya Jain, 2026-11-27)_
-- `b520fc7` fix(pipeline,evals,tests): align concierge steering, approvals API, mypy, and tests after dev merge [skip ci] _(Aditya Jain, 2026-11-27)_
-- `88ab830` feat(infra,api,frontend): enable prod env, offload translation to worker, stream agent SSE _(Aditya Jain, 2026-11-27)_
-- `591e322` chore(merge): merge hrrealestate/dev into m13-ai-staff [skip ci] _(Aditya Jain, 2026-11-27)_
-- `2b97718` perf(infra,backend,frontend): bound inbox query, tune DB pools, reuse thread pools, harden prod ECS/RDS _(Aditya Jain, 2026-11-27)_
-- `77d4471` feat(imap): add 90-day cutoff for fast history indexing and wire prepare_for_draft _(Suryansh Tyagi, 2026-11-27)_
-- `78e2472` feat(superagent,commitments,ui): upgrade Super Agent (v12, compose, redraft, calendar, research) and commitments radar _(Suryansh Tyagi, 2026-11-27)_
-- `db02302` Merge remote-tracking branch 'hr-remote/m13-ai-staff' into dev _(Suryansh Tyagi, 2026-11-27)_
-- `fc217c3` feat(contacts,tenants): add EnhancePromptBar and contact draft enhancement endpoints _(Suryansh Tyagi, 2026-11-27)_
-- `0a183a9` chore(merge): merge perf-instant-nav into m13-ai-staff [skip ci] _(Aditya Jain, 2026-11-27)_
-- `b10432e` chore(m13): consolidate m13-a, m13-b, m13-c, and ai-staff work into m13-ai-staff [skip ci] _(Aditya Jain, 2026-11-27)_
-- `28676e1` chore(merge): merge hrrealestate/m13-a into m13-ai-staff [skip ci] _(Aditya Jain, 2026-11-27)_
-- `9b15cdb` perf(dashboard): pages open at once and the sidebar stays put (ADR 0018) _(Aditya Jain, 2026-11-27)_
-- `1556956` fix(pipeline): read thread attachments, OCR HEIC/TIFF/octet-stream, and extract XLSX [skip ci] _(Aditya Jain, 2026-11-27)_
-- `79fa804` feat(proposer): v12 for its real-model eval; the eval shows forbidden phrases in context _(Aditya Jain, 2026-11-27)_
-- `ee622e3` chore(m13): merge hrrealestate/dev (77e13cf) into lane A _(Aditya Jain, 2026-11-27)_
+- `9e62678e` fix(llm): use gemini-3.5-flash and gemini-3.5-flash-lite as the fallbacks _(Aditya Jain, 2026-12-02)_
+- `0c3d5656` feat(llm): fail over after 30 s without a first token, fallbacks think at most low _(Aditya Jain, 2026-12-02)_
+- `26b4a6f9` feat(briefing,agent): briefing about today, no placeholder unit, labelled web sources _(Aditya Jain, 2026-12-02)_
+- `a85234fe` fix(drafts,money,tenants,dashboard): staging QA items 1-7, one answer per rent question _(Aditya Jain, 2026-12-02)_
+- `900fbf23` fix(agent,search): limit meaning-only inbox hits by opt-in distance, clear Today's Ask Astra item on leave _(Aditya Jain, 2026-12-02)_
+- `687413ad` fix(agent): preserve chat history while re-anchoring focus on item switch + compose/search improvements _(Suryansh Tyagi, 2026-12-02)_
+- `453f8e8f` fix(superagent,brixx): answer about the open mail, drop it on leave, cache mirror columns _(Aditya Jain, 2026-12-01)_
+- `11a6e111` feat(email): owner-typed To/Cc/Bcc, sendable new mail and honest send status _(Aditya Jain, 2026-12-01)_
+- `35537efa` fix(brixx,superagent,inbox): optimize brixx sync, fix open-thread/search/compose/enhance-sse, and add cc/bcc _(Suryansh Tyagi, 2026-12-01)_
+- `34ba3b10` fix(superagent,db): stop 30s planner timeouts, retired fallbacks and minutes-long failed turns _(Aditya Jain, 2026-12-01)_
+- `a670db72` Refine Harjot persona, proposer v16 playbooks, and legal research domains _(Suryansh Tyagi, 2026-12-01)_
+- `509a6b1f` fix(dashboard): count decisions per waiting thread, not per approval row _(Aditya Jain, 2026-12-01)_
+- `30db6c47` fix(inbox): preserve status='approved' contract and safe outbound_mode getattr _(Suryansh Tyagi, 2026-11-30)_
+- `203087ab` fix(sender,inbox): use connected gmail.modify token for live send and do not mark drafts as sent _(Suryansh Tyagi, 2026-11-30)_
+- `f1f6eeb4` feat(inbox): dual-action modal to save draft in Gmail or send live directly _(Suryansh Tyagi, 2026-11-30)_
+- `3e6d5d05` fix(inbox): show loading skeleton while thread fetches instead of no conversation selected _(Suryansh Tyagi, 2026-11-30)_
+- `d74c5b82` fix(drafting,contacts,superagent): draft old mail correctly and close the review findings _(Aditya Jain, 2026-11-30)_
+- `9445125d` feat(inbox): floating commitments and sources popovers, persistent astra rail on knowledge base, and persona md preview _(Suryansh Tyagi, 2026-11-30)_
+- `963f35fc` feat(inbox): in-place persona and knowledge base modal with quiet monochrome styling _(Suryansh Tyagi, 2026-11-30)_
+- `383f7123` feat(inbox,drafts,superagent): add verified sources popover for email drafts and high-contrast sources in Astra _(Suryansh Tyagi, 2026-11-30)_
 
 ## Inferred recent decisions
 
-- `f8312c8` fix(migrations,pipeline,tests): fix view downgrade, reuse open_waits, align calendar test, ease worker timeout
-- `9be386f` fix(auth): keep ensureAuthenticated passive via /login and AuthContext
-- `b520fc7` fix(pipeline,evals,tests): align concierge steering, approvals API, mypy, and tests after dev merge [skip ci]
-- `88ab830` feat(infra,api,frontend): enable prod env, offload translation to worker, stream agent SSE
-- `77d4471` feat(imap): add 90-day cutoff for fast history indexing and wire prepare_for_draft
-- `78e2472` feat(superagent,commitments,ui): upgrade Super Agent (v12, compose, redraft, calendar, research) and commitments radar
-- `fc217c3` feat(contacts,tenants): add EnhancePromptBar and contact draft enhancement endpoints
-- `9b15cdb` perf(dashboard): pages open at once and the sidebar stays put (ADR 0018)
-- `1556956` fix(pipeline): read thread attachments, OCR HEIC/TIFF/octet-stream, and extract XLSX [skip ci]
-- `79fa804` feat(proposer): v12 for its real-model eval; the eval shows forbidden phrases in context
+- `9e62678e` fix(llm): use gemini-3.5-flash and gemini-3.5-flash-lite as the fallbacks
+- `0c3d5656` feat(llm): fail over after 30 s without a first token, fallbacks think at most low
+- `26b4a6f9` feat(briefing,agent): briefing about today, no placeholder unit, labelled web sources
+- `a85234fe` fix(drafts,money,tenants,dashboard): staging QA items 1-7, one answer per rent question
+- `900fbf23` fix(agent,search): limit meaning-only inbox hits by opt-in distance, clear Today's Ask Astra item on leave
+- `687413ad` fix(agent): preserve chat history while re-anchoring focus on item switch + compose/search improvements
+- `453f8e8f` fix(superagent,brixx): answer about the open mail, drop it on leave, cache mirror columns
+- `11a6e111` feat(email): owner-typed To/Cc/Bcc, sendable new mail and honest send status
+- `35537efa` fix(brixx,superagent,inbox): optimize brixx sync, fix open-thread/search/compose/enhance-sse, and add cc/bcc
+- `34ba3b10` fix(superagent,db): stop 30s planner timeouts, retired fallbacks and minutes-long failed turns
+- `509a6b1f` fix(dashboard): count decisions per waiting thread, not per approval row
+- `30db6c47` fix(inbox): preserve status='approved' contract and safe outbound_mode getattr
+- `203087ab` fix(sender,inbox): use connected gmail.modify token for live send and do not mark drafts as sent
+- `f1f6eeb4` feat(inbox): dual-action modal to save draft in Gmail or send live directly
+- `3e6d5d05` fix(inbox): show loading skeleton while thread fetches instead of no conversation selected
+- `d74c5b82` fix(drafting,contacts,superagent): draft old mail correctly and close the review findings
+- `9445125d` feat(inbox): floating commitments and sources popovers, persistent astra rail on knowledge base, and persona md preview
+- `963f35fc` feat(inbox): in-place persona and knowledge base modal with quiet monochrome styling
+- `383f7123` feat(inbox,drafts,superagent): add verified sources popover for email drafts and high-contrast sources in Astra
 
 ## Hotspots
 
-- 106x — `docs/PROGRESS.md`
-- 60x — `frontend/src/lib/api.ts`
-- 50x — `frontend/src/components/assistant/AskEstateOSPanel.tsx`
+- 127x — `docs/PROGRESS.md`
+- 74x — `frontend/src/lib/api.ts`
+- 61x — `frontend/src/components/assistant/AskEstateOSPanel.tsx`
+- 50x — `frontend/src/app/inbox/page.tsx`
 - 50x — `app/api/agent/routes.py`
-- 41x — `frontend/src/components/inbox/InboxConversationView.tsx`
-- 39x — `frontend/src/app/page.tsx`
-- 38x — `frontend/src/app/inbox/page.tsx`
-- 38x — `pyproject.toml`
-- 37x — `docs/dashboard-api.md`
-- 35x — `app/api/inbox/routes.py`
+- 49x — `frontend/src/components/inbox/InboxConversationView.tsx`
+- 46x — `frontend/src/app/page.tsx`
+- 44x — `backend/app/api/inbox/routes.py`
+- 39x — `docs/dashboard-api.md`
+- 38x — `frontend/src/app/tenants/page.tsx`
 
 ## Top-level tree
 
@@ -103,6 +112,9 @@ Generated: 2026-11-27T09:41:34.796Z
 .claude/worktrees/
 .claude/worktrees/agent-a9728f026c99608ce/
 .claude/worktrees/brixx-docs/
+.claude/worktrees/draft-reply/
+.claude/worktrees/email-send/
+.claude/worktrees/gmail-meta/
 .claude/worktrees/m-chats/
 .claude/worktrees/m-sender-roles-push/
 .claude/worktrees/m13-a/
@@ -260,7 +272,4 @@ Generated: 2026-11-27T09:41:34.796Z
 .hypothesis/constants/1aa9ce6d02dd58a7
 .hypothesis/constants/1aba4137143afa91
 .hypothesis/constants/1ad6c6e183522539
-.hypothesis/constants/1b2996e00f048f45
-.hypothesis/constants/1b81d4d985941a69
-.hypothesis/constants/1b8f41e38f01284b
 ```

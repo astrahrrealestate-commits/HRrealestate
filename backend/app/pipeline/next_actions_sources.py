@@ -14,6 +14,7 @@ from app.context.message_origin import is_owner_authored
 from app.context.thread_state import is_read
 from app.contracts import ActionType, CaseState, Category, Direction, Urgency
 from app.contracts.categories import current_category
+from app.core.email_signals import is_automated_sender, is_bounce_message, is_ooo_message
 from app.db.enums import ActionStatus, ApprovalStatus, TaskStatus, WaitStatus
 from app.db.models import (
     ActionRow,
@@ -182,6 +183,14 @@ def load_replies_needed(session: Session, company_id: UUID, viewer: ActionViewer
             continue
         newest, body = newest_of[case.id]
         if newest.direction is Direction.outbound or is_owner_authored(newest):
+            continue
+        newest_meta = newest.meta if isinstance(newest.meta, dict) else {}
+        newest_subj = str(newest_meta.get("subject") or "")
+        if (
+            is_automated_sender(newest.sender_identity, newest_meta)
+            or is_bounce_message(newest.sender_identity, newest_subj, newest.text, newest_meta)
+            or is_ooo_message(newest_subj, newest.text, newest_meta)
+        ):
             continue
         # An approval answers only the mail that existed when its draft was made.
         if case.id in approved_at and approved_at[case.id] >= as_utc(newest.sent_at):

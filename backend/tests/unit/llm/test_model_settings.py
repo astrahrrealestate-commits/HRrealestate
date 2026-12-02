@@ -28,9 +28,9 @@ def test_drafts_are_quality_tier_and_think_medium() -> None:
         assert model_settings(_settings(), proposer)["thinking"] == "medium"
 
 
-def test_the_planner_thinks_medium_with_the_global_caps() -> None:
+def test_the_planner_thinks_low_with_the_global_caps() -> None:
     chosen = model_settings(_settings(), CONCIERGE)
-    assert chosen["thinking"] == "medium"
+    assert chosen["thinking"] == "low"
     assert chosen["max_tokens"] == _settings().llm_max_output_tokens
     assert chosen["timeout"] == _settings().llm_timeout_sec
 

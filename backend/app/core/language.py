@@ -104,6 +104,36 @@ _DUTCH = frozenset(
         "kom",
         "komt",
         "komen",
+        "hoeveel",
+        "welke",
+        "wat",
+        "wie",
+        "waar",
+        "wanneer",
+        "waarom",
+        "hoe",
+        "hebben",
+        "worden",
+        "moeten",
+        "mag",
+        "leegstand",
+        "leegstaande",
+        "huurders",
+        "openstaande",
+        "openstaand",
+        "reparaties",
+        "panden",
+        "facturen",
+        "wachten",
+        "goedkeuring",
+        "concept",
+        "antwoord",
+        "stuur",
+        "overzicht",
+        "bezet",
+        "verhuurd",
+        "leeg",
+        "achterstallig",
     ]
 )
 _ENGLISH = frozenset(
@@ -176,11 +206,15 @@ _ENGLISH = frozenset(
 )
 
 
+def language_scores(text: str) -> tuple[int, int]:
+    """Return `(nl_count, en_count)` of language-marker hits in `text`."""
+    words = _WORDS.findall(text.lower())
+    return (sum(w in _DUTCH for w in words), sum(w in _ENGLISH for w in words))
+
+
 def detect_language(text: str) -> Language:
     """`nl` or `en` when one language has more function words; `unknown` when none or a tie (numbers, emoji, names)."""
-    words = _WORDS.findall(text.lower())
-    nl = sum(w in _DUTCH for w in words)
-    en = sum(w in _ENGLISH for w in words)
+    nl, en = language_scores(text)
     if nl > en:
         return "nl"
     if en > nl:
