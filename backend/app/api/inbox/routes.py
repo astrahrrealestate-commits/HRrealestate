@@ -587,9 +587,7 @@ def _assemble_thread(
         cc_list = m_meta.get("cc") if isinstance(m_meta.get("cc"), list) else []
         primary_to = m_sender_contact if m_is_incoming else (to_list[0] if to_list else None)
         msg_reply_all_cc = (
-            reply_all_cc(to_list, cc_list, primary_to, msg_batch.own_addresses)
-            if m.channel == Channel.gmail
-            else []
+            reply_all_cc(to_list, cc_list, primary_to, msg_batch.own_addresses) if m.channel == Channel.gmail else []
         )
         msgs_data.append(
             {

@@ -892,7 +892,8 @@ def _has_clear_compose_body(topic: str, words: str, used_chat_summary: bool) -> 
     if ":" in (words or "") and words.partition(":")[2].strip():
         return True
     meaningful = [
-        tok for tok in re.findall(r"[^\s,.;:!?]+", topic or "")
+        tok
+        for tok in re.findall(r"[^\s,.;:!?]+", topic or "")
         if len(tok) >= 2 and tok.casefold() not in _VAGUE_TOPIC_WORDS
     ]
     return bool(meaningful)
@@ -988,9 +989,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
                         "case_id": str(open_cases[0][0]),
                     }
                     if len(open_cases) > 1:
-                        extra["open_cases"] = [
-                            {"case_id": str(cid), "summary": csum} for cid, csum in open_cases
-                        ]
+                        extra["open_cases"] = [{"case_id": str(cid), "summary": csum} for cid, csum in open_cases]
                     return _ask(step, _format_open_cases_prompt(person.display_name, open_cases), **extra)
                 ask_text = (
                     f"What should the new email to {person.display_name} say (main details and preferred subject)?"

@@ -693,14 +693,10 @@ def _resolve_draft_card(
             chan_str = str(channel.value if hasattr(channel, "value") else channel).lower()
             card_reply_all_cc: list[str] = []
             default_cc: list[str] = [
-                str(x).strip()
-                for x in (payload.get("cc") or payload.get("suggested_cc") or ())
-                if str(x).strip()
+                str(x).strip() for x in (payload.get("cc") or payload.get("suggested_cc") or ()) if str(x).strip()
             ]
             default_bcc: list[str] = [
-                str(x).strip()
-                for x in (payload.get("bcc") or payload.get("suggested_bcc") or ())
-                if str(x).strip()
+                str(x).strip() for x in (payload.get("bcc") or payload.get("suggested_bcc") or ()) if str(x).strip()
             ]
             if chan_str == "gmail" and target_case and not payload.get("compose"):
                 latest_in = session.scalars(
