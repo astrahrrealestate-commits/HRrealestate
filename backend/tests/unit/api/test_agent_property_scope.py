@@ -60,3 +60,16 @@ def test_one_known_and_one_unknown_street_is_scoped_to_the_known_one() -> None:
     scope = property_scope("Keizersgracht and Herengracht tickets", UNITS, BRIEFS)
     assert scope.kind == "scoped"
     assert [b.label for b in scope.briefs] == [BRIEFS[0].label]
+
+
+def test_person_surnames_ending_in_wal_are_not_treated_as_streets() -> None:
+    assert property_scope("find me all conversations from Chandan Jaiswal", UNITS, BRIEFS).kind == "none"
+    assert (
+        property_scope(
+            "find all emails from Achint Atwal",
+            UNITS,
+            BRIEFS,
+            person_names=["Achint Atwal"],
+        ).kind
+        == "none"
+    )

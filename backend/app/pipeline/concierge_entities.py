@@ -75,6 +75,16 @@ _IGNORED = frozenset(
         "any",
         "first",
         "today",
+        "person",
+        "contact",
+        "contacts",
+        "mail",
+        "email",
+        "emails",
+        "message",
+        "messages",
+        "conversation",
+        "conversations",
     ]
 )
 
@@ -116,7 +126,7 @@ def _words(text: str) -> list[str]:
 def _same_word(a: str, b: str) -> float:
     if a == b:
         return FULL
-    if min(len(a), len(b)) < TYPO_MIN_CHARS:
+    if min(len(a), len(b)) < TYPO_MIN_CHARS or abs(len(a) - len(b)) > 2:
         return 0.0
     score = fuzz.ratio(a, b)
     return score if score >= TYPO_CUTOFF else 0.0

@@ -93,3 +93,9 @@ def test_every_case_is_listed_when_the_budget_is_big_enough() -> None:
     text = "\n".join(render_case_lines(cases, max_chars=20000))
     assert all(str(c.case_id) in text for c in cases)
     assert "not listed" not in text
+
+
+def test_exact_unit_number_beats_same_street_higher_urgency() -> None:
+    older_other = _case("M. Wincalowicz · Pieter Floriszstraat 1A", urgency="normal")
+    newer_exact = _case("F.F. Filipova · Pieter Floriszstraat 1D", urgency="low")
+    assert rank_cases([older_other, newer_exact], "what is happening at Pieter Floriszstraat 1D?")[0] is newer_exact

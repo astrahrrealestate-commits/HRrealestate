@@ -451,15 +451,18 @@ def _says(words: str, name: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(name.casefold())}(?!\w)", words.casefold()) is not None
 
 
-def _named_contact(session: Session, company_id: UUID, words: str) -> Person | None:
+def _named_contact(session: Session, company_id: UUID, words: str, *, allow_other: bool = False) -> Person | None:
     """The one saved contact the owner's own words name; None when nobody or several. Never the planner's case, and
-    never an `other` person (those carry whatever name an inbound sender chose). An `other` person still counts as
-    competition, so naming one never falls back to somebody who only shares a first name."""
+    never an `other` person unless `allow_other` is set (for an actionable clarification)."""
     ids = [e.id for e in concierge_entities.resolve_entities(session, company_id, words, limit=20).people]
     found = session.scalars(select(Person).where(Person.company_id == company_id, Person.id.in_(ids))).all()
     full = [p for p in found if _says(words, p.display_name)]
     matches = full or found
-    return matches[0] if len(matches) == 1 and matches[0].kind != PersonKind.other else None
+    if len(matches) != 1:
+        return None
+    if matches[0].kind == PersonKind.other and not allow_other:
+        return None
+    return matches[0]
 
 
 def _ask(step: PlanStep, question: str, **data: Any) -> StepResult:
@@ -650,6 +653,18 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
                 if typed_email is not None:
                     break
         if person is None and typed_email is None:
+            unclassified = _named_contact(session, ctx.company_id, words, allow_other=True)
+            if unclassified is None:
+                for prev in prev_turns:
+                    unclassified = _named_contact(session, ctx.company_id, prev, allow_other=True)
+                    if unclassified is not None:
+                        break
+            if unclassified is not None:
+                return _ask(
+                    step,
+                    f"I found {unclassified.display_name} as an unclassified sender. "
+                    "Classify them in Contacts first, or type their email address directly so I can draft it.",
+                )
             return _ask(step, "Who should this email go to? Name one saved contact, with their full name.")
         if person is not None:
             topic = _extract_compose_topic(words, person.display_name)

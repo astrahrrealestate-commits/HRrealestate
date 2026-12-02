@@ -2100,7 +2100,8 @@ def ask_agent(
             (u.label, u.address)
             for u in scope_session.scalars(select(Unit).where(Unit.company_id == company_id, Unit.valid_to.is_(None)))
         ]
-    scope = property_scope(req.query, company_units, briefs)
+    person_names = [p.label.split(" (", 1)[0] for p in entities.people]
+    scope = property_scope(req.query, company_units, briefs, person_names=person_names)
 
     # Guard: prioritization queries ("whom to reply first", "which ticket is most important") must rank/advise,
     # never invoke draft_reply/show_drafts against an arbitrary or un-understood ticket.

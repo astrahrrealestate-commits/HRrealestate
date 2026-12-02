@@ -25,7 +25,22 @@ class PropertyScope:
     briefs: tuple[CaseBrief, ...] = ()  # the cases of the named property (kind "scoped")
 
 
-def property_scope(query: str, units: Sequence[tuple[str, str | None]], briefs: Sequence[CaseBrief]) -> PropertyScope:
+_PERSON_QUERY = re.compile(
+    r"\b(?:from|van|with|met|to|aan|email|emails|mail|mails|messages?|conversations?|berichten)\b",
+    re.IGNORECASE,
+)
+_ADDRESS_CONTEXT = re.compile(
+    r"(?:\b\d+[a-z]?\b|\b(?:unit|units|property|properties|pand|panden|apartment|appartement|woning|tickets?\s+(?:for|at|on)|op|aan\s+de)\b)",
+    re.IGNORECASE,
+)
+
+
+def property_scope(
+    query: str,
+    units: Sequence[tuple[str, str | None]],
+    briefs: Sequence[CaseBrief],
+    person_names: Sequence[str] = (),
+) -> PropertyScope:
     """`units` are the company's (label, address) pairs; `briefs` its case summaries (labels carry the address)."""
     streets = list(dict.fromkeys(m.lower() for m in _STREET.findall(query)))
     if not streets:
@@ -33,6 +48,10 @@ def property_scope(query: str, units: Sequence[tuple[str, str | None]], briefs: 
     lowered = query.lower()
     matched = [(label, address) for label, address in units if any(s in label.lower() for s in streets)]
     if not matched:
+        person_tokens = {tok for name in person_names for tok in re.findall(r"[a-zà-ÿ]+", name.lower())}
+        has_address_hint = bool(_ADDRESS_CONTEXT.search(query))
+        if any(s in person_tokens for s in streets) or (_PERSON_QUERY.search(query) and not has_address_hint):
+            return PropertyScope("none")
         return PropertyScope("unknown", street=streets[0].capitalize())
     exact = [u for u in matched if u[0].lower() in lowered]
     wanted = [label.lower() for label, _ in (exact or matched)]

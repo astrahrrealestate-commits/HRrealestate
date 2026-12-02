@@ -20,9 +20,9 @@ __all__ = ["MessageChunkHit", "get_message_window", "get_thread_timeline", "sear
 log = get_logger(__name__)
 
 RRF_K = 60
-WEIGHT_ALL_WORDS = 1.0
-WEIGHT_WORDS = 1.0
-WEIGHT_VECTOR = 1.0
+WEIGHT_ALL_WORDS = 2.0
+WEIGHT_WORDS = 1.3
+WEIGHT_VECTOR = 0.8
 TOP_CANDIDATES = 40
 # Words of every chunk's own header and line heads: as search terms they match everything and mean nothing.
 _BOILERPLATE = frozenset(

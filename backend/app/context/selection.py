@@ -20,6 +20,7 @@ NOTE_RESERVE = 120  # room kept for the closing count note
 
 _FOCUS_SCORE = 1000
 _ID_SCORE = 500
+_NUMBER_HIT = 50
 _LABEL_HIT = 20
 _SUMMARY_HIT = 5
 _URGENCY_RANK = {"emergency": 0, "high": 1, "normal": 2, "low": 3}
@@ -84,7 +85,10 @@ def _score(case: CaseBrief, query: str, query_words: set[str], focus: str) -> in
     cid = str(case.case_id).lower()
     if cid in query or case_ref(case.case_id) in query:
         score += _ID_SCORE
-    score += _LABEL_HIT * len(query_words & _words(case.label))
+    label_words = _words(case.label)
+    hits = query_words & label_words
+    score += _LABEL_HIT * len(hits)
+    score += _NUMBER_HIT * sum(1 for tok in hits if any(ch.isdigit() for ch in tok))
     score += _SUMMARY_HIT * len(query_words & _words(case.summary))
     return score
 
