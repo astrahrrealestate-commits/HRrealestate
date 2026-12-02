@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { X, Mail, MessageSquare, ExternalLink, Loader2, Languages, FileText } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { createGmailDraft, getContactsList, translateText } from "@/lib/api";
+import { parseEmailList } from "@/lib/emailRecipients";
 import { cn } from "@/lib/utils";
 
 interface ComposeContact {
@@ -23,6 +24,10 @@ interface InboxComposeModalProps {
 export function InboxComposeModal({ isOpen, onClose, onToast }: InboxComposeModalProps) {
   const [channel, setChannel] = useState<"gmail" | "whatsapp">("gmail");
   const [to, setTo] = useState("");
+  const [cc, setCc] = useState("");
+  const [bcc, setBcc] = useState("");
+  const [showCopies, setShowCopies] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [contacts, setContacts] = useState<ComposeContact[]>([]);
@@ -70,32 +75,62 @@ export function InboxComposeModal({ isOpen, onClose, onToast }: InboxComposeModa
     }
   };
 
+  const resetAndClose = () => {
+    setTo("");
+    setCc("");
+    setBcc("");
+    setShowCopies(false);
+    setCopyError(null);
+    setSubject("");
+    setBody("");
+    onClose();
+  };
+
+  const validatedCopies = (): { ccList: string[]; bccList: string[] } | null => {
+    const parsedCc = parseEmailList(cc);
+    const parsedBcc = parseEmailList(bcc);
+    const bad = [...parsedCc.invalid, ...parsedBcc.invalid];
+    if (bad.length > 0) {
+      setCopyError(`Invalid email address: ${bad[0]}`);
+      return null;
+    }
+    setCopyError(null);
+    return { ccList: parsedCc.valid, bccList: parsedBcc.valid };
+  };
+
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!to.trim() || !body.trim()) return;
-    setIsSending(true);
-    try {
-      if (channel === "gmail") {
+    if (channel === "gmail") {
+      const copies = validatedCopies();
+      if (!copies) return;
+      setIsSending(true);
+      try {
         const res = await createGmailDraft({
           to_email: to.trim(),
           subject: subject.trim() || "Message from HR Real Estate",
           body: body.trim(),
+          cc: copies.ccList,
+          bcc: copies.bccList,
         });
         window.open(res.web_url, "_blank", "noopener,noreferrer");
         onToast?.("Opened Gmail compose window.");
-      } else {
-        const digits = to.replace(/[^0-9]/g, "");
-        window.open(
-          `https://wa.me/${digits}?text=${encodeURIComponent(body.trim())}`,
-          "_blank",
-          "noopener,noreferrer"
-        );
-        onToast?.("Opened WhatsApp chat.");
+        resetAndClose();
+      } finally {
+        setIsSending(false);
       }
-      setTo("");
-      setSubject("");
-      setBody("");
-      onClose();
+      return;
+    }
+    setIsSending(true);
+    try {
+      const digits = to.replace(/[^0-9]/g, "");
+      window.open(
+        `https://wa.me/${digits}?text=${encodeURIComponent(body.trim())}`,
+        "_blank",
+        "noopener,noreferrer"
+      );
+      onToast?.("Opened WhatsApp chat.");
+      resetAndClose();
     } finally {
       setIsSending(false);
     }
@@ -103,18 +138,20 @@ export function InboxComposeModal({ isOpen, onClose, onToast }: InboxComposeModa
 
   const handleSaveDraft = async () => {
     if (!to.trim() || !body.trim() || isSending) return;
+    const copies = channel === "gmail" ? validatedCopies() : { ccList: [], bccList: [] };
+    if (!copies) return;
     setIsSending(true);
     try {
-      await createGmailDraft({
+      const res = await createGmailDraft({
         to_email: to.trim(),
         subject: subject.trim() || "Message from HR Real Estate",
         body: body.trim(),
+        cc: copies.ccList,
+        bcc: copies.bccList,
       });
-      onToast?.("Draft saved to Gmail.");
-      setTo("");
-      setSubject("");
-      setBody("");
-      onClose();
+      window.open(res.web_url, "_blank", "noopener,noreferrer");
+      onToast?.("Draft ready in Gmail.");
+      resetAndClose();
     } finally {
       setIsSending(false);
     }
@@ -173,9 +210,20 @@ export function InboxComposeModal({ isOpen, onClose, onToast }: InboxComposeModa
 
         <div className="p-4 space-y-3 text-[13px]">
           <div className="space-y-1">
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-3)]">
-              {channel === "gmail" ? "To (Email)" : "To (Phone)"}
-            </label>
+            <div className="flex items-center justify-between">
+              <label className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-3)]">
+                {channel === "gmail" ? "To (Email)" : "To (Phone)"}
+              </label>
+              {channel === "gmail" && (
+                <button
+                  type="button"
+                  onClick={() => setShowCopies((prev) => !prev)}
+                  className="text-[11px] font-medium text-[var(--ink-3)] hover:text-[var(--ink)] cursor-pointer"
+                >
+                  {showCopies ? "Hide Cc / Bcc" : "+ Cc / Bcc"}
+                </button>
+              )}
+            </div>
             <input
               type="text"
               list="inbox-compose-contacts"
@@ -197,6 +245,44 @@ export function InboxComposeModal({ isOpen, onClose, onToast }: InboxComposeModa
               })}
             </datalist>
           </div>
+
+          {channel === "gmail" && showCopies && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-3)]">
+                  Cc
+                </label>
+                <input
+                  type="text"
+                  value={cc}
+                  onChange={(e) => {
+                    setCc(e.target.value);
+                    if (copyError) setCopyError(null);
+                  }}
+                  placeholder="cc1@example.nl, cc2@example.nl"
+                  className="w-full h-9 px-3 rounded-[var(--radius-ctl)] bg-[var(--bg)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:bg-[var(--pane)] focus:border-[var(--ink)]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-3)]">
+                  Bcc
+                </label>
+                <input
+                  type="text"
+                  value={bcc}
+                  onChange={(e) => {
+                    setBcc(e.target.value);
+                    if (copyError) setCopyError(null);
+                  }}
+                  placeholder="bcc@example.nl"
+                  className="w-full h-9 px-3 rounded-[var(--radius-ctl)] bg-[var(--bg)] border border-[var(--line)] text-[var(--ink)] focus:outline-none focus:bg-[var(--pane)] focus:border-[var(--ink)]"
+                />
+              </div>
+              {copyError && (
+                <p className="sm:col-span-2 text-[11px] text-red-600 font-medium">{copyError}</p>
+              )}
+            </div>
+          )}
 
           {channel === "gmail" && (
             <div className="space-y-1">

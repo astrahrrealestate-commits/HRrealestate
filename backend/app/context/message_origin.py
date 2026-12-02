@@ -1,5 +1,6 @@
 """What a stored message's metadata says about its origin (M13): reloaded history, Harjot's own mail, quoted text."""
 
+from collections.abc import Iterable, Sequence
 from uuid import UUID
 
 from sqlalchemy import select
@@ -57,6 +58,32 @@ def is_from_owner(msg: MessageRow, own_addresses: frozenset[str] = frozenset()) 
         return False
     norm_own = {_untagged(a) for a in own_addresses if a}
     return _untagged(msg.sender_identity or "") in norm_own
+
+
+def company_own_addresses(session: Session, company_id: UUID) -> frozenset[str]:
+    """All owner emails and connected Gmail mailbox addresses for the company."""
+    return owner_emails(session, company_id) | mailbox_addresses(session, company_id)
+
+
+def reply_all_cc(
+    to_list: Sequence[str] | None,
+    cc_list: Sequence[str] | None,
+    primary_to: str | None = None,
+    own_addresses: Iterable[str] = (),
+) -> list[str]:
+    """Deduplicated Cc addresses for Reply All, excluding primary_to and our own addresses."""
+    excluded = {_untagged(a) for a in own_addresses if a and a.strip()}
+    if primary_to and primary_to.strip():
+        excluded.add(_untagged(primary_to))
+    seen: dict[str, str] = {}
+    for raw in (*(to_list or ()), *(cc_list or ())):
+        addr = str(raw or "").strip()
+        if not addr or "@" not in addr:
+            continue
+        if _untagged(addr) in excluded or addr.lower() in seen:
+            continue
+        seen[addr.lower()] = addr
+    return list(seen.values())
 
 
 def full_text(msg: MessageRow) -> str:

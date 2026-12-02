@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { addressIn, dialogRecipients, type SendRecipients } from "@/lib/emailRecipients";
-import { FileText, Mail, MessageSquare, Paperclip, SendHorizontal, X } from "lucide-react";
+import { addressIn, dialogRecipients, parseEmailList, type SendRecipients } from "@/lib/emailRecipients";
+import { FileText, Mail, MessageSquare, Paperclip, ReplyAll, SendHorizontal, X } from "lucide-react";
 
 export type { SendRecipients };
 
@@ -11,6 +11,9 @@ export interface SendConfirmModalProps {
   toAddress?: string;
   editableRecipient?: boolean;
   editableSubject?: boolean;
+  initialCc?: string[];
+  initialBcc?: string[];
+  replyAllCc?: string[];
   isOpen: boolean;
   channel: string;
   recipient?: string;
@@ -31,6 +34,9 @@ export function SendConfirmModal({
   toAddress,
   editableRecipient = true,
   editableSubject = false,
+  initialCc,
+  initialBcc,
+  replyAllCc,
   subject,
   body,
   attachmentCount = 0,
@@ -55,12 +61,18 @@ export function SendConfirmModal({
       setRecipientError(null);
       return;
     }
+    if (initialCc && initialCc.length > 0) {
+      setCcInput(initialCc.join(", "));
+    }
+    if (initialBcc && initialBcc.length > 0) {
+      setBccInput(initialBcc.join(", "));
+    }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !isSending) onCancel();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, isSending, onCancel]);
+  }, [isOpen, isSending, onCancel, initialCc, initialBcc]);
 
   if (!isOpen) return null;
 
@@ -125,21 +137,55 @@ export function SendConfirmModal({
         </div>
 
         <div className="p-4 space-y-3 text-xs">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={
-                isGmail
-                  ? "inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium bg-blue-500/10 text-blue-600 dark:text-blue-400"
-                  : "inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-              }
-            >
-              {channelLabel}
-            </span>
-            {recipient && !showFields && (
-              <span className="text-[var(--ink-2)] truncate max-w-[230px]" title={recipient}>
-                To: <strong className="text-[var(--ink)] font-medium">{recipient}</strong>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={
+                  isGmail
+                    ? "inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium bg-blue-500/10 text-blue-600"
+                    : "inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-medium bg-emerald-500/10 text-emerald-600"
+                }
+              >
+                {channelLabel}
               </span>
-            )}
+              {recipient && !showFields && (
+                <span className="text-[var(--ink-2)] truncate max-w-[230px]" title={recipient}>
+                  To: <strong className="text-[var(--ink)] font-medium">{recipient}</strong>
+                </span>
+              )}
+            </div>
+            {showFields && replyAllCc && replyAllCc.length > 0 && (() => {
+              const currentCcLower = new Set(parseEmailList(ccInput).valid.map((a) => a.toLowerCase()));
+              const isAllSelected = replyAllCc.every((a) => currentCcLower.has(a.toLowerCase()));
+              const handleToggleReplyAll = () => {
+                if (isAllSelected) {
+                  const replyAllSet = new Set(replyAllCc.map((a) => a.toLowerCase()));
+                  const remaining = parseEmailList(ccInput).valid.filter((a) => !replyAllSet.has(a.toLowerCase()));
+                  setCcInput(remaining.join(", "));
+                } else {
+                  const merged = new Map<string, string>();
+                  for (const a of parseEmailList(ccInput).valid) merged.set(a.toLowerCase(), a);
+                  for (const a of replyAllCc) merged.set(a.toLowerCase(), a);
+                  setCcInput([...merged.values()].join(", "));
+                }
+                if (recipientError) setRecipientError(null);
+              };
+              return (
+                <button
+                  type="button"
+                  onClick={handleToggleReplyAll}
+                  className={
+                    isAllSelected
+                      ? "inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--ink)] bg-[var(--ink)] text-[var(--pane)] text-[11px] font-medium cursor-pointer transition-colors"
+                      : "inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-[var(--line)] bg-[var(--pane)] hover:bg-[var(--selected)] text-[var(--ink-2)] text-[11px] font-medium cursor-pointer transition-colors"
+                  }
+                  title={`Include ${replyAllCc.join(", ")} in Cc`}
+                >
+                  <ReplyAll className="w-3 h-3" />
+                  <span>{isAllSelected ? "Reply All On" : `Reply All (+${replyAllCc.length})`}</span>
+                </button>
+              );
+            })()}
           </div>
 
           {showFields && (

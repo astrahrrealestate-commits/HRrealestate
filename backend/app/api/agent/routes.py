@@ -52,6 +52,7 @@ from app.api.v1.auth import Principal, require_session
 from app.api.v1.session_limits import ask_limit
 from app.channels.calendar import CalendarUnavailableError, get_calendar_client
 from app.context.compiler import SUMMARY_PREFIX, compile_concierge_context
+from app.context.message_origin import company_own_addresses, reply_all_cc
 from app.context.selection import rank_cases
 from app.context.super_agent_prompt import build_super_agent_system_prompt
 from app.contracts import ActionType, Channel, ConciergePlan, Direction, Intent, PlanStep, Urgency
@@ -643,6 +644,44 @@ def _resolve_draft_card(
 
             clean_phone = re.sub(r"[^0-9]", "", str(resolved_recipient or ""))
             chan_str = str(channel.value if hasattr(channel, "value") else channel).lower()
+            card_reply_all_cc: list[str] = []
+            default_cc: list[str] = [
+                str(x).strip()
+                for x in (payload.get("cc") or payload.get("suggested_cc") or ())
+                if str(x).strip()
+            ]
+            default_bcc: list[str] = [
+                str(x).strip()
+                for x in (payload.get("bcc") or payload.get("suggested_bcc") or ())
+                if str(x).strip()
+            ]
+            if chan_str == "gmail" and target_case and not payload.get("compose"):
+                latest_in = session.scalars(
+                    select(MessageRow)
+                    .join(CaseLink, CaseLink.message_id == MessageRow.id)
+                    .where(
+                        CaseLink.company_id == act.company_id,
+                        CaseLink.case_id == target_case.id,
+                        MessageRow.company_id == act.company_id,
+                        MessageRow.direction == Direction.inbound,
+                        MessageRow.channel == Channel.gmail,
+                    )
+                    .order_by(MessageRow.sent_at.desc(), MessageRow.id.desc())
+                    .limit(1)
+                ).first()
+                if latest_in and isinstance(latest_in.meta, dict):
+                    raw_to = latest_in.meta.get("to") if isinstance(latest_in.meta.get("to"), list) else []
+                    raw_cc = latest_in.meta.get("cc") if isinstance(latest_in.meta.get("cc"), list) else []
+                    own_addrs = company_own_addresses(session, act.company_id)
+                    card_reply_all_cc = reply_all_cc(
+                        [str(x) for x in raw_to],
+                        [str(x) for x in raw_cc],
+                        str(resolved_recipient or latest_in.sender_identity or ""),
+                        own_addrs,
+                    )
+                if not default_cc and payload.get("suggested_reply_all") and card_reply_all_cc:
+                    default_cc = list(card_reply_all_cc)
+
             ext_url = None
             thread_url = None
             if chan_str == "whatsapp" and clean_phone:
@@ -655,6 +694,10 @@ def _resolve_draft_card(
             elif chan_str == "gmail" and resolved_recipient:
                 subj_str = str(payload.get("subject") or "Maintenance Update")
                 ext_url = f"https://mail.google.com/mail/?view=cm&fs=1&to={quote_plus(str(resolved_recipient))}&su={quote_plus(subj_str)}&body={quote_plus(draft_body)}"
+                if default_cc:
+                    ext_url += f"&cc={quote_plus(','.join(default_cc))}"
+                if default_bcc:
+                    ext_url += f"&bcc={quote_plus(','.join(default_bcc))}"
                 if resolved_thread_ref:
                     thread_url = f"https://mail.google.com/mail/u/0/#inbox/{resolved_thread_ref}"
                 else:
@@ -680,6 +723,9 @@ def _resolve_draft_card(
                 threadSearchUrl=thread_url,
                 personaName=("Harjot Singh" if act.persona_name == "Harjot (mock persona)" else act.persona_name),
                 personaVersion=act.persona_version,
+                defaultCc=default_cc,
+                defaultBcc=default_bcc,
+                replyAllCc=card_reply_all_cc,
             )
         except Exception as e:
             log.warning("api.superagent.resolve_draft_failed", error=str(e), exc_info=True)

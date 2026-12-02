@@ -49,6 +49,9 @@ class AssistantCardData(BaseModel):
     email: str | None = None
     leaseStart: str | None = None
     leaseEnd: str | None = None
+    defaultCc: list[str] = Field(default_factory=list)
+    defaultBcc: list[str] = Field(default_factory=list)
+    replyAllCc: list[str] = Field(default_factory=list)
 
 
 class PreviewCardData(BaseModel):
@@ -88,6 +91,9 @@ class PreviewCardData(BaseModel):
     email: str | None = None
     leaseStart: str | None = None
     leaseEnd: str | None = None
+    defaultCc: list[str] = Field(default_factory=list)
+    defaultBcc: list[str] = Field(default_factory=list)
+    replyAllCc: list[str] = Field(default_factory=list)
 
 
 class ActionButtonData(BaseModel):
@@ -230,6 +236,9 @@ def build_cards_list(target_cards: list[PreviewCardData]) -> list[AssistantCardD
                 email=p_card.email,
                 leaseStart=p_card.leaseStart,
                 leaseEnd=p_card.leaseEnd,
+                defaultCc=p_card.defaultCc,
+                defaultBcc=p_card.defaultBcc,
+                replyAllCc=p_card.replyAllCc,
             )
         )
     return cards_list

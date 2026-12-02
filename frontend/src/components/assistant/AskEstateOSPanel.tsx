@@ -43,6 +43,7 @@ import {
   ChevronDown,
   ChevronUp,
   Layers,
+  ReplyAll,
 } from "lucide-react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -230,6 +231,7 @@ export function AskEstateOSPanel({
   const [draftSavedCardIds, setDraftSavedCardIds] = useState<Set<string>>(new Set());
   const [sendErrorCardIds, setSendErrorCardIds] = useState<Set<string>>(new Set());
   const [selectedDraftVariants, setSelectedDraftVariants] = useState<Record<string, number>>({});
+  const [replyAllCardOverrides, setReplyAllCardOverrides] = useState<Record<string, boolean>>({});
   const [pendingDraftConfirm, setPendingDraftConfirm] = useState<{
     cardStateKey: string;
     actionId?: string | null;
@@ -240,6 +242,9 @@ export function AskEstateOSPanel({
     recipient: string;
     recipientsEditable?: boolean;
     subject?: string;
+    initialCc?: string[];
+    initialBcc?: string[];
+    replyAllCc?: string[];
   } | null>(null);
 
   // Use persistent shared messages from SuperAgentContext
@@ -1347,12 +1352,31 @@ export function AskEstateOSPanel({
                   const activeDraftBody = rawVariants[variantIndex] || pCard.body || "";
                   const choiceKey = variantIndex === 0 ? "d1" : "d2";
                   const cleanPhone = (pCard.recipient || "").replace(/[^0-9]/g, "");
+                  const isGmailCard = pCard.channel?.toLowerCase() === "gmail";
+                  const cardReplyAllCc = isGmailCard ? (pCard.replyAllCc ?? []) : [];
+                  const baseDefaultCc = isGmailCard ? (pCard.defaultCc ?? []) : [];
+                  const baseDefaultBcc = isGmailCard ? (pCard.defaultBcc ?? []) : [];
+                  const replyAllOn =
+                    replyAllCardOverrides[cardStateKey] ??
+                    (cardReplyAllCc.length > 0 &&
+                      cardReplyAllCc.every((a) =>
+                        baseDefaultCc.some((d) => d.toLowerCase() === a.toLowerCase())
+                      ));
+                  const effectiveCc = replyAllOn
+                    ? Array.from(new Set([...baseDefaultCc, ...cardReplyAllCc]))
+                    : baseDefaultCc.filter(
+                        (d) =>
+                          replyAllCardOverrides[cardStateKey] !== false ||
+                          !cardReplyAllCc.some((a) => a.toLowerCase() === d.toLowerCase())
+                      );
+                  const ccQuery = effectiveCc.length > 0 ? `&cc=${encodeURIComponent(effectiveCc.join(","))}` : "";
+                  const bccQuery = baseDefaultBcc.length > 0 ? `&bcc=${encodeURIComponent(baseDefaultBcc.join(","))}` : "";
 
                   const dynamicExternalUrl =
                     pCard.channel?.toLowerCase() === "whatsapp" && cleanPhone
                       ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(activeDraftBody)}`
-                      : pCard.channel?.toLowerCase() === "gmail" && pCard.recipient
-                        ? `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(pCard.recipient)}&su=${encodeURIComponent(pCard.subject || "Maintenance Update")}&body=${encodeURIComponent(activeDraftBody)}`
+                      : isGmailCard && pCard.recipient
+                        ? `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(pCard.recipient)}${ccQuery}${bccQuery}&su=${encodeURIComponent(pCard.subject || "Maintenance Update")}&body=${encodeURIComponent(activeDraftBody)}`
                         : pCard.externalUrl;
 
                   return (
@@ -1377,7 +1401,9 @@ export function AskEstateOSPanel({
                           {pCard.recipient ? (
                             <span className={cardDark ? "text-[#94A3B8]" : "text-[#6B7280]"}>
                               To: {pCard.recipient}
-                              {pCard.channel?.toLowerCase() === "gmail" && pCard.recipientsEditable !== false && " · Cc / change To on Send"}
+                              {effectiveCc.length > 0 && ` · Cc: ${effectiveCc.join(", ")}`}
+                              {baseDefaultBcc.length > 0 && ` · Bcc: ${baseDefaultBcc.join(", ")}`}
+                              {isGmailCard && pCard.recipientsEditable !== false && effectiveCc.length === 0 && baseDefaultBcc.length === 0 && " · Cc / Bcc on Send"}
                             </span>
                           ) : (
                             <span className={cn("font-sans text-[10px] font-semibold", cardDark ? "text-amber-400" : "text-amber-700")}>
@@ -1457,6 +1483,9 @@ export function AskEstateOSPanel({
                                     recipient: pCard?.recipient || "",
                                     recipientsEditable: pCard?.recipientsEditable,
                                     subject: pCard?.subject || undefined,
+                                    initialCc: effectiveCc,
+                                    initialBcc: baseDefaultBcc,
+                                    replyAllCc: cardReplyAllCc,
                                   })
                                 }
                                 className="text-[11px] text-[#1a73e8] hover:underline cursor-pointer font-semibold"
@@ -1469,40 +1498,70 @@ export function AskEstateOSPanel({
                               <span>Status: {pCard.status}</span>
                             </div>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPendingDraftConfirm({
-                                  cardStateKey,
-                                  actionId: pCard?.actionId,
-                                  caseId: pCard?.caseId,
-                                  choiceKey,
-                                  body: activeDraftBody,
-                                  channel: pCard?.channel || "whatsapp",
-                                  recipient: pCard?.recipient || "",
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPendingDraftConfirm({
+                                    cardStateKey,
+                                    actionId: pCard?.actionId,
+                                    caseId: pCard?.caseId,
+                                    choiceKey,
+                                    body: activeDraftBody,
+                                    channel: pCard?.channel || "whatsapp",
+                                    recipient: pCard?.recipient || "",
                                     recipientsEditable: pCard?.recipientsEditable,
-                                  subject: pCard?.subject || undefined,
-                                })
-                              }
-                              disabled={
-                                sendingCardId === cardStateKey ||
-                                (!pCard?.recipient && pCard?.channel?.toLowerCase() !== "gmail")
-                              }
-                              className="px-3 py-1.5 rounded-[7px] bg-[#1a73e8] hover:bg-[#1557b0] text-[#FFFFFF] font-semibold text-[11.5px] flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                              title={!pCard?.recipient ? "Cannot dispatch: recipient is missing" : "Approve and send"}
-                            >
-                              {sendingCardId === cardStateKey ? (
-                                <>
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                  <span>Sending...</span>
-                                </>
-                              ) : (
-                                <>
-                                  <SendHorizontal className="w-3.5 h-3.5" />
-                                  <span>Accept and send</span>
-                                </>
+                                    subject: pCard?.subject || undefined,
+                                    initialCc: effectiveCc,
+                                    initialBcc: baseDefaultBcc,
+                                    replyAllCc: cardReplyAllCc,
+                                  })
+                                }
+                                disabled={
+                                  sendingCardId === cardStateKey ||
+                                  (!pCard?.recipient && pCard?.channel?.toLowerCase() !== "gmail")
+                                }
+                                className="px-3 py-1.5 rounded-[7px] bg-[#1a73e8] hover:bg-[#1557b0] text-[#FFFFFF] font-semibold text-[11.5px] flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                                title={!pCard?.recipient ? "Cannot dispatch: recipient is missing" : "Approve and send"}
+                              >
+                                {sendingCardId === cardStateKey ? (
+                                  <>
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    <span>Sending...</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <SendHorizontal className="w-3.5 h-3.5" />
+                                    <span>Accept and send</span>
+                                  </>
+                                )}
+                              </button>
+                              {isGmailCard && pCard.recipientsEditable !== false && cardReplyAllCc.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setReplyAllCardOverrides((prev) => ({
+                                      ...prev,
+                                      [cardStateKey]: !replyAllOn,
+                                    }))
+                                  }
+                                  className={cn(
+                                    "px-2.5 py-1.5 rounded-[7px] text-[11px] font-medium flex items-center gap-1 border transition-colors cursor-pointer",
+                                    replyAllOn
+                                      ? cardDark
+                                        ? "bg-zinc-200 text-zinc-900 border-zinc-200"
+                                        : "bg-[#0A0A0A] text-white border-[#0A0A0A]"
+                                      : cardDark
+                                        ? "bg-[#181818] hover:bg-[#222222] text-[#CBD5E1] border-[#262626]"
+                                        : "bg-white hover:bg-[#F3F4F6] text-[#374151] border-[#E5E7EB]"
+                                  )}
+                                  title={`Toggle Reply All (Cc: ${cardReplyAllCc.join(", ")})`}
+                                >
+                                  <ReplyAll className="w-3 h-3" />
+                                  <span>{replyAllOn ? `Reply All (${cardReplyAllCc.length})` : `Reply All (+${cardReplyAllCc.length})`}</span>
+                                </button>
                               )}
-                            </button>
+                            </div>
                           )}
 
                           {dynamicExternalUrl && (
@@ -2899,6 +2958,9 @@ export function AskEstateOSPanel({
         channel={pendingDraftConfirm?.channel ?? "whatsapp"}
         recipient={pendingDraftConfirm?.recipient}
         editableRecipient={pendingDraftConfirm?.recipientsEditable !== false}
+        initialCc={pendingDraftConfirm?.initialCc}
+        initialBcc={pendingDraftConfirm?.initialBcc}
+        replyAllCc={pendingDraftConfirm?.replyAllCc}
         editableSubject={Boolean(
           pendingDraftConfirm?.recipientsEditable !== false &&
             !(pendingDraftConfirm?.subject || "").toLowerCase().startsWith("re:")

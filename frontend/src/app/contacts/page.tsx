@@ -22,6 +22,7 @@ import {
   RotateCw,
   CheckCircle2,
   CornerDownRight,
+  ReplyAll,
   Mic,
   MicOff,
   Filter,
@@ -44,12 +45,13 @@ import {
   getContactsList,
   getContactCommunications,
   sendContactWhatsAppMessage,
-  generateEmailDrafts,
-  sendEmailReply,
+  generateEmailDraftsWithMeta,
   generateWhatsAppDrafts,
   enhanceContactEmailDraft,
   enhanceContactWhatsAppDraft,
 } from "@/lib/api";
+import { dispatchContactEmailReply } from "@/lib/contactEmailReply";
+import { SendConfirmModal, type SendRecipients } from "@/components/common/SendConfirmModal";
 import { formatClock } from "@/lib/clock";
 import { ContactFormModal } from "@/components/contacts/ContactFormModal";
 import { TenantDocumentsPanel } from "@/components/contacts/TenantDocumentsPanel";
@@ -239,6 +241,15 @@ function ContactsContent() {
   const [isGeneratingEmailDraft, setIsGeneratingEmailDraft] = useState<Record<string, boolean>>({});
   const [isSendingEmailReply, setIsSendingEmailReply] = useState<Record<string, boolean>>({});
   const [sentEmailSuccess, setSentEmailSuccess] = useState<Record<string, boolean>>({});
+  const [savedEmailDraftSuccess, setSavedEmailDraftSuccess] = useState<Record<string, boolean>>({});
+  const [emailSendError, setEmailSendError] = useState<Record<string, string | null>>({});
+  const [replyAllByEmailId, setReplyAllByEmailId] = useState<Record<string, boolean>>({});
+  const [pendingEmailConfirm, setPendingEmailConfirm] = useState<{
+    email: ContactEmailItem;
+    body: string;
+    subject: string;
+    choice: string;
+  } | null>(null);
 
   // WhatsApp Draft State
   const [whatsAppDrafts, setWhatsAppDrafts] = useState<AIDraftVariant[]>([]);
@@ -403,13 +414,22 @@ function ContactsContent() {
     if (!activeContact) return;
     setIsGeneratingEmailDraft((prev) => ({ ...prev, [email.id]: true }));
     try {
-      const generated = await generateEmailDrafts(activeContact.id, email.id);
-      if (generated && generated.length > 0) {
+      const generated = await generateEmailDraftsWithMeta(activeContact.id, email.id);
+      if (generated && generated.drafts.length > 0) {
         setLiveEmails((prev) =>
-          prev.map((e) => (e.id === email.id ? { ...e, draftVariants: generated } : e))
+          prev.map((e) =>
+            e.id === email.id
+              ? {
+                  ...e,
+                  draftVariants: generated.drafts,
+                  caseId: generated.case_id ?? e.caseId,
+                  approvalId: generated.approval_id ?? e.approvalId,
+                }
+              : e
+          )
         );
-        setEmailDraftChoices((prev) => ({ ...prev, [email.id]: generated[0].id }));
-        setEmailDraftCustomText((prev) => ({ ...prev, [email.id]: generated[0].body }));
+        setEmailDraftChoices((prev) => ({ ...prev, [email.id]: generated.drafts[0].id }));
+        setEmailDraftCustomText((prev) => ({ ...prev, [email.id]: generated.drafts[0].body }));
       }
     } catch (err) {
       console.error("Failed to generate drafts:", err);
@@ -418,7 +438,7 @@ function ContactsContent() {
     }
   };
 
-  const handleSendEmailReply = async (email: ContactEmailItem) => {
+  const handleOpenEmailConfirm = (email: ContactEmailItem) => {
     if (!activeContact) return;
     if (isListening) {
       stopListening();
@@ -430,37 +450,61 @@ function ContactsContent() {
 
     if (!textToSend || !textToSend.trim() || isSendingEmailReply[email.id]) return;
 
-    setIsSendingEmailReply((prev) => ({ ...prev, [email.id]: true }));
     const replySubject = email.subject.startsWith("Re:") ? email.subject : `Re: ${email.subject}`;
+    setEmailSendError((prev) => ({ ...prev, [email.id]: null }));
+    setPendingEmailConfirm({
+      email,
+      body: textToSend,
+      subject: replySubject,
+      choice: emailDraftChoices[email.id] || "d1",
+    });
+  };
+
+  const handleConfirmEmailReply = async (sendMode: "send" | "draft", recipients?: SendRecipients) => {
+    if (!activeContact || !pendingEmailConfirm) return;
+    const { email, body, subject: replySubject, choice } = pendingEmailConfirm;
+    setPendingEmailConfirm(null);
+    setIsSendingEmailReply((prev) => ({ ...prev, [email.id]: true }));
+    setEmailSendError((prev) => ({ ...prev, [email.id]: null }));
 
     try {
       forgetView(`comms.${activeContact.id}`);
-      const res = await sendEmailReply(
-        activeContact.id,
-        email.id,
-        replySubject,
-        textToSend,
-        emailDraftChoices[email.id] || "d1"
-      );
-      if (res && res.success) {
-        setSentEmailSuccess((prev) => ({ ...prev, [email.id]: true }));
-        const outboundMsg: ContactEmailItem = {
-          id: res.message_id || `out-${Date.now()}`,
-          sender: "Harjot Singh",
-          senderEmail: "harjot@estateos.internal",
-          subject: replySubject,
-          snippet: textToSend.slice(0, 100),
-          body: textToSend,
-          date: "Today",
-          time: res.sent_at || "Just now",
-          isUnread: false,
-          category: email.category,
-          priority: getEmailPriority(email),
-        };
-        setLiveEmails((prev) => [outboundMsg, ...prev]);
+      const res = await dispatchContactEmailReply({
+        contactId: activeContact.id,
+        email,
+        body,
+        choice,
+        sendMode,
+        recipients,
+      });
+      if (res.ok) {
+        if (res.mode === "draft") {
+          setSavedEmailDraftSuccess((prev) => ({ ...prev, [email.id]: true }));
+        } else {
+          setSentEmailSuccess((prev) => ({ ...prev, [email.id]: true }));
+          const outboundMsg: ContactEmailItem = {
+            id: `out-${Date.now()}`,
+            threadRef: email.threadRef,
+            sender: "Harjot Singh",
+            senderEmail: "harjot@estateos.internal",
+            to: recipients?.to ? [recipients.to] : [email.senderEmail || activeContact.email || ""],
+            cc: recipients?.cc ?? [],
+            subject: replySubject,
+            snippet: body.slice(0, 100),
+            body,
+            date: "Today",
+            time: formatClock(new Date()),
+            isUnread: false,
+            category: email.category,
+            priority: getEmailPriority(email),
+          };
+          setLiveEmails((prev) => [outboundMsg, ...prev]);
+        }
+      } else {
+        setEmailSendError((prev) => ({ ...prev, [email.id]: res.error || "Could not dispatch reply." }));
       }
-    } catch (err) {
-      console.error("Failed to send email reply:", err);
+    } catch (err: any) {
+      setEmailSendError((prev) => ({ ...prev, [email.id]: err?.message || "Failed to send email reply." }));
     } finally {
       setIsSendingEmailReply((prev) => ({ ...prev, [email.id]: false }));
     }
@@ -1386,6 +1430,16 @@ function ContactsContent() {
                               </summary>
 
                               <div className="pl-8.5 pt-2.5 space-y-2.5">
+                                {((msg.to && msg.to.length > 0) || (msg.cc && msg.cc.length > 0)) && (
+                                  <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-[#64748b] font-mono">
+                                    {msg.to && msg.to.length > 0 && (
+                                      <span><strong className="text-[#475569]">To:</strong> {msg.to.join(", ")}</span>
+                                    )}
+                                    {msg.cc && msg.cc.length > 0 && (
+                                      <span><strong className="text-[#475569]">Cc:</strong> {msg.cc.join(", ")}</span>
+                                    )}
+                                  </div>
+                                )}
                                 <div className="text-[13px] text-[#334155] leading-relaxed whitespace-pre-line">
                                   {msg.body}
                                 </div>
@@ -1585,16 +1639,52 @@ function ContactsContent() {
                               )}
                             </div>
 
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               {sentEmailSuccess[activeOpenEmail.id] && (
                                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600">
                                   <CheckCircle2 className="w-3.5 h-3.5" />
                                   Sent via Mail
                                 </span>
                               )}
+                              {savedEmailDraftSuccess[activeOpenEmail.id] && (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#475569]">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Saved as Gmail Draft
+                                </span>
+                              )}
+                              {emailSendError[activeOpenEmail.id] && (
+                                <span className="text-[11px] font-medium text-rose-600">
+                                  {emailSendError[activeOpenEmail.id]}
+                                </span>
+                              )}
+                              {activeOpenEmail.replyAllCc && activeOpenEmail.replyAllCc.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setReplyAllByEmailId((prev) => ({
+                                      ...prev,
+                                      [activeOpenEmail.id]: !prev[activeOpenEmail.id],
+                                    }))
+                                  }
+                                  className={cn(
+                                    "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer",
+                                    replyAllByEmailId[activeOpenEmail.id]
+                                      ? "bg-[#111215] text-white border-[#111215]"
+                                      : "bg-white text-[#475569] border-[#e2e8f0] hover:text-[#111215] hover:bg-[#f8fafc]"
+                                  )}
+                                  title={`Reply All (Cc: ${activeOpenEmail.replyAllCc.join(", ")})`}
+                                >
+                                  <ReplyAll className="w-3.5 h-3.5" />
+                                  <span>
+                                    {replyAllByEmailId[activeOpenEmail.id]
+                                      ? `Reply All (${activeOpenEmail.replyAllCc.length})`
+                                      : `Reply All (+${activeOpenEmail.replyAllCc.length})`}
+                                  </span>
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => handleSendEmailReply(activeOpenEmail)}
+                                onClick={() => handleOpenEmailConfirm(activeOpenEmail)}
                                 disabled={
                                   isSendingEmailReply[activeOpenEmail.id] ||
                                   !(emailDraftCustomText[activeOpenEmail.id] || activeOpenEmail.draftVariants?.[0]?.body)
@@ -1664,6 +1754,7 @@ function ContactsContent() {
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  setReplyAllByEmailId((prev) => ({ ...prev, [latestEmail.id]: false }));
                                   setOpenEmailId(latestEmail.id);
                                   setMobileInfoPref({ contactId: activeContact.id, expanded: false });
                                 }}
@@ -1672,6 +1763,22 @@ function ContactsContent() {
                                 <CornerDownRight className="w-3 h-3" />
                                 <span>Reply</span>
                               </button>
+                              {latestEmail.replyAllCc && latestEmail.replyAllCc.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setReplyAllByEmailId((prev) => ({ ...prev, [latestEmail.id]: true }));
+                                    setOpenEmailId(latestEmail.id);
+                                    setMobileInfoPref({ contactId: activeContact.id, expanded: false });
+                                  }}
+                                  className="inline-flex items-center gap-1 h-[24px] px-2.5 rounded-full text-[11px] font-medium border border-[#e5e7eb] text-[#8b929e] hover:text-[#111215] hover:bg-[#f1f5f9] transition-colors cursor-pointer"
+                                  title={`Reply All (Cc: ${latestEmail.replyAllCc.join(", ")})`}
+                                >
+                                  <ReplyAll className="w-3 h-3" />
+                                  <span>Reply All</span>
+                                </button>
+                              )}
 
                               <span className="text-[11px] text-[#8b929e] font-mono min-w-[36px] text-right whitespace-nowrap">
                                 {latestEmail.date ? `${latestEmail.date} · ` : ""}{latestEmail.time}
@@ -1973,6 +2080,28 @@ function ContactsContent() {
         contact={contactForm.contact}
         onClose={() => setContactForm((f) => ({ ...f, open: false }))}
         onSaved={handleContactSaved}
+      />
+      <SendConfirmModal
+        isOpen={pendingEmailConfirm !== null}
+        channel="gmail"
+        recipient={
+          pendingEmailConfirm
+            ? `${pendingEmailConfirm.email.sender || activeContact?.name || ""} <${pendingEmailConfirm.email.senderEmail || activeContact?.email || ""}>`
+            : ""
+        }
+        toAddress={pendingEmailConfirm?.email.senderEmail || activeContact?.email || ""}
+        initialCc={
+          pendingEmailConfirm && replyAllByEmailId[pendingEmailConfirm.email.id]
+            ? pendingEmailConfirm.email.replyAllCc ?? []
+            : []
+        }
+        replyAllCc={pendingEmailConfirm?.email.replyAllCc ?? []}
+        subject={pendingEmailConfirm?.subject}
+        body={pendingEmailConfirm?.body ?? ""}
+        isSending={Boolean(pendingEmailConfirm && isSendingEmailReply[pendingEmailConfirm.email.id])}
+        onConfirm={(recipients) => void handleConfirmEmailReply("send", recipients)}
+        onSaveDraft={(recipients) => void handleConfirmEmailReply("draft", recipients)}
+        onCancel={() => setPendingEmailConfirm(null)}
       />
     </div>
   );

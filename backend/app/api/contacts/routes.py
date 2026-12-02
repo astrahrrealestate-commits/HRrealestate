@@ -17,12 +17,13 @@ from app.api.deps import get_engine, get_settings_dep
 from app.api.v1.access import require_section
 from app.api.v1.auth import Principal, require_session
 from app.api.v1.session_limits import draft_limit
+from app.context.message_origin import company_own_addresses, reply_all_cc
 from app.context.shown_sender import saved_names, shown_sender_name
 from app.contracts import ActionType, Channel, Direction
 from app.core.logging import get_logger
 from app.core.settings import Settings
-from app.db.enums import ActionStatus
-from app.db.models import ActionRow, Case, CaseLink, ChannelIdentity, MessageRow, Person, UnderstandingRow
+from app.db.enums import ActionStatus, ApprovalStatus
+from app.db.models import ActionRow, Approval, Case, CaseLink, ChannelIdentity, MessageRow, Person, UnderstandingRow
 from app.db.models.ingestion import not_chat_only
 from app.pipeline import enhance
 
@@ -68,6 +69,8 @@ class EnhanceContactDraftResponse(BaseModel):
 
 class GenerateDraftsResponse(BaseModel):
     message_id: str
+    case_id: str | None = None
+    approval_id: str | None = None
     drafts: list[DraftVariantItem]
 
 
@@ -88,8 +91,13 @@ class SendEmailReplyResponse(BaseModel):
 class ContactEmailItemResponse(BaseModel):
     id: str
     threadRef: str | None = None
+    caseId: str | None = None
+    approvalId: str | None = None
     sender: str
     senderEmail: str
+    to: list[str] = Field(default_factory=list)
+    cc: list[str] = Field(default_factory=list)
+    replyAllCc: list[str] = Field(default_factory=list)
     subject: str
     snippet: str
     body: str
@@ -278,6 +286,30 @@ def get_contact_communications(
                 """This message's draft still waiting for approval; never a decided one or another message's."""
                 return next((a for a in candidate_draft_actions if msg_id in (a.context_ref or [])), None)
 
+            case_id_by_msg: dict[UUID, UUID] = {}
+            for m_id, c_id in session.execute(
+                select(CaseLink.message_id, CaseLink.case_id)
+                .where(CaseLink.company_id == company_id, CaseLink.message_id.in_(msg_ids))
+                .order_by(CaseLink.created_at.desc())
+            ).all():
+                case_id_by_msg.setdefault(m_id, c_id)
+
+            approval_id_by_action: dict[UUID, UUID] = {}
+            action_ids = [a.id for a in candidate_draft_actions]
+            if action_ids:
+                for a_id, ap_id in session.execute(
+                    select(Approval.action_id, Approval.id)
+                    .where(
+                        Approval.company_id == company_id,
+                        Approval.action_id.in_(action_ids),
+                        Approval.status == ApprovalStatus.pending,
+                    )
+                    .order_by(Approval.created_at.desc())
+                ).all():
+                    approval_id_by_action.setdefault(a_id, ap_id)
+
+            own_addrs = company_own_addresses(session, company_id)
+
             email_labels = [
                 "Option 1: Direct Confirmation",
                 "Option 2: Clarification / Extra Details",
@@ -317,19 +349,35 @@ def get_contact_communications(
                 msg_body = msg.text or ""
 
                 if msg.channel == Channel.gmail:
-                    email_drafts = (
-                        _action_to_draft_variants(_find_reply_action(msg.id), email_labels)
+                    reply_action = _find_reply_action(msg.id) if msg.direction == Direction.inbound else None
+                    email_drafts = _action_to_draft_variants(reply_action, email_labels)
+                    m_meta = msg.meta if isinstance(msg.meta, dict) else {}
+                    raw_to = m_meta.get("to") if isinstance(m_meta.get("to"), list) else []
+                    to_list = [str(x).strip() for x in raw_to if str(x).strip()]
+                    if not to_list and msg.direction == Direction.inbound and isinstance(m_meta.get("mailbox"), str):
+                        to_list = [m_meta["mailbox"].strip()]
+                    raw_cc = m_meta.get("cc") if isinstance(m_meta.get("cc"), list) else []
+                    cc_list = [str(x).strip() for x in raw_cc if str(x).strip()]
+                    primary_to = (
+                        (msg.sender_identity or "")
                         if msg.direction == Direction.inbound
-                        else []
+                        else (to_list[0] if to_list else "")
                     )
+                    linked_case_id = case_id_by_msg.get(msg.id) or (reply_action.case_id if reply_action else None)
+                    pending_appr_id = approval_id_by_action.get(reply_action.id) if reply_action else None
                     mapped_emails.append(
                         ContactEmailItemResponse(
                             id=str(msg.id),
                             threadRef=msg.thread_ref,
+                            caseId=str(linked_case_id) if linked_case_id else None,
+                            approvalId=str(pending_appr_id) if pending_appr_id else None,
                             sender=shown_sender_name(msg, names.get(msg.id))
                             if msg.direction == Direction.inbound
                             else msg.sender_identity,
                             senderEmail=msg.sender_identity or "",
+                            to=to_list,
+                            cc=cc_list,
+                            replyAllCc=reply_all_cc(to_list, cc_list, primary_to, own_addrs),
                             subject=msg_subj,
                             snippet=msg_body[:120],
                             body=msg_body,
@@ -478,17 +526,75 @@ def generate_email_drafts(
     if _is_uuid(message_id):
         msg_uuid = UUID(message_id)
         company_id = principal.company_id
+        resolved_case_id: UUID | None = None
         variants = [] if payload.guidance else _waiting_variants(engine, company_id, msg_uuid)
         if not variants and _is_incoming(engine, company_id, msg_uuid):
-            case_id = on_demand.ensure_case(engine, settings, company_id, msg_uuid)
-            if case_id is not None:
-                variants = _drafted_variants(engine, settings, company_id, case_id, msg_uuid, payload.guidance)
+            resolved_case_id = on_demand.ensure_case(engine, settings, company_id, msg_uuid)
+            if resolved_case_id is not None:
+                variants = _drafted_variants(engine, settings, company_id, resolved_case_id, msg_uuid, payload.guidance)
         if variants:
-            return GenerateDraftsResponse(message_id=message_id, drafts=_items(variants, labels))
+            with Session(engine) as session:
+                link_case = resolved_case_id or session.scalar(
+                    select(CaseLink.case_id)
+                    .where(CaseLink.company_id == company_id, CaseLink.message_id == msg_uuid)
+                    .order_by(CaseLink.created_at.desc())
+                    .limit(1)
+                )
+                pending_appr = session.scalar(
+                    select(Approval.id)
+                    .join(ActionRow, ActionRow.id == Approval.action_id)
+                    .where(
+                        Approval.company_id == company_id,
+                        Approval.status == ApprovalStatus.pending,
+                        ActionRow.company_id == company_id,
+                        ActionRow.type == ActionType.reply_draft,
+                        ActionRow.context_ref.contains([msg_uuid]),
+                    )
+                    .order_by(Approval.created_at.desc())
+                    .limit(1)
+                )
+            return GenerateDraftsResponse(
+                message_id=message_id,
+                case_id=str(link_case) if link_case else None,
+                approval_id=str(pending_appr) if pending_appr else None,
+                drafts=_items(variants, labels),
+            )
 
     # 4. No usable draft (unlinked message, model error, or only generic drafts): offer none. A canned reply would be
     # exactly the empty acknowledgement Harjot's drafting standard forbids; the screen offers "Draft with Astra".
     return GenerateDraftsResponse(message_id=message_id, drafts=[])
+
+
+@router.post(
+    "/{contact_id}/messages/{message_id}/ensure-case",
+    summary="Resolve or Create Case for a Contact Email",
+    description=(
+        "Returns the case_id linked to a contact email message (creating one if needed) "
+        "so replies go through the sender."
+    ),
+)
+def ensure_email_case(
+    contact_id: str,
+    message_id: str,
+    engine: Annotated[Engine, Depends(get_engine)],
+    settings: Annotated[Settings, Depends(get_settings_dep)],
+    principal: Annotated[Principal, Depends(require_session)],
+) -> dict[str, str | None]:
+    if not _is_uuid(message_id):
+        raise HTTPException(status_code=400, detail="Invalid message ID")
+    msg_uuid = UUID(message_id)
+    company_id = principal.company_id
+    with Session(engine) as session:
+        existing = session.scalar(
+            select(CaseLink.case_id)
+            .where(CaseLink.company_id == company_id, CaseLink.message_id == msg_uuid)
+            .order_by(CaseLink.created_at.desc())
+            .limit(1)
+        )
+        if existing is not None:
+            return {"case_id": str(existing)}
+    ensured = on_demand.ensure_case(engine, settings, company_id, msg_uuid)
+    return {"case_id": str(ensured) if ensured else None}
 
 
 @router.post(

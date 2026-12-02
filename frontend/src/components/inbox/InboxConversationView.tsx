@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Ticket,
   Reply,
+  ReplyAll,
   FileText,
   AlertTriangle,
   Link2,
@@ -108,7 +109,13 @@ export function InboxConversationView({
   const shownThreadRef = useRef(""); // a send can finish after he has opened another thread
   const [localMessages, setLocalMessages] = useState<ThreadMessage[]>([]);
   const [stagedDraftText, setStagedDraftText] = useState("");
-  const [replyingTo, setReplyingTo] = useState<{ id: string; text: string; sender: string } | null>(null);
+  const [replyingTo, setReplyingTo] = useState<{
+    id: string;
+    text: string;
+    sender: string;
+    replyAll?: boolean;
+    replyAllCc?: string[];
+  } | null>(null);
   const timelineEndRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     shownThreadRef.current = thread?.id ?? "";
@@ -1041,7 +1048,47 @@ export function InboxConversationView({
                     )}
                     <ExpandableMessageBody body={msg.body} bodyHtml={msg.bodyHtml} isOwner={false} />
                     {renderAttachments(msg.attachments)}
-                    <TranslationToggle text={msg.body} language={msg.language} cachedEnglish={msg.bodyEnglish} cachedDutch={msg.bodyDutch} />
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div className="flex items-center gap-3 text-[11px] text-[var(--ink-3)]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReplyingTo({
+                              id: msg.id,
+                              text: msg.body?.replace(/^["']|["']$/g, "").slice(0, 80) || "",
+                              sender: msg.senderName || thread.senderName || "Sender",
+                              replyAll: false,
+                              replyAllCc: msg.replyAllCc,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 hover:text-[var(--ink)] transition-colors cursor-pointer"
+                          title="Reply to sender"
+                        >
+                          <Reply className="w-3 h-3" />
+                          <span>Reply</span>
+                        </button>
+                        {msg.replyAllCc && msg.replyAllCc.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setReplyingTo({
+                                id: msg.id,
+                                text: msg.body?.replace(/^["']|["']$/g, "").slice(0, 80) || "",
+                                sender: msg.senderName || thread.senderName || "Sender",
+                                replyAll: true,
+                                replyAllCc: msg.replyAllCc,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 hover:text-[var(--ink)] transition-colors cursor-pointer"
+                            title={`Reply All (Cc: ${msg.replyAllCc.join(", ")})`}
+                          >
+                            <ReplyAll className="w-3 h-3" />
+                            <span>Reply All ({msg.replyAllCc.length})</span>
+                          </button>
+                        )}
+                      </div>
+                      <TranslationToggle text={msg.body} language={msg.language} cachedEnglish={msg.bodyEnglish} cachedDutch={msg.bodyDutch} />
+                    </div>
                   </div>
                 </article>
               ) : isOwner ? (
@@ -1181,6 +1228,17 @@ export function InboxConversationView({
         recipientEmail={thread.senderContact?.includes("@") ? thread.senderContact : undefined}
         subject={thread.subject}
         externalThreadId={thread.externalThreadId}
+        replyAllCc={
+          replyingTo?.replyAllCc ??
+          ([...localMessages]
+            .reverse()
+            .find((m) => m.channel === "gmail" && m.sender !== "owner" && (m.replyAllCc?.length ?? 0) > 0)?.replyAllCc ||
+            [...localMessages]
+              .reverse()
+              .find((m) => m.channel === "gmail" && (m.replyAllCc?.length ?? 0) > 0)?.replyAllCc ||
+            [])
+        }
+        initialReplyAll={Boolean(replyingTo?.replyAll)}
         isReply={Boolean(replyingTo || (thread.messages && thread.messages.length > 0))}
         replyingTo={replyingTo}
         onClearReplyingTo={() => setReplyingTo(null)}

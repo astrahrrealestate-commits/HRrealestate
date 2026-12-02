@@ -25,6 +25,7 @@ export interface ThreadMessage {
   subject?: string;
   to?: string[];
   cc?: string[];
+  replyAllCc?: string[];
   replyTo?: {
     id?: string;
     sender?: string;

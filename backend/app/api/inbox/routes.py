@@ -53,7 +53,7 @@ from app.channels.gmail.html_sanitize import (
     normalize_message_whitespace,
     sanitize_email_html,
 )
-from app.context.message_origin import is_from_owner
+from app.context.message_origin import is_from_owner, reply_all_cc
 from app.context.sender_label import UNASSIGNED_UNIT, organisation_of, unit_display
 from app.context.shown_sender import sender_person_ids, shown_sender_name
 from app.context.thread_state import (
@@ -585,6 +585,12 @@ def _assemble_thread(
         if not to_list and m_is_incoming and isinstance(m_meta.get("mailbox"), str):
             to_list = [m_meta["mailbox"]]
         cc_list = m_meta.get("cc") if isinstance(m_meta.get("cc"), list) else []
+        primary_to = m_sender_contact if m_is_incoming else (to_list[0] if to_list else None)
+        msg_reply_all_cc = (
+            reply_all_cc(to_list, cc_list, primary_to, msg_batch.own_addresses)
+            if m.channel == Channel.gmail
+            else []
+        )
         msgs_data.append(
             {
                 "id": str(m.id),
@@ -602,6 +608,7 @@ def _assemble_thread(
                 "subject": m_meta.get("subject", "Communication"),
                 "to": to_list,
                 "cc": cc_list,
+                "replyAllCc": msg_reply_all_cc,
             }
         )
 
@@ -641,6 +648,7 @@ def _assemble_thread(
                     }
                 elif act_payload.get("reply_to"):
                     reply_to_info = act_payload.get("reply_to")
+                sent_cc = [str(x) for x in (act_payload.get("cc") or []) if str(x).strip()]
                 msgs_data.append(
                     {
                         "id": str(s.id),
@@ -655,7 +663,12 @@ def _assemble_thread(
                         "channel": s.channel.value if s.channel else "whatsapp",
                         "subject": act_payload.get("subject") or "Reply",
                         "to": [s.target] if s.target else [],
-                        "cc": [],
+                        "cc": sent_cc,
+                        "replyAllCc": reply_all_cc(
+                            [s.target] if s.target else [], sent_cc, s.target, msg_batch.own_addresses
+                        )
+                        if s.channel is Channel.gmail
+                        else [],
                         "replyTo": reply_to_info,
                     }
                 )
@@ -1030,6 +1043,8 @@ class CreateGmailDraftRequest(BaseModel):
     to_email: str
     subject: str
     body: str
+    cc: list[str] = Field(default_factory=list)
+    bcc: list[str] = Field(default_factory=list)
     thread_id: str | None = None
     case_id: str | None = None
 
@@ -1085,7 +1100,14 @@ def create_gmail_draft(
     sub = req.subject
     if in_reply_to and not sub.lower().startswith("re:"):
         sub = f"Re: {sub}"
-    query = urllib.parse.urlencode({"view": "cm", "fs": "1", "to": req.to_email, "su": sub, "body": req.body})
+    params: dict[str, str] = {"view": "cm", "fs": "1", "to": req.to_email, "su": sub, "body": req.body}
+    cc_clean = [a.strip() for a in req.cc if a and a.strip()]
+    bcc_clean = [a.strip() for a in req.bcc if a and a.strip()]
+    if cc_clean:
+        params["cc"] = ",".join(cc_clean)
+    if bcc_clean:
+        params["bcc"] = ",".join(bcc_clean)
+    query = urllib.parse.urlencode(params)
     return {
         "ok": True,
         "threaded": False,

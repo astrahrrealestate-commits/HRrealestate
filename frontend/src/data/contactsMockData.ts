@@ -24,8 +24,13 @@ export interface AIDraftVariant {
 export interface ContactEmailItem {
   id: string;
   threadRef?: string;
+  caseId?: string | null;
+  approvalId?: string | null;
   sender: string;
   senderEmail: string;
+  to?: string[];
+  cc?: string[];
+  replyAllCc?: string[];
   subject: string;
   snippet: string;
   body: string;

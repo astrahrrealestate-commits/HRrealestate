@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addressIn, dialogRecipients } from "./emailRecipients";
+import { addressIn, computeReplyAllCc, dialogRecipients } from "./emailRecipients";
 
 describe("addressIn", () => {
   it("takes a bare address or the one in trailing brackets", () => {
@@ -39,5 +39,18 @@ describe("dialogRecipients", () => {
     { typed: null, cc: "x@@y" },
   ])("refuses $typed / $cc", ({ typed, cc }) => {
     expect(dialogRecipients({ prefilled, typed, cc, bcc: "" }).error).toBeTruthy();
+  });
+});
+
+describe("computeReplyAllCc", () => {
+  it("keeps other To and Cc addresses while excluding primaryTo, duplicates, and own/plus-tagged mailboxes", () => {
+    expect(
+      computeReplyAllCc({
+        to: ["owner@hrrealestate.nl", "owner+inbox@hrrealestate.nl", "partner@bank.nl"],
+        cc: ["Notary <notary@office.nl>", "PARTNER@bank.nl", "tenant@example.nl"],
+        primaryTo: "Tenant <tenant@example.nl>",
+        ownEmails: ["owner@hrrealestate.nl"],
+      })
+    ).toEqual(["partner@bank.nl", "notary@office.nl"]);
   });
 });

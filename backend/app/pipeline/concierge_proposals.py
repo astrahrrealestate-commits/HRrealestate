@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import Engine, inspect, select
 from sqlalchemy.orm import Session
 
 from app.contracts import ActionType, Category, Channel, Direction, PlanStep, ReplyDraftPayload, Urgency
@@ -62,7 +62,7 @@ _STEERING_RE = re.compile(
     r"(?:\b(?:redraft|re-?draft|rewrite|rephrase|reword|shorten|shorter|longer|firmer|softer|friendlier|"
     r"formal|translate|dutch|nederlands|english|add|include|mention|remove|change|update|adjust|improve|"
     r"better|toevoegen|opnemen|korter|zakelijker|vriendelijker|vertalen|aanpassen|"
-    r"cc|with|saying|tell|confirm|decline|explain|ask)\b|:\s+\S)",
+    r"with|saying|tell|confirm|decline|explain|ask)\b|:\s+\S)",
     re.IGNORECASE,
 )
 EXISTING_DRAFT_PROMPT = (
@@ -220,7 +220,9 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
             c_action, c_approval_id = compose_row
             c_variants = tuple(str(v) for v in ((c_action.payload or {}).get("body_variants") or ()))
             c_version = c_action.draft_version
+            cc_addrs, bcc_addrs, reply_all, _ = _owner_copy_instructions(ctx.question or "")
             if not _has_steering_instruction(ctx.question):
+                _apply_copy_hints(ctx.engine, ctx.company_id, [c_approval_id], cc_addrs, bcc_addrs, reply_all)
                 views = draft_views(c_variants, "")
                 data = _data(step, [c_approval_id], c_version, views, guidance_for(ctx.question))
                 return StepResult(
@@ -238,6 +240,7 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
                 instruction=ctx.question or "",
             )
             if enh.ok and enh.approval_id is not None:
+                _apply_copy_hints(ctx.engine, ctx.company_id, [enh.approval_id], cc_addrs, bcc_addrs, reply_all)
                 views = draft_views(enh.variants, "")
                 guidance = guidance_for(ctx.question)
                 data = _data(step, [enh.approval_id], enh.draft_version, views, guidance)
@@ -280,7 +283,14 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
                 )
                 return StepResult(step.intent, True, summary, data, "approvals")
 
+    cc_addrs, bcc_addrs, reply_all, _ = _owner_copy_instructions(ctx.question or "")
     guidance = guidance_for(ctx.question)  # the owner's own message; the plan's text is model output and ignored
+
+    def _finish_reply(res: StepResult) -> StepResult:
+        if res.ok and res.data and res.data.get("approval_ids"):
+            _apply_copy_hints(ctx.engine, ctx.company_id, res.data["approval_ids"], cc_addrs, bcc_addrs, reply_all)
+        return res
+
     if ctx.turn_id is not None:
         with Session(ctx.engine) as session:
             state = redraft.message_state(session, ctx.company_id, message_id, ctx.now)
@@ -288,7 +298,7 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
             views = draft_views(state.current, _source(ctx, message_id))
             data = _data(step, [state.pending], None, views, guidance)
             summary = drafted_summary(EXISTING_DRAFT_PROMPT, views, details_removed=False)
-            return StepResult(step.intent, True, summary, data, "approvals")
+            return _finish_reply(StepResult(step.intent, True, summary, data, "approvals"))
         if (
             _has_steering_instruction(ctx.question)
             and ctx.settings.llm_model != "fake"
@@ -308,10 +318,10 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
                 data = _data(step, [enh.approval_id], enh.draft_version, views, guidance)
                 data["sources_used"] = list(enh.sources_used)
                 summary = drafted_summary(REDRAFTED, views, details_removed=guidance.redacted)
-                return StepResult(step.intent, True, summary, data, "approvals")
+                return _finish_reply(StepResult(step.intent, True, summary, data, "approvals"))
         if (redrafted := _redraft(ctx, step, message_id, guidance)) is not None:
-            return redrafted
-    return _first_draft(ctx, step, message_id, guidance)
+            return _finish_reply(redrafted)
+    return _finish_reply(_first_draft(ctx, step, message_id, guidance))
 
 
 def _first_draft(ctx: Ctx, step: PlanStep, message_id: UUID, guidance: Guidance) -> StepResult:
@@ -516,10 +526,75 @@ _COMPOSE_FILLER = frozenset(
         "pls",
         "astra",
         "at",
+        "cc",
+        "bcc",
     }
 )
 _EMAIL_TOKEN_RE = re.compile(r"\S+@\S+")
 _VALID_EMAIL_RE = re.compile(r"^[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;]+$")
+_COPY_SEGMENT_RE = re.compile(
+    r"\b(?P<kind>bcc|cc)\b\s*[:=]?\s*(?P<addrs>(?:[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;]+(?:\s*(?:,|and|&)\s*)?)+)",
+    re.IGNORECASE,
+)
+_REPLY_ALL_RE = re.compile(r"\b(?:reply[\s-]+all|allen\s+beantwoorden|beantwoord\s+allen)\b", re.IGNORECASE)
+
+
+def _owner_copy_instructions(words: str) -> tuple[list[str], list[str], bool, str]:
+    """Extract explicit Cc/Bcc email addresses and Reply-All intent from the owner's own prompt."""
+    from email.utils import parseaddr
+
+    cc_seen: dict[str, str] = {}
+    bcc_seen: dict[str, str] = {}
+    for m in _COPY_SEGMENT_RE.finditer(words or ""):
+        bucket = bcc_seen if m.group("kind").lower() == "bcc" else cc_seen
+        for raw in _EMAIL_TOKEN_RE.findall(m.group("addrs")):
+            _, addr = parseaddr(raw.strip(".,;:!?()[]<>"))
+            addr = addr.strip()
+            if _VALID_EMAIL_RE.fullmatch(addr):
+                bucket.setdefault(addr.lower(), addr)
+    stripped = _COPY_SEGMENT_RE.sub(" ", words or "")
+    return list(cc_seen.values()), list(bcc_seen.values()), bool(_REPLY_ALL_RE.search(words or "")), stripped
+
+
+def _apply_copy_hints(
+    engine: Engine,
+    company_id: UUID,
+    approval_ids: Sequence[UUID | str],
+    cc_addrs: Sequence[str],
+    bcc_addrs: Sequence[str],
+    reply_all: bool,
+) -> None:
+    """Attach owner-requested suggested_cc/suggested_bcc/suggested_reply_all to pending ActionRow payloads."""
+    if not (cc_addrs or bcc_addrs or reply_all) or not approval_ids:
+        return
+    uuids: list[UUID] = []
+    for raw in approval_ids:
+        try:
+            uuids.append(raw if isinstance(raw, UUID) else UUID(str(raw)))
+        except (ValueError, TypeError):
+            continue
+    if not uuids or not inspect(engine).has_table("actions"):
+        return
+    with Session(engine) as session, session.begin():
+        rows = session.scalars(
+            select(ActionRow)
+            .join(Approval, Approval.action_id == ActionRow.id)
+            .where(
+                Approval.company_id == company_id,
+                Approval.id.in_(uuids),
+                ActionRow.company_id == company_id,
+                ActionRow.type == ActionType.reply_draft,
+            )
+        ).all()
+        for act in rows:
+            payload = dict(act.payload or {})
+            if cc_addrs:
+                payload["suggested_cc"] = list(cc_addrs)
+            if bcc_addrs:
+                payload["suggested_bcc"] = list(bcc_addrs)
+            if reply_all:
+                payload["suggested_reply_all"] = True
+            act.payload = payload
 
 
 def _extract_owner_email(words: str) -> str | None:
@@ -648,20 +723,26 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
     if not words:
         return failed(step, NEED_DETAIL)
     prev_turns = _owner_turns(ctx)
+    cc_addrs, bcc_addrs, _, words_no_copies = _owner_copy_instructions(words)
     guidance = guidance_for(words)
     with Session(ctx.engine) as session, session.begin():
-        person = _named_contact(session, ctx.company_id, words)
-        typed_email = _extract_owner_email(words) if person is None else None
+        person = _named_contact(session, ctx.company_id, words_no_copies)
+        typed_email = _extract_owner_email(words_no_copies) if person is None else None
         if person is None and typed_email is None:
             for prev in prev_turns:
-                person = _named_contact(session, ctx.company_id, prev)
+                p_cc, p_bcc, _, prev_no_copies = _owner_copy_instructions(prev)
+                if not cc_addrs and p_cc:
+                    cc_addrs = p_cc
+                if not bcc_addrs and p_bcc:
+                    bcc_addrs = p_bcc
+                person = _named_contact(session, ctx.company_id, prev_no_copies)
                 if person is not None:
                     break
-                typed_email = _extract_owner_email(prev)
+                typed_email = _extract_owner_email(prev_no_copies)
                 if typed_email is not None:
                     break
         if person is None and typed_email is None:
-            unclassified = _named_contact(session, ctx.company_id, words, allow_other=True)
+            unclassified = _named_contact(session, ctx.company_id, words_no_copies, allow_other=True)
             if unclassified is None:
                 for prev in prev_turns:
                     unclassified = _named_contact(session, ctx.company_id, prev, allow_other=True)
@@ -675,10 +756,11 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
                 )
             return _ask(step, "Who should this email go to? Name one saved contact, with their full name.")
         if person is not None:
-            topic = _extract_compose_topic(words, person.display_name)
+            topic = _extract_compose_topic(words_no_copies, person.display_name)
             if len(topic) < 2:
                 for prev in prev_turns:
-                    candidate = _extract_compose_topic(prev, person.display_name)
+                    _, _, _, prev_no_copies = _owner_copy_instructions(prev)
+                    candidate = _extract_compose_topic(prev_no_copies, person.display_name)
                     if len(candidate) >= 2:
                         topic = candidate
                         guidance = guidance_for(prev)
@@ -721,10 +803,11 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
             compose_to: str | None = email_addr
             suggested_to: str | None = None
         elif typed_email is not None:
-            topic = _extract_compose_topic(words, "")
+            topic = _extract_compose_topic(words_no_copies, "")
             if len(topic) < 2:
                 for prev in prev_turns:
-                    candidate = _extract_compose_topic(prev, "")
+                    _, _, _, prev_no_copies = _owner_copy_instructions(prev)
+                    candidate = _extract_compose_topic(prev_no_copies, "")
                     if len(candidate) >= 2:
                         topic = candidate
                         guidance = guidance_for(prev)
@@ -764,6 +847,13 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
         }
         if suggested_to is not None:
             action_payload["suggested_to"] = suggested_to
+        primary_lower = (compose_to or suggested_to or "").strip().lower()
+        clean_cc = [a for a in cc_addrs if a.lower() != primary_lower]
+        clean_bcc = [a for a in bcc_addrs if a.lower() != primary_lower]
+        if clean_cc:
+            action_payload["suggested_cc"] = clean_cc
+        if clean_bcc:
+            action_payload["suggested_bcc"] = clean_bcc
         action = ActionRow(
             company_id=ctx.company_id,
             case_id=case_id,

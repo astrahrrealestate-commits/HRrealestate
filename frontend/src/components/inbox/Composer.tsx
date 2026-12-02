@@ -2,7 +2,7 @@
 
 import type { SendRecipients } from "@/lib/emailRecipients";
 import React, { useState, useEffect, useRef } from "react";
-import { Check, RotateCcw, Send, ArrowRight, ChevronDown, SlidersHorizontal, MessageSquare, Mail, Maximize2, X, ExternalLink, Loader2, UserCheck, Mic, MicOff, Languages, Sparkles, Paperclip, FileText } from "lucide-react";
+import { Check, RotateCcw, Send, ArrowRight, ChevronDown, SlidersHorizontal, MessageSquare, Mail, Maximize2, X, ExternalLink, Loader2, UserCheck, Mic, MicOff, Languages, Sparkles, Paperclip, FileText, ReplyAll } from "lucide-react";
 import Link from "next/link";
 import { AstraIcon } from "@/components/ui/AstraBrand";
 import { FlagUK, FlagNL } from "@/components/ui/FlagIcons";
@@ -66,6 +66,8 @@ export interface ComposerProps {
   recipientEmail?: string;
   subject?: string;
   externalThreadId?: string;
+  replyAllCc?: string[];
+  initialReplyAll?: boolean;
   isReply?: boolean;
   replyingTo?: { id: string; text: string; sender: string } | null;
   onClearReplyingTo?: () => void;
@@ -101,6 +103,8 @@ export function Composer({
   recipientEmail,
   subject,
   externalThreadId,
+  replyAllCc = [],
+  initialReplyAll = false,
   isReply = true,
   replyingTo = null,
   onClearReplyingTo,
@@ -157,6 +161,7 @@ export function Composer({
   const enhanceAbortRef = useRef<AbortController | null>(null);
   const [isPersonaModalOpen, setIsPersonaModalOpen] = useState(false);
   const [mobileOpenPopover, setMobileOpenPopover] = useState<"commitments" | "sources" | null>(null);
+  const [replyAllSelected, setReplyAllSelected] = useState(Boolean(initialReplyAll));
   const desktopTextareaRef = useRef<HTMLTextAreaElement>(null);
   const mobileExpandedTextareaRef = useRef<HTMLTextAreaElement>(null);
   const collapsedTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -183,6 +188,10 @@ export function Composer({
   useEffect(() => {
     threadKeyRef.current = key;
   }, [key]);
+
+  useEffect(() => {
+    setReplyAllSelected(Boolean(initialReplyAll));
+  }, [key, initialReplyAll]);
 
   useEffect(() => {
     isEditingFullRef.current = isEditingFull;
@@ -709,6 +718,7 @@ export function Composer({
         to_email: effectiveEmail,
         subject: subjectToSend,
         body: textToSend,
+        cc: replyAllSelected && replyAllCc.length > 0 ? replyAllCc : undefined,
         thread_id: externalThreadId,
         case_id: threadKey,
       });
@@ -1885,6 +1895,22 @@ export function Composer({
                   <span>{isUploadingAttachment ? "Uploading…" : "Attach"}</span>
                 </button>
               )}
+              {activeChannel === "gmail" && replyAllCc.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setReplyAllSelected((prev) => !prev)}
+                  className={cn(
+                    "text-[11px] font-semibold px-2 py-1 rounded-lg transition-colors cursor-pointer flex items-center gap-1 select-none border",
+                    replyAllSelected
+                      ? "bg-[var(--ink)] text-[var(--pane)] border-[var(--ink)]"
+                      : "bg-transparent text-[var(--ink-2)] border-transparent hover:text-[var(--ink)] hover:bg-[var(--selected)]/70"
+                  )}
+                  title={`Include Cc: ${replyAllCc.join(", ")}`}
+                >
+                  <ReplyAll className="w-3 h-3" />
+                  <span>{replyAllSelected ? `Reply All (${replyAllCc.length})` : `Reply All (+${replyAllCc.length})`}</span>
+                </button>
+              )}
             </div>
 
             {/* Right floating actions */}
@@ -2074,6 +2100,8 @@ export function Composer({
             : recipientEmail || recipientPhone
         }
         toAddress={recipientEmail ?? ""}
+        initialCc={replyAllSelected ? replyAllCc : undefined}
+        replyAllCc={activeChannel === "gmail" ? replyAllCc : undefined}
         subject={subject}
         body={pendingConfirm?.text ?? ""}
         attachmentCount={pendingConfirm?.attachmentIds.length ?? 0}

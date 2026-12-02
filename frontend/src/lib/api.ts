@@ -458,6 +458,8 @@ export async function createGmailDraft(payload: {
   to_email: string;
   subject: string;
   body: string;
+  cc?: string[];
+  bcc?: string[];
   thread_id?: string;
   case_id?: string;
 }): Promise<{ ok: boolean; web_url: string; threaded?: boolean; draft_id?: string; thread_id?: string }> {
@@ -487,10 +489,12 @@ export async function createGmailDraft(payload: {
     payload.subject.toLowerCase().startsWith("re:") ? payload.subject : `Re: ${payload.subject}`
   );
   const encodedBody = encodeURIComponent(payload.body);
+  const ccParam = payload.cc && payload.cc.length > 0 ? `&cc=${encodeURIComponent(payload.cc.join(","))}` : "";
+  const bccParam = payload.bcc && payload.bcc.length > 0 ? `&bcc=${encodeURIComponent(payload.bcc.join(","))}` : "";
   return {
     ok: false,
     threaded: false,
-    web_url: `https://mail.google.com/mail/?view=cm&fs=1&to=${encodedTo}&su=${encodedSu}&body=${encodedBody}`,
+    web_url: `https://mail.google.com/mail/?view=cm&fs=1&to=${encodedTo}${ccParam}${bccParam}&su=${encodedSu}&body=${encodedBody}`,
   };
 }
 
@@ -1073,6 +1077,9 @@ export interface AssistantCard {
   email?: string | null;
   leaseStart?: string | null;
   leaseEnd?: string | null;
+  defaultCc?: string[];
+  defaultBcc?: string[];
+  replyAllCc?: string[];
 }
 
 export interface PreviewCardData {
@@ -1107,6 +1114,9 @@ export interface PreviewCardData {
   email?: string | null;
   leaseStart?: string | null;
   leaseEnd?: string | null;
+  defaultCc?: string[];
+  defaultBcc?: string[];
+  replyAllCc?: string[];
 }
 
 export interface AskAgentAction {
@@ -1866,11 +1876,17 @@ export interface DraftVariant {
   body: string;
 }
 
-export async function generateEmailDrafts(
+export interface GenerateEmailDraftsResult {
+  drafts: DraftVariant[];
+  case_id?: string | null;
+  approval_id?: string | null;
+}
+
+export async function generateEmailDraftsWithMeta(
   contactId: string,
   messageId: string,
   guidance?: string
-): Promise<DraftVariant[] | null> {
+): Promise<GenerateEmailDraftsResult | null> {
   try {
     const res = await apiFetch(
       `${BACKEND_BASE_URL}/api/contacts/${encodeURIComponent(contactId)}/messages/${encodeURIComponent(messageId)}/generate-drafts`,
@@ -1883,10 +1899,46 @@ export async function generateEmailDrafts(
     );
     if (res.ok) {
       const data = await res.json();
-      return data.drafts || null;
+      return {
+        drafts: data.drafts || [],
+        case_id: data.case_id ?? null,
+        approval_id: data.approval_id ?? null,
+      };
     }
   } catch {
     // Graceful offline fallback
+  }
+  return null;
+}
+
+export async function generateEmailDrafts(
+  contactId: string,
+  messageId: string,
+  guidance?: string
+): Promise<DraftVariant[] | null> {
+  const res = await generateEmailDraftsWithMeta(contactId, messageId, guidance);
+  return res && res.drafts.length > 0 ? res.drafts : null;
+}
+
+export async function ensureContactEmailCase(
+  contactId: string,
+  messageId: string
+): Promise<string | null> {
+  try {
+    const res = await apiFetch(
+      `${BACKEND_BASE_URL}/api/contacts/${encodeURIComponent(contactId)}/messages/${encodeURIComponent(messageId)}/ensure-case`,
+      {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(10000),
+      }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      return data.case_id ?? null;
+    }
+  } catch {
+    // offline fallback
   }
   return null;
 }
