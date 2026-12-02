@@ -104,6 +104,7 @@ from app.pipeline.page_facts import facts_text, resolve_page_facts
 from app.pipeline.rag import search_hybrid
 from app.superagent.chat import chat_answer
 from app.superagent.research import ResearchResult, run_research
+from app.superagent.source_links import with_links
 from app.superagent.source_trust import with_trust
 from app.superagent.turn import make_researcher
 from app.tools.query_agent.agent import sanitize_rows_for_display
@@ -335,6 +336,52 @@ def _step_sources(results: Sequence[StepResult]) -> list[Source]:
             if source not in found:
                 found.append(source)
     return found
+
+
+def _focus_case_sources(engine: Engine, company_id: UUID, case_id: str | UUID | None) -> list[Source]:
+    parsed_cid = case_id if isinstance(case_id, UUID) else _parse_uuid(case_id)
+    if parsed_cid is None:
+        return []
+    with Session(engine) as session:
+        row = session.execute(
+            select(MessageRow.id, MessageRow.sent_at)
+            .join(CaseLink, CaseLink.message_id == MessageRow.id)
+            .where(
+                CaseLink.company_id == company_id,
+                CaseLink.case_id == parsed_cid,
+                MessageRow.company_id == company_id,
+            )
+            .order_by(MessageRow.sent_at.desc(), MessageRow.id.desc())
+            .limit(1)
+        ).first()
+    if row is None:
+        return []
+    msg_id, sent_at = row
+    label = f"Open thread ({sent_at.date().isoformat()})" if sent_at else "Open thread"
+    return list(with_links(engine, company_id, [Source(kind="message", ref=str(msg_id), label=label)]))
+
+
+def _focus_case_sources(engine: Engine, company_id: UUID, case_id: str | UUID | None) -> list[Source]:
+    parsed_cid = case_id if isinstance(case_id, UUID) else _parse_uuid(case_id)
+    if parsed_cid is None:
+        return []
+    with Session(engine) as session:
+        row = session.execute(
+            select(MessageRow.id, MessageRow.sent_at)
+            .join(CaseLink, CaseLink.message_id == MessageRow.id)
+            .where(
+                CaseLink.company_id == company_id,
+                CaseLink.case_id == parsed_cid,
+                MessageRow.company_id == company_id,
+            )
+            .order_by(MessageRow.sent_at.desc(), MessageRow.id.desc())
+            .limit(1)
+        ).first()
+    if row is None:
+        return []
+    msg_id, sent_at = row
+    label = f"Open thread ({sent_at.date().isoformat()})" if sent_at else "Open thread"
+    return list(with_links(engine, company_id, [Source(kind="message", ref=str(msg_id), label=label)]))
 
 
 def _entities(engine: Engine, company_id: UUID, question: str) -> Entities:
@@ -2407,6 +2454,21 @@ def ask_agent(
     )
     research_steps: tuple[str, ...] = ()
     sources = _step_sources(results)
+    if not sources:
+        for r in results:
+            if r.ok and r.intent in (Intent.draft_reply, Intent.show_drafts, Intent.compose_mail):
+                cid = (r.data or {}).get("case_id")
+                for src in _focus_case_sources(engine, company_id, cid):
+                    if src not in sources:
+                        sources.append(src)
+    if sources:
+        sources = list(with_links(engine, company_id, sources))
+    elif focus_cid is not None and page_facts_text:
+        sources = _focus_case_sources(engine, company_id, focus_cid)
+    if sources:
+        sources = list(with_links(engine, company_id, sources))
+    elif focus_cid is not None and page_facts_text:
+        sources = _focus_case_sources(engine, company_id, focus_cid)
     is_only_open_view = bool(results) and all(r.intent == Intent.open_view for r in results)
     is_nav_command = q_low.startswith(("open ", "go to ", "navigate "))
     needs_view_prose = (
