@@ -7,8 +7,11 @@ approve/dispatch actions and its edits belong in BRIXX. Units and people are res
 `brixx_ref`, so only what the mapper already knows is named; anything else is an empty string, never a guess.
 """
 
+import copy
 import html
 import re
+import threading
+import time
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -25,6 +28,9 @@ TICKET, TICKET_PK = "tst_ticket", "tst_ticketid"
 TICKET_TYPE, TICKET_TYPE_PK = "typ_tickettype", "typ_tickettypeid"
 LOCATION, LOCATION_PK = "tst_ticket_locatie", "tst_ticket_locatieid"
 PREFIX = "brixx-"
+OPEN_TICKETS_SECONDS = 15.0  # tickets change when BRIXX syncs; the dashboard calls share one read for this long
+_open_cache: dict[UUID, tuple[float, list[dict[str, Any]]]] = {}
+_open_lock = threading.Lock()
 _DONE = ("AFGEHANDELD", "GESLOTEN", "AFGEROND", "GEANNULEERD")
 
 
@@ -108,6 +114,22 @@ def brixx_tickets(
         )
         for row in rows
     ]
+
+
+def open_brixx_tickets(session: Session, company_id: UUID) -> list[dict[str, Any]]:
+    """The open tickets as the dashboard reads them (no contacts), shared by every dashboard call of the company for a
+    few seconds: pulse, attention, categories and properties each used to rebuild the whole list on their own. A copy
+    is returned, so a caller can change its list without the next caller seeing it."""
+    now = time.monotonic()
+    with _open_lock:
+        hit = _open_cache.get(company_id)
+        if hit is not None and now - hit[0] < OPEN_TICKETS_SECONDS:
+            return copy.deepcopy(hit[1])
+    found = brixx_tickets(session, company_id, open_only=True, contacts=False)
+    if OPEN_TICKETS_SECONDS > 0:
+        with _open_lock:
+            _open_cache[company_id] = (now, found)
+    return copy.deepcopy(found)
 
 
 def _ticket(

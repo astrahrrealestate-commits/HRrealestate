@@ -25,6 +25,7 @@ from app.llm.agents.proposer import proposer_prompt, proposer_spec
 from app.llm.calls import CallContext, run_agent
 from app.llm.embeddings import TextEmbedder, build_embedder
 from app.pipeline import case_repo
+from app.pipeline.draft_claims import clean_variants
 from app.pipeline.draft_quality import usable_variants
 from app.pipeline.draft_scope import wants_draft
 from app.pipeline.propose_load import Loaded, load, with_defaults
@@ -39,11 +40,26 @@ __all__ = [
 
 log = get_logger(__name__)
 FALLBACK_RATIONALE = "Proposer failed"  # the "could not draft" notice; callers tell it apart from a real draft
-NO_USABLE_DRAFT = "No usable draft: the drafts for this message only acknowledged it. Draft the reply with Astra."
+NO_USABLE_DRAFT = (
+    "No usable draft: the drafts for this message only acknowledged it, or claimed something that did not happen "
+    "(an attachment, a received payment, a changed detail). Draft the reply with Astra."
+)
 QUALITY_FEEDBACK = (
     "Every variant only thanked the sender, confirmed receipt or promised to come back. Answer the message on "
     "substance from the data; ask only for what the data, the attachments and the law do not settle."
 )
+
+
+CLAIMS_FEEDBACK = {
+    "attachment": "said files are attached or enclosed (a reply carries no attachments)",
+    "payment": "said a payment was received or verified (no payment is verified here; ask for proof instead)",
+    "details": "said an address or other detail was changed (nothing here changes it; ask what should change)",
+}
+
+
+def _claims_feedback(kinds: list[str]) -> str:
+    said = "; ".join(CLAIMS_FEEDBACK[k] for k in kinds)
+    return f"An earlier variant {said}. Remove that claim: state only what the data shows, and ask for what is missing."
 
 
 NO_REPLY_RATIONALE = "No reply drafted"  # app.outcomes.draft_report counts it with the generic ones
@@ -77,12 +93,16 @@ def _run_proposer(engine: Engine, settings: Settings, loaded: Loaded) -> list[Ac
     return [_trusted(a, loaded) for a in result.output.actions]
 
 
-def _keep_usable(actions: list[Action]) -> list[Action] | None:
-    """Generic variants dropped; None when a reply is left with fewer than two (it must be redrafted)."""
+def _keep_usable(actions: list[Action], ledger: str = "", claims: list[str] | None = None) -> list[Action] | None:
+    """Generic variants and variants claiming something that did not happen dropped (their claim kinds are added to
+    `claims`); None when a reply is left with fewer than two (it must be redrafted)."""
     out: list[Action] = []
     for a in actions:
         if isinstance(a.payload, ReplyDraftPayload):
-            good = usable_variants(a.payload.body_variants)
+            honest, kinds = clean_variants(a.payload.body_variants, ledger)
+            if claims is not None:
+                claims.extend(k for k in kinds if k not in claims)
+            good = usable_variants(honest)
             if len(good) < 2:
                 return None
             a = a.model_copy(update={"payload": a.payload.model_copy(update={"body_variants": good})})
@@ -94,9 +114,11 @@ def _has_reply(actions: list[Action]) -> bool:
     return any(a.type is ActionType.reply_draft for a in actions)
 
 
-def _acceptable(actions: list[Action], needs_reply: bool) -> list[Action] | None:
-    """The usable proposal; None when a reply is generic, or missing although the message needs one."""
-    kept = _keep_usable(actions)
+def _acceptable(
+    actions: list[Action], needs_reply: bool, ledger: str = "", claims: list[str] | None = None
+) -> list[Action] | None:
+    """The usable proposal; None when a reply is generic or untrue, or missing although the message needs one."""
+    kept = _keep_usable(actions, ledger, claims)
     return None if kept is None or (needs_reply and not _has_reply(kept)) else kept
 
 
@@ -135,18 +157,20 @@ def _without_reply(loaded: Loaded, first: list[Action], retry: list[Action]) -> 
     return [*sorted(others, key=_rank)[:3], _notice(loaded.ctx.case_id, text, why)]
 
 
-def _optional(actions: list[Action]) -> list[Action]:
+def _optional(actions: list[Action], ledger: str = "") -> list[Action]:
     """A draft nobody asked for: a real reply is kept with its proposal, otherwise only an escalation. No retry and no
     notice, so thanks and FYI mail never turns into a card that says no draft could be made."""
-    kept = _keep_usable(actions)
+    kept = _keep_usable(actions, ledger)
     if kept is not None and _has_reply(kept):
         return kept
     return [a for a in actions if a.type is ActionType.escalate][:1]
 
 
-def _retried(engine: Engine, settings: Settings, loaded: Loaded, first: list[Action]) -> list[Action]:
+def _retried(
+    engine: Engine, settings: Settings, loaded: Loaded, first: list[Action], claims: list[str]
+) -> list[Action]:
     """One more attempt, told what was wrong with the first."""
-    feedback = QUALITY_FEEDBACK if _has_reply(first) else NO_REPLY_FEEDBACK
+    feedback = NO_REPLY_FEEDBACK if not _has_reply(first) else _claims_feedback(claims) if claims else QUALITY_FEEDBACK
     return _run_proposer(engine, settings, loaded.retry(feedback))
 
 
@@ -158,19 +182,20 @@ def _drafted(engine: Engine, settings: Settings, loaded: Loaded) -> list[Action]
         return actions
     und = loaded.ctx.understanding
     if not (und.requires_reply or und.suspicious.flag or loaded.ctx.guided):
-        return _optional(actions)
+        return _optional(actions, loaded.ledger)
     needs_reply = und.requires_reply and not und.suspicious.flag
-    if (kept := _acceptable(actions, needs_reply)) is not None:
+    claims: list[str] = []
+    if (kept := _acceptable(actions, needs_reply, loaded.ledger, claims)) is not None:
         return kept
     try:
-        retry = _retried(engine, settings, loaded, actions)
+        retry = _retried(engine, settings, loaded, actions, claims)
     except AgentFailedError:
         carried = sorted((a for a in actions if a.type in _CARRIED), key=_rank)
         if not carried:
             raise
         log.warning("pipeline.proposer_failed", case_id=str(loaded.ctx.case_id))
         return [*carried[:3], *_fallback(loaded.ctx.case_id)]
-    if (kept := _acceptable(retry, needs_reply)) is not None:
+    if (kept := _acceptable(retry, needs_reply, loaded.ledger)) is not None:
         return _carrying(kept, actions)
     return _without_reply(loaded, actions, retry)
 
@@ -187,7 +212,11 @@ def rule_context(loaded: Loaded) -> RuleContext:
     contractors = frozenset(c.person_id for c in loaded.ctx.contractors)
     suspicious = loaded.ctx.understanding.suspicious.flag
     return RuleContext(
-        paused=loaded.paused, suspicious=suspicious, contractor_ids=contractors, source_text=loaded.source
+        paused=loaded.paused,
+        suspicious=suspicious,
+        contractor_ids=contractors,
+        source_text=loaded.source,
+        ledger_text=loaded.ledger,
     )
 
 

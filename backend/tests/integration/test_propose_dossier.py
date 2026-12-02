@@ -346,3 +346,35 @@ def test_the_proposer_call_names_every_message_in_its_dossier_precedents_include
                    documents=(), references=(), memory=None, owner_rules=(), waiting=())  # fmt: skip
     d = replace(base, similar_conversations=(precedent,))
     assert precedent.message_id in propose_load._message_ids(d)
+
+
+CLAIMS_ATTACHMENT = "Beste Anouk,\n\nIn de bijlagen vindt u de 5 stukken: 3 plattegronden en 2 offertes." + SIGN
+CLAIMS_PAYMENT = (
+    "Beste Anouk,\n\nUw betaling van factuur 26.07.00215 is bijgeschreven; uw factuuradres is aangepast." + SIGN
+)
+
+
+def test_a_draft_claiming_an_attachment_or_a_payment_is_redrafted_with_the_reason(
+    migrated_engine: Engine, committed_company: Company, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cid = committed_company.id
+    prompts = _answers(monkeypatch, [CLAIMS_ATTACHMENT, CLAIMS_PAYMENT], [GOOD, GOOD + " "])
+    propose_for_message(migrated_engine, settings, _mail(migrated_engine, cid, "Betaald, graag controleren."))
+    assert len(prompts) == 2
+    feedback = prompts[1].split("<quality_feedback>", 1)[1]
+    assert "carries no attachments" in feedback
+    assert "payment was received" in feedback
+    assert "detail was changed" in feedback
+    [reply] = [a for a in _actions(migrated_engine, cid) if a.type is ActionType.reply_draft]
+    assert reply.payload["body_variants"][0] == GOOD
+
+
+def test_a_draft_that_keeps_claiming_is_not_offered(
+    migrated_engine: Engine, committed_company: Company, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cid = committed_company.id
+    _answers(monkeypatch, [CLAIMS_ATTACHMENT, CLAIMS_PAYMENT])
+    propose_for_message(migrated_engine, settings, _mail(migrated_engine, cid))
+    assert [a for a in _actions(migrated_engine, cid) if a.type is ActionType.reply_draft] == []
+    [note] = [a for a in _actions(migrated_engine, cid) if a.type is ActionType.notify_owner]
+    assert note.payload["text"] == NO_USABLE_DRAFT

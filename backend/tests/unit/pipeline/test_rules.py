@@ -110,3 +110,20 @@ def test_reply_quoting_the_senders_own_link_is_fine() -> None:
     )
     [d] = apply_rules([draft], _ctx(source_text="Kijk https://x.example.com/a"))
     assert d.verdict is Verdict.pending_approval
+
+
+@pytest.mark.parametrize(
+    "claim",
+    ["In de bijlagen vindt u de vijf gevraagde stukken.", "Wij hebben uw betaling ontvangen en uw adres aangepast."],
+)
+def test_reply_claiming_an_attachment_or_a_received_payment_becomes_an_exception(claim: str) -> None:
+    draft = _action(ActionType.reply_draft, body_variants=[claim, claim])
+    [d] = apply_rules([draft], _ctx(source_text="Betaald, graag controleren."))
+    assert d.verdict is Verdict.exception
+    assert (d.reason or "").startswith("draft claims something that did not happen (")
+
+
+def test_the_exception_reason_names_the_kind_of_claim() -> None:
+    draft = _action(ActionType.reply_draft, body_variants=["In de bijlage vindt u het contract.", "Zie de bijlage."])
+    [d] = apply_rules([draft], _ctx())
+    assert d.reason == "draft claims something that did not happen (attachment)"

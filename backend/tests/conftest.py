@@ -65,3 +65,12 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
         markers = [item.get_closest_marker("live") for item in keep]
         exit_if_missing([str(name) for marker in markers if marker is not None for name in marker.args])
+
+
+@pytest.fixture(autouse=True)
+def _fresh_open_tickets(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests change the BRIXX mirror and read again at once: the dashboard's few-seconds ticket cache stays off."""
+    from app.api.maintenance import brixx_tickets
+
+    monkeypatch.setattr(brixx_tickets, "OPEN_TICKETS_SECONDS", 0.0)
+    brixx_tickets._open_cache.clear()

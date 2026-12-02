@@ -3014,6 +3014,27 @@
         "get": {
           "description": "Returns current vs previous month rent aggregates and 6-month historical trend for charting.",
           "operationId": "get_rent_analytics_api_v1_money_analytics_get",
+          "parameters": [
+            {
+              "description": "Billing month in YYYY-MM format",
+              "in": "query",
+              "name": "month",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Billing month in YYYY-MM format",
+                "title": "Month"
+              }
+            }
+          ],
           "responses": {
             "200": {
               "content": {
@@ -3024,6 +3045,16 @@
                 }
               },
               "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
             }
           },
           "summary": "Get Rent Collections Analytics",
@@ -3045,6 +3076,7 @@
               "schema": {
                 "anyOf": [
                   {
+                    "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
                     "type": "string"
                   },
                   {
@@ -7095,6 +7127,10 @@
       },
       "RentLedgerResponse": {
         "properties": {
+          "arrearsTenantCount": {
+            "title": "Arrearstenantcount",
+            "type": "integer"
+          },
           "availableMonths": {
             "items": {
               "type": "string"
@@ -7120,6 +7156,10 @@
           "overdueCount": {
             "title": "Overduecount",
             "type": "integer"
+          },
+          "totalArrearsEur": {
+            "title": "Totalarrearseur",
+            "type": "number"
           },
           "totalCollectedEur": {
             "title": "Totalcollectedeur",
@@ -7147,6 +7187,8 @@
           "totalCollectedEur",
           "totalOverdueEur",
           "overdueCount",
+          "totalArrearsEur",
+          "arrearsTenantCount",
           "collectionRatePct"
         ],
         "title": "RentLedgerResponse",

@@ -9,7 +9,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import Engine, case, func, or_, select
+from sqlalchemy import Engine, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.dashboard.attention import AttentionItem, AttentionResponse, Viewer, attention_items, ticket_items
@@ -18,6 +18,7 @@ from app.api.deps import get_engine
 from app.api.inbox.summary import safe_name
 from app.api.v1.access import require_section
 from app.api.v1.auth import Principal, require_session
+from app.context.rent_view import arrears_totals
 from app.contracts import CaseState
 from app.core.ids import case_ref
 from app.core.rent_data import RENT_DATA_AVAILABLE
@@ -42,9 +43,9 @@ class PulseMetricsResponse(BaseModel):
 
     needsYouCount: int = Field(description="Total action items pending owner decision")
     emergencyCount: int = Field(description="Active emergency incidents requiring immediate dispatch")
-    openRentTotalEur: float = Field(description="Total open rent balance for the current billing cycle")
-    overdueRentEur: float = Field(description="Total overdue rent balance past grace period")
-    overdueTenantsCount: int = Field(description="Count of tenants currently in arrears")
+    openRentTotalEur: float = Field(description="Rent invoiced up to this month and not yet paid")
+    overdueRentEur: float = Field(description="Everything still owed on overdue invoices, all months")
+    overdueTenantsCount: int = Field(description="Tenants with at least one overdue invoice, any month")
     rentDataAvailable: bool = Field(
         default=False,
         description="False until rent data is mirrored from BRIXX: the rent figures are then 0, not known",
@@ -182,53 +183,18 @@ def get_pulse_metrics(
             )
         )
 
-        # Query live tenant rent ledger metrics for current/latest billing cycle
-        open_rent_eur = 0.0
-        overdue_rent_eur = 0.0
-        overdue_tenants_cnt = 0
-        rent_available = RENT_DATA_AVAILABLE
-
-        latest_billing_month = session.scalar(
-            select(func.max(TenantRentPayment.billing_month)).where(TenantRentPayment.company_id == cid)
-        )
-        if latest_billing_month is not None:
-            rent_stats = session.execute(
-                select(
-                    func.sum(TenantRentPayment.contract_rent_cents),
-                    func.sum(
-                        case(
-                            (
-                                TenantRentPayment.status == "overdue",
-                                TenantRentPayment.contract_rent_cents - TenantRentPayment.amount_paid_cents,
-                            ),
-                            else_=0,
-                        )
-                    ),
-                    func.count(
-                        case(
-                            (TenantRentPayment.status == "overdue", 1),
-                        )
-                    ),
-                ).where(
-                    TenantRentPayment.company_id == cid,
-                    TenantRentPayment.billing_month == latest_billing_month,
-                )
-            ).first()
-            if rent_stats and rent_stats[0] is not None:
-                scheduled_cents = rent_stats[0] or 0
-                overdue_cents = rent_stats[1] or 0
-                overdue_tenants_cnt = int(rent_stats[2] or 0)
-                open_rent_eur = round(float(scheduled_cents) / 100.0, 2)
-                overdue_rent_eur = round(float(overdue_cents) / 100.0, 2)
-                rent_available = True
+        # One definition of overdue and open rent for every screen (app.context.rent_view): all months, not the latest
+        arrears = arrears_totals(session, cid, _today())
+        has_ledger = session.scalar(select(exists().where(TenantRentPayment.company_id == cid)))
+        rent_available = RENT_DATA_AVAILABLE or bool(has_ledger)
 
     total, leased = total_units or 0, occupied or 0
     return PulseMetricsResponse(
         needsYouCount=pending or 0,
         emergencyCount=emergencies or 0,
-        openRentTotalEur=open_rent_eur,
-        overdueRentEur=overdue_rent_eur,
-        overdueTenantsCount=overdue_tenants_cnt,
+        openRentTotalEur=round(arrears.open_cents / 100.0, 2),
+        overdueRentEur=round(arrears.owed_cents / 100.0, 2),
+        overdueTenantsCount=arrears.tenants,
         rentDataAvailable=rent_available,
         occupancyPercentage=round(leased / total * 100, 1) if total else 0.0,
         totalUnits=total,

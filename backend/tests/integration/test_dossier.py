@@ -540,3 +540,31 @@ def test_older_mail_never_brings_an_unknown_senders_words(
         migrated_engine, cid, "Waar blijft mijn waarborgsom?", sender=ANOUK, person_id=anouk, case_id=case
     )
     assert "VREEMDE-TEKST" not in _text(_build(migrated_engine, cid, current))
+
+
+def test_tenancy_facts_say_a_lease_has_not_started_and_that_a_payment_is_not_verified(
+    migrated_engine: Engine, cid: UUID
+) -> None:
+    from app.db.models import LeaseParty
+    from app.db.models.finance import TenantRentPayment
+    from app.pipeline.tenancy import tenancy_facts
+
+    anouk = add_person(migrated_engine, cid, "Anouk", ANOUK)
+    with Session(migrated_engine) as s, s.begin():
+        unit = Unit(company_id=cid, label="Dorpsstraat 54 H", address="Dorpsstraat 54 H", valid_from=date(2024, 1, 1))
+        s.add(unit)
+        s.flush()
+        lease = Lease(company_id=cid, unit_id=unit.id, valid_from=date(2026, 12, 16), brixx_ref="88:1")
+        s.add(lease)
+        s.flush()
+        s.add(LeaseParty(company_id=cid, lease_id=lease.id, person_id=anouk, role="tenant"))
+        s.add(TenantRentPayment(
+            company_id=cid, invoice_number="F12", tenant_id=anouk, unit_id=unit.id, lease_id=lease.id,
+            billing_month=date(2026, 12, 1), contract_rent_cents=238692, amount_paid_cents=0,
+            due_date=date(2026, 12, 1), status="pending", overdue_days=0,
+        ))  # fmt: skip
+    with Session(migrated_engine) as s:
+        facts = "\n".join(tenancy_facts(s, cid, anouk, None, full=True, today=date(2026, 12, 2)))
+    assert "not started yet" in facts
+    assert "2026-12-16" in facts
+    assert "cannot confirm" in facts  # a tenant saying "paid" is not a payment the ledger can vouch for

@@ -36,6 +36,7 @@ class Loaded:
     sources: tuple[str, ...] = ()  # everything in view, labelled, for the draft's sources popover
     dossier_source: str = ""  # verified dossier text for output_guard (never guidance, draft, flagged or owner_copy)
     cited: tuple[str, ...] = ()  # documents, references and pages in view, named on the card
+    ledger: str = ""  # the directory and BRIXX rent-ledger lines only: what may vouch that a payment arrived
 
     def guided(self, guidance: str | None, current: Sequence[str] = ()) -> "Loaded":
         return replace(self, ctx=replace(self.ctx, guidance=guidance, current_draft=tuple(current)))
@@ -169,6 +170,7 @@ def load(session: Session, msg: MessageRow, case: Case, und: Understanding, embe
         _sources(d, brixx_ref=case.brixx_ref, case_code=case_code),
         _dossier_source(d),
         _cited(d),
+        "\n".join(d.tenancy),
     )
 
 
@@ -184,4 +186,5 @@ def with_dossier(loaded: Loaded, dossier: Dossier) -> Loaded:
         _sources(dossier, brixx_ref=loaded.ctx.brixx_ref, case_code=case_code),
         _dossier_source(dossier),
         _cited(dossier),
+        "\n".join(dossier.tenancy),
     )

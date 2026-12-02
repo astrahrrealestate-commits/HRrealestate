@@ -639,3 +639,26 @@ Open:
 - Follow-up to `687413ad`: the vector distance limit is now an opt-in `max_distance`, set only by inbox search with a
   real embedding model (it had applied to every search caller and failed two tests); the dashboard's "Ask Astra" item
   is cleared when the page is left
+
+### 2026-12-02 Staging QA items 1–7: drafts that lie, and one answer per rent question ([qa-bugs-2026-12-01.md](qa-bugs-2026-12-01.md))
+- Drafts (1, 2): `pipeline/draft_claims.py` finds "payment received/verified", "address/details changed" and "in de
+  bijlage vindt u" claims per sentence. Such a variant is dropped, the proposer is retried once told why, then no reply
+  is offered; `rules.py` marks any reply that still claims one an `exception`. A payment claim passes only when the BRIXX
+  ledger line in the tenancy facts says `(paid)`; tenant text can never vouch for it. Tenancy facts now say a lease "has
+  not started yet" and that the ledger cannot confirm a payment the tenant says they made
+- Rent (3, 4, 6, 7): `context/rent_view.py` is the one definition. A rent row belongs to a lease (not a unit or person);
+  overdue is every overdue invoice of every month; a lease before its start is `upcoming`, a tenant with no lease is
+  `no_lease`. Pulse, Money, Tenants, Contacts and Properties all read it; `monthlyRentEur` is the contract's rent
+  lines first, else the lease's own newest invoice. Money: `/api/v1/money/analytics?month=` returns that month's
+  figures; ledger adds `totalArrearsEur`/`arrearsTenantCount`; a bad month is a 422. The Money page reads every figure
+  for the month on screen and no longer falls back to demo numbers
+- Dashboard (5): counts show "…" until the server answers (never 0); a slow summary call no longer says "Offline"
+  (only a failed `/health/live` does); sidebar and dashboard share one `/api/inbox/stats` request; summary timeout
+  10 s → 30 s; the dashboard calls share one read of the open BRIXX tickets for 15 s (`open_brixx_tickets`)
+- Tests: `test_draft_claims.py` (27), rules (+3), `test_propose_dossier.py` (+2), `test_rent_view.py` (16),
+  `test_money_months.py` (9), `test_dossier.py` (+1), ticket cache (4), `sharedRequest.test.ts` (3); each seen red first
+- Open: no browser check of the Money, Tenants or Dashboard pages; the staging 2–10 s could not be reproduced locally
+  (the stats count takes 0.1–0.2 s for 850 threads), so the 15 s ticket cache and the duplicate requests are the fixes
+  for it and need a staging timing check; Astra still answers "cannot know" on overdue rent (Exact Online is not
+  connected, by design); prompt v17/v18 not touched (needs the real-model eval); `estateos-reviewer` and
+  `estateos-security` not yet run

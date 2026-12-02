@@ -4,7 +4,7 @@ Dedicated exclusively to tenant rent management, overdue tracking,
 and Month-over-Month (MoM) collection analytics.
 """
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_engine
 from app.api.v1.access import require_section
 from app.api.v1.auth import Principal, require_session
+from app.context.rent_view import arrears_totals
 from app.contracts import Channel
 from app.core.logging import get_logger
 from app.db.models.directory import ChannelIdentity, Person, Unit
@@ -27,6 +28,7 @@ log = get_logger(__name__)
 SessionPrincipal = Annotated[Principal, Depends(require_session)]
 EngineDep = Annotated[Engine, Depends(get_engine)]
 
+MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
 MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 
@@ -67,8 +69,10 @@ class RentLedgerResponse(BaseModel):
     availableMonths: list[str]
     totalScheduledEur: float
     totalCollectedEur: float
-    totalOverdueEur: float
+    totalOverdueEur: float  # this month's invoices that are overdue
     overdueCount: int
+    totalArrearsEur: float  # everything still owed on overdue invoices of every month: the one figure of "overdue"
+    arrearsTenantCount: int
     collectionRatePct: float
 
 
@@ -118,13 +122,17 @@ class RentAnalyticsResponse(BaseModel):
 
 
 def _parse_month(month_str: str | None, default_date: date) -> date:
+    """`YYYY-MM` (already validated by the route's pattern) as the first of that month."""
     if not month_str:
         return default_date
-    try:
-        parts = month_str.strip().split("-")
-        return date(int(parts[0]), int(parts[1]), 1)
-    except Exception:
-        return default_date
+    year, month = month_str.split("-")
+    return date(int(year), int(month), 1)
+
+
+def _default_month(months: list[date], today: date) -> date:
+    """The month the page opens on: the newest one up to this month (a ledger month ahead of today is not 'now')."""
+    current = today.replace(day=1)
+    return next((m for m in sorted(months, reverse=True) if m <= current), max(months, default=current))
 
 
 def _format_paid_at(dt: datetime | None) -> str | None:
@@ -149,7 +157,7 @@ def _format_paid_at(dt: datetime | None) -> str | None:
 def get_rent_ledger(
     engine: EngineDep,
     principal: SessionPrincipal,
-    month: str | None = Query(default=None, description="Billing month in YYYY-MM format"),
+    month: str | None = Query(default=None, pattern=MONTH_PATTERN, description="Billing month in YYYY-MM format"),
     status: str = Query(default="all", description="Filter by status: all, paid, overdue, pending"),
     search: str | None = Query(default=None, description="Filter by tenant name, unit or invoice reference"),
 ) -> RentLedgerResponse:
@@ -166,8 +174,8 @@ def get_rent_ledger(
         avail_months = [d.strftime("%Y-%m") for d in avail_dates]
 
         # Determine target billing month
-        default_month_date = avail_dates[0] if avail_dates else date(2026, 11, 1)
-        target_date = _parse_month(month, default_month_date)
+        today = datetime.now(UTC).date()
+        target_date = _parse_month(month, _default_month(list(avail_dates), today))
 
         # 2. Query tenant payments for target month
         stmt = (
@@ -275,6 +283,7 @@ def get_rent_ledger(
             else 0.0
         )
 
+        arrears = arrears_totals(session, cid, today)
         return RentLedgerResponse(
             items=items,
             totalCount=len(items),
@@ -284,6 +293,8 @@ def get_rent_ledger(
             totalCollectedEur=round(float(total_collected_cents) / 100.0, 2),
             totalOverdueEur=round(float(total_overdue_cents) / 100.0, 2),
             overdueCount=overdue_count,
+            totalArrearsEur=round(arrears.owed_cents / 100.0, 2),
+            arrearsTenantCount=arrears.tenants,
             collectionRatePct=coll_rate,
         )
 
@@ -297,6 +308,7 @@ def get_rent_ledger(
 def get_rent_analytics(
     engine: EngineDep,
     principal: SessionPrincipal,
+    month: str | None = Query(default=None, pattern=MONTH_PATTERN, description="Billing month in YYYY-MM format"),
 ) -> RentAnalyticsResponse:
     cid = principal.company_id
 
@@ -333,8 +345,13 @@ def get_rent_analytics(
             for s in summaries
         ]
 
-        current_summary = summaries[-1]
-        previous_summary = summaries[-2] if len(summaries) >= 2 else None
+        # The figures of the month asked for (default: the month the ledger opens on), never simply the newest one
+        wanted = _parse_month(month, _default_month([x.billing_month for x in summaries], datetime.now(UTC).date()))
+        at = next((i for i, x in enumerate(summaries) if x.billing_month == wanted), None)
+        if at is None:
+            raise HTTPException(status_code=404, detail=f"no rent analytics recorded for {wanted:%Y-%m}")
+        current_summary = summaries[at]
+        previous_summary = summaries[at - 1] if at > 0 else None
 
         mom_change = 0.0
         if previous_summary and previous_summary.total_collected_rent_cents > 0:

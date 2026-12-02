@@ -129,7 +129,7 @@ function TenantsContent() {
     contact: null,
   });
   const [searchQuery, setSearchQuery] = useState("");
-  const [leaseStatusFilter, setLeaseStatusFilter] = useState<"active" | "ending_soon" | "ended" | "all">("active");
+  const [leaseStatusFilter, setLeaseStatusFilter] = useState<"active" | "ending_soon" | "upcoming" | "ended" | "all">("active");
 
   // Live Tenants loaded from database directory
   const [dbContacts, setDbContacts] = useCachedState<ContactItem[]>("tenants.list", []);
@@ -173,7 +173,7 @@ function TenantsContent() {
               leaseEnd: t.leaseEnd || null,
               monthlyRentEur: t.monthlyRentEur > 0 ? t.monthlyRentEur : null,
               depositEur: null,
-              status: "active",
+              status: t.status || "active",
               rentStatus: t.rentStatus || "unknown",
               openTicketsCount: 0,
               notes: "",
@@ -565,53 +565,27 @@ function TenantsContent() {
     return null;
   };
 
-  // Live counts for the lease status filter pills
+  // The lease phase comes from the server (upcoming | active | ending_soon | ended | no_lease), computed once for every
+  // screen: a lease that has not started is never "currently living", and a person without a lease never is either.
   const leaseCounts = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const ninetyDays = new Date(today.getTime() + 90 * 24 * 60 * 60 * 1000);
-
-    let living = 0;
-    let endingSoon = 0;
-    let ended = 0;
-
-    for (const c of dbContacts) {
-      const endDate = parseLeaseEndDate(c.leaseEnd);
-      if (endDate !== null && endDate < today) {
-        ended++;
-      } else {
-        living++;
-        if (endDate !== null && endDate <= ninetyDays) {
-          endingSoon++;
-        }
-      }
-    }
-
+    const count = (...phases: string[]) => dbContacts.filter((c) => phases.includes(c.status)).length;
     return {
-      active: living,
-      ending_soon: endingSoon,
-      ended: ended,
+      active: count("active", "ending_soon"),
+      ending_soon: count("ending_soon"),
+      upcoming: count("upcoming"),
+      ended: count("ended"),
       all: dbContacts.length,
     };
   }, [dbContacts]);
 
   // Filtered contacts list
   const filteredContacts = useMemo(() => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const ninetyDays = new Date(today.getTime() + 90 * 24 * 60 * 60 * 1000);
-
     return dbContacts.filter((contact) => {
       // 1. Lease status filter
       if (leaseStatusFilter !== "all") {
-        const endDate = parseLeaseEndDate(contact.leaseEnd);
-        const isEnded = endDate !== null && endDate < today;
-        const isEndingSoon = endDate !== null && endDate >= today && endDate <= ninetyDays;
-        const isLiving = !endDate || endDate >= today;
-
-        if (leaseStatusFilter === "active" && !isLiving) return false;
-        if (leaseStatusFilter === "ending_soon" && !isEndingSoon) return false;
-        if (leaseStatusFilter === "ended" && !isEnded) return false;
+        const phase = contact.status;
+        if (leaseStatusFilter === "active" && phase !== "active" && phase !== "ending_soon") return false;
+        if (leaseStatusFilter !== "active" && phase !== leaseStatusFilter) return false;
       }
 
       // 2. Search query filter
@@ -752,6 +726,7 @@ function TenantsContent() {
                   {[
                     { id: "active", label: t("Currently living", "Currently living"), count: leaseCounts.active },
                     { id: "ending_soon", label: t("Ending soon", "Ending soon"), count: leaseCounts.ending_soon },
+                    { id: "upcoming", label: t("Upcoming", "Upcoming"), count: leaseCounts.upcoming },
                     { id: "ended", label: t("Past tenants", "Past tenants"), count: leaseCounts.ended },
                     { id: "all", label: t("All", "All"), count: leaseCounts.all },
                   ].map((tab) => {
@@ -832,27 +807,20 @@ function TenantsContent() {
                         >
                           <span className="truncate">{contact.name}</span>
                           <span className="shrink-0 flex items-center gap-1 ml-1.5">
-                            {contact.leaseEnd && parseLeaseEndDate(contact.leaseEnd) && (
-                              (() => {
-                                const end = parseLeaseEndDate(contact.leaseEnd)!;
-                                const now = new Date();
-                                now.setHours(0, 0, 0, 0);
-                                const ninety = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
-                                if (end < now) {
-                                  return (
-                                    <span className="text-[10px] font-medium text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.2 rounded">
-                                      Vacated
-                                    </span>
-                                  );
-                                } else if (end <= ninety) {
-                                  return (
-                                    <span className="text-[10px] font-medium text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded">
-                                      Ends soon
-                                    </span>
-                                  );
-                                }
-                                return null;
-                              })()
+                            {contact.status === "ended" && (
+                              <span className="text-[10px] font-medium text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.2 rounded">
+                                Vacated
+                              </span>
+                            )}
+                            {contact.status === "ending_soon" && (
+                              <span className="text-[10px] font-medium text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded">
+                                Ends soon
+                              </span>
+                            )}
+                            {contact.status === "upcoming" && (
+                              <span className="text-[10px] font-medium text-sky-800 bg-sky-50 border border-sky-200 px-1.5 py-0.2 rounded">
+                                {contact.leaseStart ? `Starts ${contact.leaseStart}` : "Upcoming"}
+                              </span>
                             )}
                             {contact.rentStatus === "overdue" && (
                               <span

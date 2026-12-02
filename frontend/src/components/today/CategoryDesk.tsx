@@ -29,6 +29,7 @@ import { cn } from "@/lib/utils";
 import { useCachedState } from "@/hooks/useCachedState";
 import { usePolling } from "@/hooks/usePolling";
 import { readView, writeView } from "@/lib/viewCache";
+import { probeApiHealth } from "@/lib/backend";
 
 function actionToThreadRow(action: CategoryNextAction): ThreadRowItem {
   const isDraftReady = Boolean(action.has_draft || action.kind === "approve_draft" || action.approval_id !== null);
@@ -574,8 +575,12 @@ export function CategoryDesk({
 
   const refreshSummaries = useCallback(async () => {
     const found = await getDashboardCategories();
-    setOffline(!found);
-    if (!found) return;
+    if (!found) {
+      // A slow or failed summary call is not "offline": only an unreachable API is. Keep the tabs already shown.
+      setOffline(!(await probeApiHealth()));
+      return;
+    }
+    setOffline(false);
     setSummaries(found);
     if (!chosen.current) {
       chosen.current = true;

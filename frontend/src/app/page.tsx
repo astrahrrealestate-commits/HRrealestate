@@ -22,8 +22,8 @@ import {
   type InboxStats,
 } from "@/lib/api";
 import { usePolling } from "@/hooks/usePolling";
-import { getPortfolio, getTenantProfiles } from "@/lib/portfolioApi";
-import type { PropertyComplex, TenantProfile } from "@/types/portfolio";
+import { getPortfolio } from "@/lib/portfolioApi";
+import type { PropertyComplex } from "@/types/portfolio";
 import { PulseMetrics } from "@/types/dashboard";
 import { useSuperAgent } from "@/context/SuperAgentContext";
 import { useAuth } from "@/context/AuthContext";
@@ -64,7 +64,6 @@ export default function TodayPage() {
   const [urgentBrixx, setUrgentBrixx] = useCachedState<number>("today.urgentBrixx", 0);
   const [metrics, setMetrics] = useCachedState<PulseMetrics | null>("today.metrics", null);
   const [portfolio, setPortfolio] = useCachedState<PropertyComplex[] | null>("today.portfolio", null);
-  const [tenants, setTenants] = useCachedState<TenantProfile[] | null>("today.tenants", null);
   const [briefingKind, setBriefingKind] = useState<"daily" | "weekly">("daily");
   const [briefings, setBriefings] = useCachedState<Partial<Record<"daily" | "weekly", BriefingPayload>>>("today.briefing", {});
   const briefingData = briefings[briefingKind] ?? null;
@@ -123,10 +122,8 @@ export default function TodayPage() {
     let mounted = true;
     const secondaryTimer = setTimeout(() => {
       if (!mounted) return;
-      Promise.allSettled([getPortfolio(), getTenantProfiles()]).then(([pRes, tRes]) => {
-        if (!mounted) return;
-        if (pRes.status === "fulfilled" && pRes.value.ok) setPortfolio(pRes.value.data);
-        if (tRes.status === "fulfilled" && tRes.value.ok) setTenants(tRes.value.data);
+      getPortfolio().then((res) => {
+        if (mounted && res.ok) setPortfolio(res.data);
       });
     }, 160);
 
@@ -134,7 +131,7 @@ export default function TodayPage() {
       mounted = false;
       clearTimeout(secondaryTimer);
     };
-  }, [setPortfolio, setTenants]);
+  }, [setPortfolio]);
 
   useEffect(() => {
     let mounted = true;
@@ -149,7 +146,9 @@ export default function TodayPage() {
     };
   }, [briefingKind, setBriefings]);
 
-  // The server counts every thread, with the same rules as the inbox tabs.
+  // The server counts every thread, with the same rules as the inbox tabs. Until it has answered the counts are
+  // unknown, never 0: a page that is still loading must not read "0 need your call".
+  const countsKnown = inboxStats !== null;
   const currentNeedsYouCount = inboxStats?.needsYouCount ?? 0;
   const urgentMail = inboxStats?.urgentNeedsYouCount ?? 0;
   const urgentAttentionCount = urgentBrixx;
@@ -158,14 +157,9 @@ export default function TodayPage() {
   const urgentHref = urgentMail > 0 ? "/inbox?tab=needs_you&urgency=urgent" : "/maintenance";
 
   // Portfolio footer stats
-  const overdueTenants = useMemo(
-    () => (tenants ?? []).filter((t) => t.rentStatus === "overdue" && t.overdueDays > 0 && (t.monthlyRentEur ?? 0) > 0),
-    [tenants]
-  );
-  const agingTotal = useMemo(
-    () => overdueTenants.reduce((sum, t) => sum + (t.monthlyRentEur ?? 0), 0),
-    [overdueTenants]
-  );
+  // What is still owed on overdue BRIXX invoices, every month: the same figure and definition as Money
+  // (the server computes it once; this page never adds up monthly rents itself).
+  const overdueOwed = metrics?.overdueRentEur ?? 0;
   const portfolioUnits = useMemo(
     () => (portfolio ?? []).reduce((sum, c) => sum + c.totalUnits, 0),
     [portfolio]
@@ -184,22 +178,22 @@ export default function TodayPage() {
   const statLineItems: StatItem[] = useMemo(
     () => [
       {
-        count: currentNeedsYouCount,
+        count: countsKnown ? currentNeedsYouCount : "…",
         label: t("need you"),
         href: "/inbox?tab=needs_you",
       },
       {
-        count: currentUrgentCount,
+        count: countsKnown ? currentUrgentCount : "…",
         label: t("urgent"),
-        urgent: currentUrgentCount > 0,
+        urgent: countsKnown && currentUrgentCount > 0,
         href: urgentHref,
       },
       {
-        count: metrics?.autonomousActionsWeek ?? 0,
+        count: metrics ? metrics.autonomousActionsWeek : "…",
         label: t("handled this week"),
       },
     ],
-    [currentNeedsYouCount, currentUrgentCount, urgentHref, metrics?.autonomousActionsWeek, t]
+    [countsKnown, currentNeedsYouCount, currentUrgentCount, urgentHref, metrics, t]
   );
 
   const handleSyncMailbox = async () => {
@@ -224,7 +218,7 @@ export default function TodayPage() {
       onSyncMailbox={handleSyncMailbox}
       isSyncing={isSyncing}
       agentPageName="Today"
-      agentContext={`${currentNeedsYouCount} need you · ${currentUrgentCount} urgent`}
+      agentContext={countsKnown ? `${currentNeedsYouCount} need you · ${currentUrgentCount} urgent` : undefined}
       onAgentAction={(actionType) => {
         if (actionType === "approve_queue_item") {
           router.push("/inbox");
@@ -284,13 +278,17 @@ export default function TodayPage() {
               ) : (
                 <span>Here is your live portfolio desk: </span>
               )}
-              <Link
-                href="/inbox?tab=needs_you"
-                className="font-semibold text-[var(--ink)] hover:underline underline-offset-4 whitespace-nowrap"
-              >
-                {currentNeedsYouCount} need your call
-              </Link>
-              {currentUrgentCount > 0 ? (
+              {countsKnown ? (
+                <Link
+                  href="/inbox?tab=needs_you"
+                  className="font-semibold text-[var(--ink)] hover:underline underline-offset-4 whitespace-nowrap"
+                >
+                  {currentNeedsYouCount} need your call
+                </Link>
+              ) : (
+                <span className="text-[var(--ink-3)] whitespace-nowrap">counting what needs your call…</span>
+              )}
+              {countsKnown && currentUrgentCount > 0 ? (
                 <>
                   ,{" "}
                   <Link
@@ -424,10 +422,16 @@ export default function TodayPage() {
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             {canAccess("money") && (
               <Link href="/money" className="hover:text-[var(--ink)] transition-colors">
-                Open rent{" "}
-                <span className="font-mono font-medium text-[var(--ink-2)] tabular-nums">
-                  {agingTotal > 0 ? formatCurrency(agingTotal) : "—"}
+                Overdue rent{" "}
+                <span
+                  className="font-mono font-medium text-[var(--ink-2)] tabular-nums"
+                  title="Overdue BRIXX invoices, all months; bank settlement is in Exact Online"
+                >
+                  {metrics ? formatCurrency(overdueOwed) : "—"}
                 </span>
+                {metrics && metrics.overdueTenantsCount > 0 ? (
+                  <span className="ml-1">({metrics.overdueTenantsCount} tenants)</span>
+                ) : null}
               </Link>
             )}
             {canAccess("money") && canAccess("properties") && <span className="text-[var(--line)]">|</span>}

@@ -21,7 +21,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.inbox.summary import safe_name
-from app.api.maintenance.brixx_tickets import brixx_tickets
+from app.api.maintenance.brixx_tickets import open_brixx_tickets
 from app.db.models import Lease, LeaseParty, Person, TenantRentPayment, Unit
 
 RENT_URGENT_DAYS = 60
@@ -70,7 +70,7 @@ def _days_since(stamp: str, today: date) -> int:
 
 def ticket_items(session: Session, company_id: UUID, today: date, viewer: Viewer) -> list[AttentionItem]:
     items = []
-    for ticket in brixx_tickets(session, company_id, open_only=True, contacts=False):
+    for ticket in open_brixx_tickets(session, company_id):
         who = viewer.name(ticket["contractorName"]) or "no contractor yet"
         items.append(
             AttentionItem(

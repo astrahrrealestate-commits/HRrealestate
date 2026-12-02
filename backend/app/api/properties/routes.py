@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_engine
 from app.api.v1.access import require_section
 from app.api.v1.auth import Principal, require_session
+from app.context.rent_view import Arrears, arrears_by_lease, current_rent_by_lease
 from app.contracts import CaseState, Category, Channel
 from app.db.models import Case, ChannelIdentity, Lease, LeaseParty, Person, Unit
 from app.db.models.finance import TenantRentPayment
@@ -85,13 +86,14 @@ class _UnitBatch:
     leases_by_unit: dict[UUID, Lease]
     tenants_by_lease: dict[UUID, Person]
     identities_by_person: dict[UUID, tuple[str | None, str | None]]
-    rent_by_unit: dict[UUID, TenantRentPayment]
+    rent_by_lease: dict[UUID, TenantRentPayment]
+    arrears_by_lease: dict[UUID, Arrears]
     open_tickets_by_unit: dict[UUID, int]
 
 
 def _load_units_batch(session: Session, company_id: UUID, unit_ids: list[UUID], today: date) -> _UnitBatch:
     if not unit_ids:
-        return _UnitBatch({}, {}, {}, {}, {})
+        return _UnitBatch({}, {}, {}, {}, {}, {})
 
     leases_by_unit: dict[UUID, Lease] = {}
     for lease in session.scalars(
@@ -139,14 +141,10 @@ def _load_units_batch(session: Session, company_id: UUID, unit_ids: list[UUID], 
                 entry["email"] = ident
     identities_by_person = {pid: (d.get("phone"), d.get("email")) for pid, d in ident_map.items()}
 
-    rent_by_unit: dict[UUID, TenantRentPayment] = {}
-    for rent in session.scalars(
-        select(TenantRentPayment)
-        .where(TenantRentPayment.company_id == company_id, TenantRentPayment.unit_id.in_(unit_ids))
-        .order_by(TenantRentPayment.billing_month.desc())
-    ).all():
-        if rent.unit_id not in rent_by_unit:
-            rent_by_unit[rent.unit_id] = rent
+    rent_by_lease = current_rent_by_lease(
+        session, company_id, lease_ids, today
+    )  # each lease's own row, never the unit's
+    arrears = arrears_by_lease(session, company_id, lease_ids)
 
     open_tickets_by_unit: dict[UUID, int] = {
         uid: int(cnt)
@@ -164,11 +162,11 @@ def _load_units_batch(session: Session, company_id: UUID, unit_ids: list[UUID], 
         if uid is not None
     }
     # Also include active/open BRIXX maintenance tickets keyed by unit_id
-    from app.api.maintenance.brixx_tickets import brixx_tickets
+    from app.api.maintenance.brixx_tickets import open_brixx_tickets
 
     with contextlib.suppress(Exception):
         unit_map = {u.label: u.id for u in session.scalars(select(Unit).where(Unit.id.in_(unit_ids))).all()}
-        for bt in brixx_tickets(session, company_id, open_only=True, contacts=False):
+        for bt in open_brixx_tickets(session, company_id):
             u_lbl = bt.get("unitLabel")
             if u_lbl and u_lbl in unit_map:
                 u_id = unit_map[u_lbl]
@@ -179,7 +177,8 @@ def _load_units_batch(session: Session, company_id: UUID, unit_ids: list[UUID], 
         leases_by_unit=leases_by_unit,
         tenants_by_lease=tenants_by_lease,
         identities_by_person=identities_by_person,
-        rent_by_unit=rent_by_unit,
+        rent_by_lease=rent_by_lease,
+        arrears_by_lease=arrears,
         open_tickets_by_unit=open_tickets_by_unit,
     )
 
@@ -190,18 +189,14 @@ def _item_from_batch(unit: Unit, today: date, facts: UnitFacts, batch: _UnitBatc
     tenant_phone, tenant_email = (
         batch.identities_by_person.get(tenant.id, (None, None)) if tenant is not None else (None, None)
     )
-    monthly_rent = 0.0
-    rent_status = None
-    if lease is not None and tenant is not None:
-        rent_record = batch.rent_by_unit.get(unit.id)
-        if rent_record:
-            monthly_rent = float(rent_record.contract_rent_cents) / 100.0
-            rent_status = "overdue" if rent_record.status == "overdue" else "up_to_date"
-
     open_tickets = batch.open_tickets_by_unit.get(unit.id, 0)
     brixx_rent, deposit = facts.for_lease(lease.brixx_ref if lease is not None else None)
-    if lease is not None and not monthly_rent and brixx_rent:
-        monthly_rent = brixx_rent  # the contract's current rent lines in BRIXX when no rent roll is recorded here
+    rent_record = batch.rent_by_lease.get(lease.id) if lease is not None else None
+    # The contract's own rent lines in BRIXX first (what Tenants and Astra show), else this lease's latest invoice.
+    monthly_rent = brixx_rent or (rent_record.contract_rent_cents / 100.0 if rent_record is not None else 0.0)
+    rent_status = None
+    if lease is not None and tenant is not None and (rent_record is not None or lease.id in batch.arrears_by_lease):
+        rent_status = "overdue" if lease.id in batch.arrears_by_lease else "up_to_date"
     return UnitItem(
         id=str(unit.id),
         label=unit.label,

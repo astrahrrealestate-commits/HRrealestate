@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_engine
 from app.api.v1.access import require_section
 from app.api.v1.auth import Principal, require_session
+from app.context.rent_view import NO_LEASE, lease_phase, lease_rank
 from app.contracts import CaseState, Channel
 from app.core.errors import NotFoundError
 from app.db.enums import PersonKind
@@ -105,20 +106,23 @@ class _Tenancy:
     end: date | None = None
 
 
-def _tenancies(session: Session, company_id: UUID, person_ids: list[UUID]) -> dict[UUID, _Tenancy]:
-    """Each person's most recent lease (as tenant or co-tenant), from the directory."""
+def _tenancies(
+    session: Session, company_id: UUID, person_ids: list[UUID], today: date | None = None
+) -> dict[UUID, _Tenancy]:
+    """Each person's lease to show (as tenant or co-tenant): the one in force, else the next to start, else the one
+    that ended last."""
     if not person_ids:
         return {}
+    today = today or datetime.now(UTC).date()
     rows = session.execute(
         select(LeaseParty.person_id, Unit.label, Unit.address, Lease.valid_from, Lease.valid_to, Lease.brixx_ref)
         .select_from(LeaseParty)
         .join(Lease, Lease.id == LeaseParty.lease_id)
         .join(Unit, Unit.id == Lease.unit_id)
         .where(LeaseParty.company_id == company_id, LeaseParty.person_id.in_(person_ids))
-        .order_by(Lease.valid_to.is_(None).desc(), Lease.valid_to.desc(), Lease.valid_from.desc())
     ).all()
     found: dict[UUID, _Tenancy] = {}
-    for person_id, label, address, start, end, ref in rows:
+    for person_id, label, address, start, end, ref in sorted(rows, key=lambda r: lease_rank(r[3], r[4], today)):
         if person_id in found:
             continue
         period = f"{start:%d %b %Y} — {end:%d %b %Y}" if end else f"Since {start:%d %b %Y} (open-ended)"
@@ -216,11 +220,8 @@ def _contact(
     role = _role_label(category, person.trade)
     today = datetime.now(UTC).date()
     status_val = "active"
-    if category == "tenant" and tenancy.end:
-        if tenancy.end < today:
-            status_val = "ended"
-        elif (tenancy.end - today).days <= 90:
-            status_val = "ending_soon"
+    if category == "tenant":
+        status_val = lease_phase(tenancy.start, tenancy.end, today) if tenancy.unit else NO_LEASE
 
     return ContactOut(
         id=str(person.id),

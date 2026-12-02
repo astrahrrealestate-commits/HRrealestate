@@ -2,8 +2,9 @@
 
 Phase 1 policy, first match wins: company paused → `paused`; suspicious message → `exception` (Harjot reviews it by
 hand); `request_contractor` for someone not on file → `exception`; a reply draft that introduces a link, IBAN or
-phone number absent from the source conversation → `exception`; a second state update or a second reply draft on
-the same channel → `drop`; everything else → `pending_approval` (nothing external happens without Harjot).
+phone number absent from the source conversation → `exception`; a reply draft that claims an attachment, a received
+payment or a changed detail that nothing did (`draft_claims`) → `exception`; a second state update or a second reply
+draft on the same channel → `drop`; everything else → `pending_approval` (nothing external happens without Harjot).
 """
 
 from collections.abc import Sequence
@@ -12,6 +13,7 @@ from enum import StrEnum
 from uuid import UUID
 
 from app.contracts import Action, ActionType, ReplyDraftPayload, RequestContractorPayload
+from app.pipeline.draft_claims import claim_kinds
 from app.pipeline.output_guard import unverified
 
 
@@ -28,6 +30,7 @@ class RuleContext:
     suspicious: bool
     contractor_ids: frozenset[UUID]
     source_text: str = ""
+    ledger_text: str = ""  # the BRIXX rent-ledger lines: only they can vouch that a payment arrived
 
 
 @dataclass(frozen=True)
@@ -55,6 +58,12 @@ def _decide(action: Action, ctx: RuleContext, seen: set[str]) -> RuleDecision:
         return RuleDecision(action, Verdict.exception, "contractor is not on file")
     if isinstance(payload, ReplyDraftPayload) and unverified("\n".join(payload.body_variants), ctx.source_text):
         return RuleDecision(action, Verdict.exception, "draft contains an unverified link, account or phone number")
+    if isinstance(payload, ReplyDraftPayload) and (
+        kinds := claim_kinds("\n".join(payload.body_variants), ctx.ledger_text)
+    ):
+        return RuleDecision(
+            action, Verdict.exception, f"draft claims something that did not happen ({', '.join(kinds)})"
+        )
     key = _duplicate_key(action)
     if key is not None and key in seen:
         return RuleDecision(action, Verdict.drop, "duplicate")

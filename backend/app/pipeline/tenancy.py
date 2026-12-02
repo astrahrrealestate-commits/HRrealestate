@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.context.rent_view import ENDED, UPCOMING, lease_phase, lease_rank
 from app.core import rent_data
 from app.db.models import Case, Lease, LeaseParty, Unit
 from app.db.models.finance import TenantRentPayment
@@ -54,22 +55,33 @@ def _rent(session: Session, company_id: UUID, lease_id: UUID) -> list[str]:
             lines.append(
                 "  note: bank settlements (Exact Online) are not synced; verify payment before claiming arrears"
             )
+    if latest.status != "paid" or months:
+        lines.append(
+            "  note: this ledger cannot confirm a payment the tenant says they made; never state a payment as "
+            "received or verified unless the latest invoice above says (paid)"
+        )
     return lines
 
 
-def _leases(session: Session, company_id: UUID, person_id: UUID) -> list[str]:
+def _phase_note(start: date, end: date | None, today: date) -> str:
+    phase = lease_phase(start, end, today)
+    if phase == UPCOMING:
+        return f" - not started yet (starts {start.isoformat()}); not the current tenancy"
+    return " - ended" if phase == ENDED else ""
+
+
+def _leases(session: Session, company_id: UUID, person_id: UUID, today: date) -> list[str]:
     rows = session.execute(
         select(Lease, Unit, LeaseParty.role)
         .join(LeaseParty, (LeaseParty.lease_id == Lease.id) & (LeaseParty.company_id == company_id))
         .join(Unit, (Unit.id == Lease.unit_id) & (Unit.company_id == company_id))
         .where(Lease.company_id == company_id, LeaseParty.person_id == person_id)
-        .order_by(Lease.valid_from.desc())
-        .limit(MAX_LEASES)
     ).all()
     out: list[str] = []
-    for lease, unit, role in rows:
+    for lease, unit, role in sorted(rows, key=lambda r: lease_rank(r[0].valid_from, r[0].valid_to, today))[:MAX_LEASES]:
         end = lease.valid_to.isoformat() if lease.valid_to else "no end date"
-        out.append(f"Lease of {_unit(unit)} ({role}): from {lease.valid_from.isoformat()} to {end}")
+        note = _phase_note(lease.valid_from, lease.valid_to, today)
+        out.append(f"Lease of {_unit(unit)} ({role}): from {lease.valid_from.isoformat()} to {end}{note}")
         out += _rent(session, company_id, lease.id)
     return out
 
@@ -99,8 +111,7 @@ def tenancy_facts(
 ) -> tuple[str, ...]:
     """`full`: the person may see their own tenancy (main person of the case, or a tenant on a lease); else only the
     case's address and work order (a contractor working on it)."""
-    del today  # facts are as stored; the ledger is refreshed by the BRIXX sync
-    lines: Sequence[str] = _leases(session, company_id, person_id) if full and person_id else []
+    lines: Sequence[str] = _leases(session, company_id, person_id, today) if full and person_id else []
     case_lines = _case_lines(session, case) if case is not None else []
     if not full:
         case_lines = [ln for ln in case_lines if ln.startswith("Address")]

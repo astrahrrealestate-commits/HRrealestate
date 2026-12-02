@@ -9,6 +9,7 @@ import type { AnswerSource } from "./sources";
 import { InboxThread } from "@/types/inbox";
 import { caseRefTail, ticketRef } from "@/lib/caseRef";
 import { BACKEND_BASE_URL, apiFetch } from "@/lib/backend";
+import { sharedRequest } from "@/lib/sharedRequest";
 import { waitForDelivery, type Delivery } from "@/lib/delivery";
 import type { SendRecipients } from "@/lib/emailRecipients";
 import { localDayNumber, localWallToDate } from "@/lib/clock";
@@ -77,23 +78,30 @@ export interface InboxStats {
 /**
  * Badge counts over every thread, from the same rules as the inbox tabs (GET /api/inbox/stats).
  */
-export async function getInboxStats(): Promise<InboxStats | null> {
-  try {
-    const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/stats`, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (typeof data.needsYouCount === "number") {
-        return { needsYouCount: data.needsYouCount, urgentNeedsYouCount: data.urgentNeedsYouCount ?? 0 };
+// The summary calls recount the whole portfolio on the server; on a small instance that can take longer than a
+// screenful of waiting, so they get a long timeout and a slow answer is never shown as a failure.
+const SUMMARY_TIMEOUT_MS = 30000;
+
+export function getInboxStats(): Promise<InboxStats | null> {
+  // The sidebar badge and the dashboard ask at the same moment: one request answers both.
+  return sharedRequest("inbox-stats", async () => {
+    try {
+      const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/stats`, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(SUMMARY_TIMEOUT_MS),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data.needsYouCount === "number") {
+          return { needsYouCount: data.needsYouCount, urgentNeedsYouCount: data.urgentNeedsYouCount ?? 0 };
+        }
       }
+    } catch {
+      // Offline fallback
     }
-  } catch {
-    // Offline fallback
-  }
-  return null;
+    return null;
+  });
 }
 
 export async function getInboxNeedsYouCount(): Promise<number | null> {
@@ -592,7 +600,7 @@ export async function getDashboardPulse(): Promise<{ metrics: PulseMetrics | nul
     const res = await apiFetch(`${BACKEND_BASE_URL}/api/dashboard/pulse`, {
       method: "GET",
       headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(SUMMARY_TIMEOUT_MS),
     });
 
     if (res.ok) {
@@ -649,7 +657,7 @@ export async function getDashboardAttention(): Promise<{
     const res = await apiFetch(`${BACKEND_BASE_URL}/api/dashboard/attention?limit=50`, {
       method: "GET",
       headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(SUMMARY_TIMEOUT_MS),
     });
     if (res.ok) {
       const data = await res.json();
@@ -2159,8 +2167,10 @@ export interface RentLedgerResponse {
   availableMonths: string[];
   totalScheduledEur: number;
   totalCollectedEur: number;
-  totalOverdueEur: number;
+  totalOverdueEur: number; // this month's invoices that are overdue
   overdueCount: number;
+  totalArrearsEur: number; // everything still owed on overdue invoices of every month: the one figure of "overdue"
+  arrearsTenantCount: number;
   collectionRatePct: number;
 }
 
@@ -2229,9 +2239,10 @@ export async function getRentLedger(params: {
   return null;
 }
 
-export async function getRentAnalytics(): Promise<RentAnalyticsResponse | null> {
+export async function getRentAnalytics(month?: string): Promise<RentAnalyticsResponse | null> {
+  const query = month ? `?month=${encodeURIComponent(month)}` : "";
   try {
-    const res = await apiFetch(`${BACKEND_BASE_URL}/api/v1/money/analytics`, {
+    const res = await apiFetch(`${BACKEND_BASE_URL}/api/v1/money/analytics${query}`, {
       method: "GET",
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(10000),
@@ -2462,21 +2473,23 @@ export interface CategoryDeskData {
   available_periods?: string[];
 }
 
-export async function getDashboardCategories(): Promise<CategorySummaryItem[] | null> {
-  try {
-    const res = await apiFetch(`${BACKEND_BASE_URL}/api/dashboard/categories`, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      return Array.isArray(data) ? data : null;
+export function getDashboardCategories(): Promise<CategorySummaryItem[] | null> {
+  return sharedRequest("dashboard-categories", async () => {
+    try {
+      const res = await apiFetch(`${BACKEND_BASE_URL}/api/dashboard/categories`, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(SUMMARY_TIMEOUT_MS),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        return Array.isArray(data) ? data : null;
+      }
+    } catch {
+      // Offline
     }
-  } catch {
-    // Offline
-  }
-  return null;
+    return null;
+  });
 }
 
 export async function getCategoryDesk(

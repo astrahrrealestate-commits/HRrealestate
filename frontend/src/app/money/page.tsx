@@ -23,7 +23,7 @@ import {
   Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { MOCK_TRANSACTIONS, MoneyTransaction } from "@/data/moneyMockData";
+import type { MoneyTransaction } from "@/data/moneyMockData";
 import { TransactionDetailSheet } from "@/components/money/TransactionDetailSheet";
 import { RentAnalyticsLineChart } from "@/components/money/RentAnalyticsLineChart";
 import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
@@ -38,10 +38,20 @@ import {
 } from "@/lib/api";
 import { useCachedState } from "@/hooks/useCachedState";
 
+type LedgerTotals = {
+  scheduled: number;
+  collected: number;
+  collectionRate: number;
+  overdueThisMonth: number;
+  arrearsEur: number;
+  arrearsTenants: number;
+};
+
 type TenantRentTab = "all" | "paid" | "overdue" | "pending";
 type ChartViewMode = "revenue" | "occupancy";
 
 function formatMonthLabel(monthStr: string): string {
+  if (!monthStr) return "…"; // the month is known once the server has answered
   try {
     const [year, m] = monthStr.split("-").map(Number);
     const date = new Date(year, m - 1, 1);
@@ -114,18 +124,17 @@ function MoneyContent() {
   const tenantParam = searchParams?.get("tenant") || "";
 
   // Ledger & Analytics State
-  // The ledger is cached with the month it belongs to, so a revisit never labels one month's rows as another's.
-  const [ledger, setLedger] = useCachedState<{ month: string; items: RentLedgerItem[] }>("money.ledger", {
-    month: "2026-11",
-    items: [],
-  });
+  // Every figure on the page belongs to one billing month. The ledger is cached together with the month and the totals
+  // the server computed for it, so a revisit never labels one month's rows or figures as another's.
+  const [ledger, setLedger] = useCachedState<{ month: string; items: RentLedgerItem[]; totals: LedgerTotals | null }>(
+    "money.ledger.v2",
+    { month: "", items: [], totals: null }
+  );
   const ledgerItems = ledger.items;
-  const [selectedMonth, setSelectedMonth] = useState<string>(ledger.month);
-  const [availableMonths, setAvailableMonths] = useCachedState<string[]>("money.months", [
-    "2026-11",
-    "2026-10",
-    "2026-09",
-  ]);
+  // null: the month the server opens on (this month's invoices); set once the owner picks another one
+  const [chosenMonth, setChosenMonth] = useState<string | null>(null);
+  const selectedMonth = chosenMonth ?? ledger.month;
+  const [availableMonths, setAvailableMonths] = useCachedState<string[]>("money.months", []);
   const [isMonthDropdownOpen, setIsMonthDropdownOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<TenantRentTab>("all");
   const [chartView, setChartView] = useState<ChartViewMode>("revenue");
@@ -135,13 +144,13 @@ function MoneyContent() {
   const [selectedTx, setSelectedTx] = useState<MoneyTransaction | null>(null);
 
   // Live Data State
-  const [analytics, setAnalytics] = useCachedState<RentAnalyticsResponse | null>("money.analytics", null);
+  const [analytics, setAnalytics] = useCachedState<RentAnalyticsResponse | null>("money.analytics.v2", null);
   const [isLoading, setIsLoading] = useState(ledgerItems.length === 0);
 
-  // Fetch Rent Analytics (6-month trend & MoM summary)
-  const fetchAnalytics = useCallback(async () => {
+  // Fetch Rent Analytics (trend, occupancy and month-over-month) for the month on screen
+  const fetchAnalytics = useCallback(async (month: string | null) => {
     try {
-      const data = await getRentAnalytics();
+      const data = await getRentAnalytics(month ?? undefined);
       if (data) {
         setAnalytics(data);
       }
@@ -150,13 +159,24 @@ function MoneyContent() {
     }
   }, [setAnalytics]);
 
-  // Fetch Rent Ledger items for selected month
-  const fetchLedger = useCallback(async (month: string) => {
+  // Fetch Rent Ledger items for the month on screen (null: the month the server opens on)
+  const fetchLedger = useCallback(async (month: string | null) => {
     setIsLoading(true);
     try {
-      const res = await getRentLedger({ month });
+      const res = await getRentLedger({ month: month ?? undefined });
       if (res) {
-        setLedger({ month, items: res.items });
+        setLedger({
+          month: res.month,
+          items: res.items,
+          totals: {
+            scheduled: res.totalScheduledEur,
+            collected: res.totalCollectedEur,
+            collectionRate: res.collectionRatePct,
+            overdueThisMonth: res.overdueCount,
+            arrearsEur: res.totalArrearsEur,
+            arrearsTenants: res.arrearsTenantCount,
+          },
+        });
         if (res.availableMonths && res.availableMonths.length > 0) {
           setAvailableMonths(res.availableMonths);
         }
@@ -169,67 +189,48 @@ function MoneyContent() {
   }, [setAvailableMonths, setLedger]);
 
   useEffect(() => {
-    fetchAnalytics();
-  }, [fetchAnalytics]);
-
-  useEffect(() => {
-    fetchLedger(selectedMonth);
-  }, [selectedMonth, fetchLedger]);
+    fetchAnalytics(chosenMonth);
+    fetchLedger(chosenMonth);
+  }, [chosenMonth, fetchAnalytics, fetchLedger]);
 
   // Map ledger items to standard MoneyTransaction models
   const allTransactions = useMemo<MoneyTransaction[]>(() => {
-    if (ledgerItems.length > 0) {
-      return ledgerItems.map(ledgerItemToTransaction);
-    }
-    return MOCK_TRANSACTIONS.filter((t) => t.category === "rent" || t.type === "rent_receivable");
+    return ledgerItems.map(ledgerItemToTransaction);
   }, [ledgerItems]);
 
-  // Financial aggregates calculated from live items
+  // The figures of the month on screen. The scheduled, collected and overdue amounts come from the ledger response of
+  // that month; occupancy and month-over-month from the analytics of the same month (never another one's, never made up).
   const aggregates = useMemo(() => {
-    let totalScheduled = 0;
-    let totalCollected = 0;
-    let overdueAmount = 0;
-    let overdueCount = 0;
     let paidCount = 0;
     let pendingCount = 0;
-
+    let overdueThisMonth = 0;
     allTransactions.forEach((tx) => {
-      totalScheduled += tx.amountEur;
-      if (tx.status === "paid") {
-        totalCollected += tx.amountEur;
-        paidCount += 1;
-      } else if (tx.status === "overdue") {
-        overdueAmount += tx.amountEur;
-        overdueCount += 1;
-      } else {
-        pendingCount += 1;
-      }
+      if (tx.status === "paid") paidCount += 1;
+      else if (tx.status === "overdue") overdueThisMonth += 1;
+      else pendingCount += 1;
     });
-
-    const portfolioScheduled = analytics?.currentMonth?.totalScheduled || 165734.0;
-    const portfolioCollected = analytics?.currentMonth?.totalCollected || (portfolioScheduled - overdueAmount);
-    const collectionRate = analytics?.currentMonth?.collectionRate || (totalScheduled > 0 ? (totalCollected / totalScheduled) * 100 : 98.0);
-    const occupiedUnits = analytics?.currentMonth?.occupiedUnits ?? 110;
-    const totalUnits = analytics?.currentMonth?.totalUnits ?? 110;
-    const occupancyRate = analytics?.currentMonth?.occupancyRate ?? 100.0;
-
+    const totals = ledger.totals;
+    const month = analytics?.currentMonth?.billingMonth === selectedMonth ? analytics.currentMonth : null;
+    const previous = month ? analytics?.previousMonth ?? null : null;
     return {
-      totalScheduled: portfolioScheduled,
-      totalCollected: portfolioCollected,
-      overdueTotal: overdueAmount,
-      overdueCount,
+      totalScheduled: totals?.scheduled ?? 0,
+      totalCollected: totals?.collected ?? 0,
+      collectionRate: totals?.collectionRate ?? 0,
+      // one figure of "overdue" on every screen: everything still owed on overdue invoices, all months
+      overdueTotal: totals?.arrearsEur ?? 0,
+      overdueCount: totals?.arrearsTenants ?? 0,
+      overdueThisMonth,
       paidCount,
       pendingCount,
-      collectionRate,
-      occupiedUnits,
-      totalUnits,
-      occupancyRate,
-      momChangePct: analytics?.previousMonth?.momChangePct ?? -1.95,
-      previousMonthCollected: analytics?.previousMonth?.totalCollected ?? 165734.0,
-      previousRate: analytics?.previousMonth?.collectionRate ?? 100.0,
-      previousOccupancyRate: analytics?.previousMonth?.occupancyRate ?? 100.0,
+      occupiedUnits: month?.occupiedUnits ?? null,
+      totalUnits: month?.totalUnits ?? null,
+      occupancyRate: month?.occupancyRate ?? null,
+      momChangePct: previous?.momChangePct ?? null,
+      previousMonthCollected: previous?.totalCollected ?? null,
+      previousRate: previous?.collectionRate ?? null,
+      previousOccupancyRate: previous?.occupancyRate ?? null,
     };
-  }, [allTransactions, analytics]);
+  }, [allTransactions, analytics, ledger.totals, selectedMonth]);
 
   // Synchronize deep-link param on mount or URL change
   useEffect(() => {
@@ -342,14 +343,7 @@ function MoneyContent() {
     if (analytics?.historicalTrend && analytics.historicalTrend.length > 0) {
       return analytics.historicalTrend;
     }
-    return [
-      { month: "Jun", billingMonth: "2026-06", scheduled: 162000, collected: 162000, overdue: 0, rate: 100, occupiedUnits: 104, totalUnits: 110, occupancyRate: 94.5 },
-      { month: "Jul", billingMonth: "2026-07", scheduled: 163500, collected: 163500, overdue: 0, rate: 100, occupiedUnits: 106, totalUnits: 110, occupancyRate: 96.4 },
-      { month: "Aug", billingMonth: "2026-08", scheduled: 164000, collected: 164000, overdue: 0, rate: 100, occupiedUnits: 107, totalUnits: 110, occupancyRate: 97.3 },
-      { month: "Sep", billingMonth: "2026-09", scheduled: 165000, collected: 163150, overdue: 1850, rate: 98.8, occupiedUnits: 108, totalUnits: 110, occupancyRate: 98.2 },
-      { month: "Oct", billingMonth: "2026-10", scheduled: 165734, collected: 165734, overdue: 0, rate: 100, occupiedUnits: 110, totalUnits: 110, occupancyRate: 100.0 },
-      { month: "Nov", billingMonth: "2026-11", scheduled: 165734, collected: 162494, overdue: 3240, rate: 98.0, occupiedUnits: 110, totalUnits: 110, occupancyRate: 100.0 },
-    ];
+    return []; // no recorded months: an empty chart, never demo figures
   }, [analytics]);
 
   const maxTrendScheduled = useMemo(() => {
@@ -426,7 +420,7 @@ function MoneyContent() {
                                 key={m}
                                 type="button"
                                 onClick={() => {
-                                  setSelectedMonth(m);
+                                  setChosenMonth(m);
                                   setIsMonthDropdownOpen(false);
                                 }}
                                 className={cn(
@@ -467,13 +461,13 @@ function MoneyContent() {
                 {/* 1. Scheduled Rent */}
                 <div className="bg-[var(--pane)] border border-[var(--line)] rounded-[var(--radius-pane)] p-4 shadow-2xs space-y-1">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-3)] block">
-                    {t("Scheduled Rent")} ({trendPoints.find((p) => p.billingMonth === selectedMonth)?.month || "Nov"})
+                    {t("Scheduled Rent")} ({trendPoints.find((p) => p.billingMonth === selectedMonth)?.month ?? ""})
                   </span>
                   <div className="text-xl sm:text-2xl font-mono font-semibold text-[var(--ink)] tracking-tight tabular-nums">
                     € {aggregates.totalScheduled.toLocaleString("nl-NL", { minimumFractionDigits: 2 })}
                   </div>
                   <span className="text-[11px] text-[var(--ink-3)] block font-mono">
-                    {aggregates.totalUnits} {t("portfolio units")}
+                    {aggregates.totalUnits ?? "—"} {t("portfolio units")}
                   </span>
                 </div>
 
@@ -500,6 +494,7 @@ function MoneyContent() {
                   </div>
                   <span className="text-[11px] text-[var(--ink-2)] block font-mono">
                     {aggregates.overdueCount} {aggregates.overdueCount === 1 ? t("tenant") : t("tenants")} {t("in arrears")}
+                    {" · "}{t("all months, BRIXX invoices")}
                   </span>
                 </div>
 
@@ -509,10 +504,10 @@ function MoneyContent() {
                     {t("Portfolio Occupancy")}
                   </span>
                   <div className="text-xl sm:text-2xl font-mono font-semibold text-[var(--ink)] tracking-tight flex items-center gap-1.5 tabular-nums">
-                    <span>{aggregates.occupancyRate.toFixed(1)}%</span>
+                    <span>{aggregates.occupancyRate === null ? "—" : `${aggregates.occupancyRate.toFixed(1)}%`}</span>
                   </div>
                   <span className="text-[11px] text-[var(--ink-3)] block font-mono">
-                    {aggregates.occupiedUnits} / {aggregates.totalUnits} {t("leased units")}
+                    {aggregates.occupiedUnits ?? "—"} / {aggregates.totalUnits ?? "—"} {t("leased units")}
                   </span>
                 </div>
               </div>
@@ -623,7 +618,7 @@ function MoneyContent() {
                     <span>{t("Scheduled Target")}: € {aggregates.totalScheduled.toLocaleString("nl-NL", { minimumFractionDigits: 2 })}</span>
                     <span>{t("Settled Rent")}: € {aggregates.totalCollected.toLocaleString("nl-NL", { minimumFractionDigits: 2 })} ({aggregates.collectionRate.toFixed(1)}%)</span>
                     <span>{t("Overdue Arrears")}: € {aggregates.overdueTotal.toLocaleString("nl-NL", { minimumFractionDigits: 2 })}</span>
-                    <span>{t("Portfolio Occupancy")}: {aggregates.occupancyRate.toFixed(1)}%</span>
+                    <span>{t("Portfolio Occupancy")}: {aggregates.occupancyRate === null ? "—" : `${aggregates.occupancyRate.toFixed(1)}%`}</span>
                     <span className="text-xs text-[var(--ink-3)] font-sans underline">{t("Click to expand")}</span>
                   </div>
                 ) : (
@@ -662,7 +657,7 @@ function MoneyContent() {
                       <RentAnalyticsLineChart
                         trendPoints={trendPoints}
                         selectedMonth={selectedMonth}
-                        onSelectMonth={setSelectedMonth}
+                        onSelectMonth={setChosenMonth}
                         chartView={chartView}
                         timeHorizon={timeHorizon}
                       />
@@ -710,7 +705,7 @@ function MoneyContent() {
                         : "bg-[var(--bg)] text-[var(--ink-2)] hover:text-[var(--ink)] border border-[var(--line)]"
                     )}
                   >
-                    {t("Overdue Arrears")} ({aggregates.overdueCount})
+                    {t("Overdue Arrears")} ({aggregates.overdueThisMonth})
                   </button>
                   <button
                     type="button"
