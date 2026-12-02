@@ -688,7 +688,7 @@ Open:
   a call with no first token in `LLM_FIRST_TOKEN_TIMEOUT_SEC` (30) is a 504 that `FallbackModel` fails over on; the
   total timeouts (60 s interactive, 180 s quality) are unchanged and a started answer is never cut. Fallbacks get
   `LLM_FALLBACK_THINKING` (low) as a cap (never raised); the primary keeps medium. Long-document agents are exempt
-- Stage and prod terraform: `LLM_FALLBACK_MODELS=google-gla:gemini-3.5-flash,google-gla:gemini-4-hydrogen`,
+- Stage and prod terraform: `LLM_FALLBACK_MODELS=google-gla:gemini-3.5-flash,google-gla:gemini-3.5-flash-lite`,
   `LLM_FALLBACK_THINKING=low`, `LLM_FIRST_TOKEN_TIMEOUT_SEC=30`. **Not applied**: editing the files changes nothing live
   until someone registers the task definitions or runs terraform
 - The ticket-cache switch moved to `core/short_cache.py` so the suite-wide test switch imports no API code

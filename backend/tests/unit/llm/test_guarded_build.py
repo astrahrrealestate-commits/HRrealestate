@@ -18,7 +18,7 @@ def _s(**kw: object) -> Settings:
     base: dict[str, Any] = {
         "llm_model": "google-gla:gemini-3.8-flash",
         "gemini_api_key": "g-test",
-        "llm_fallback_models": "google-gla:gemini-3.5-flash,google-gla:gemini-4-hydrogen",
+        "llm_fallback_models": "google-gla:gemini-3.5-flash,google-gla:gemini-3.5-flash-lite",
     }
     return Settings(database_url="postgresql+psycopg://u:p@h/db", _env_file=None, **{**base, **kw})  # type: ignore[arg-type]
 
@@ -37,7 +37,7 @@ def test_the_chain_is_the_guarded_primary_then_the_guarded_fallbacks_in_order() 
     chain = build_model(_s(), "proposer")
     assert isinstance(chain, FallbackModel)
     assert [type(m) for m in chain.models] == [GuardedModel] * 3
-    assert [m.model_name for m in chain.models] == ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-4-hydrogen"]
+    assert [m.model_name for m in chain.models] == ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"]
     assert all(isinstance(m.wrapped, GoogleModel) for m in chain.models if isinstance(m, GuardedModel))
 
 

@@ -26,7 +26,7 @@ Date: 2026-12-02 · Status: accepted (user, 2026-12-02). Builds on ADR 0019 (rea
    its tier asks for.
 4. The long-document agents (`tiers.SLOW_AGENTS`: person memory, document reader, OCR, classifier, quote reader) get no
    first-token deadline: a scanned or long document legitimately takes longer than 30 s before its first token.
-5. Stage and prod set `LLM_FALLBACK_MODELS=google-gla:gemini-3.5-flash,google-gla:gemini-4-hydrogen` (Gemini only: prod
+5. Stage and prod set `LLM_FALLBACK_MODELS=google-gla:gemini-3.5-flash,google-gla:gemini-3.5-flash-lite` (Gemini only: prod
    refuses any other provider at start-up), `LLM_FALLBACK_THINKING=low`, `LLM_FIRST_TOKEN_TIMEOUT_SEC=30`. A test reads
    the terraform files and runs the values through `Settings` and the prod start-up check.
 
@@ -37,7 +37,11 @@ Date: 2026-12-02 · Status: accepted (user, 2026-12-02). Builds on ADR 0019 (rea
   fallback, at lower quality. If model call logs show 504 "No first token" on calls that would have succeeded, raise
   `LLM_FIRST_TOKEN_TIMEOUT_SEC` or set it to 0 (an env change, no deploy of code).
 - A fallback answer is written at `low` thinking, so it is faster and cheaper, and can be thinner than the primary's.
-- The two fallback model names were not verified against the key (`app.dev.gemini_models` lists what it can call). A
-  name the key cannot call answers 404 and `FallbackModel` moves on, so the cost is one failed hop, not an outage.
+- The fallback names could not be checked against the key (ECS Exec to run `app.dev.gemini_models` answered
+  `TargetNotConnected`). Evidence instead: `gemini-3.5-flash-lite` is prod's fallback today and its logs show no 404;
+  `gemini-3.5-flash` is a known Gemini name; `gemini-2.5-flash-lite` answers 404 for this key (38 times on the prod
+  worker, Nov 27 to Dec 1), so old names are not safe. A first draft named `gemini-4-hydrogen`, which appears nowhere
+  (not in Pydantic AI's known names, not in 14 days of logs); the user chose to drop it. A name the key cannot call
+  answers 404 and `FallbackModel` moves on, so the cost is one failed hop, not an outage.
 - With no fallback configured, a stall now raises the 504 at 30 s instead of the timeout at 60 s; the step retry is
   unchanged.

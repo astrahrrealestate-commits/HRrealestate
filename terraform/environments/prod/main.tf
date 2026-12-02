@@ -172,7 +172,7 @@ module "ecs" {
     { name = "SUPER_AGENT_DEADLINE_SEC", value = "270" },
     # Tried in order when the primary errors or sends no first token within LLM_FIRST_TOKEN_TIMEOUT_SEC (30 s);
     # they think at most LLM_FALLBACK_THINKING (low). Prod allows google-gla:* models only (startup.py).
-    { name = "LLM_FALLBACK_MODELS", value = "google-gla:gemini-3.5-flash,google-gla:gemini-4-hydrogen" },
+    { name = "LLM_FALLBACK_MODELS", value = "google-gla:gemini-3.5-flash,google-gla:gemini-3.5-flash-lite" },
     { name = "LLM_FALLBACK_THINKING", value = "low" },
     { name = "LLM_FIRST_TOKEN_TIMEOUT_SEC", value = "30" },
     { name = "WHATSAPP_PROVIDER", value = "cloud_api" },

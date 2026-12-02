@@ -24,7 +24,7 @@ def _variables(environment: str) -> dict[str, str]:
 @pytest.mark.parametrize("environment", ENVIRONMENTS)
 def test_the_fallbacks_are_gemini_models_thinking_low_with_a_30_second_first_token_deadline(environment: str) -> None:
     variables = _variables(environment)
-    assert variables["LLM_FALLBACK_MODELS"] == "google-gla:gemini-3.5-flash,google-gla:gemini-4-hydrogen"
+    assert variables["LLM_FALLBACK_MODELS"] == "google-gla:gemini-3.5-flash,google-gla:gemini-3.5-flash-lite"
     assert variables["LLM_FALLBACK_THINKING"] == "low"
     assert variables["LLM_FIRST_TOKEN_TIMEOUT_SEC"] == "30"
     assert variables["LLM_MODEL"] == "google-gla:gemini-3.8-flash"
@@ -44,5 +44,5 @@ def test_the_values_load_into_settings_and_pass_the_prod_model_check(environment
         gemini_api_key="g-test",
         _env_file=None,
     )
-    assert settings.llm_fallback_models == ["google-gla:gemini-3.5-flash", "google-gla:gemini-4-hydrogen"]
+    assert settings.llm_fallback_models == ["google-gla:gemini-3.5-flash", "google-gla:gemini-3.5-flash-lite"]
     assert [p for p in production_problems(settings) if "llm" in p or "model" in p] == []
