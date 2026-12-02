@@ -509,6 +509,7 @@ def _ask(
         patch("app.api.agent.routes.run_plan", run_plan or MagicMock(return_value=[])),
         patch("app.api.agent.routes._resolve_calendar_action", resolve),
         patch("app.api.agent.routes._resolve_draft_card", return_value=DRAFT_CARD),
+        patch("app.api.agent.routes._focus_case_sources", return_value=[]),
         patch("app.api.agent.routes.search_hybrid", return_value=[]),
         patch("app.api.agent.routes._research_answer", return_value=None),
         patch("app.api.agent.routes._generate_chat_answer", return_value=None),

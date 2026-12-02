@@ -1157,6 +1157,7 @@ def test_multi_draft_request_expands_to_three_urgency_ordered_cards():
         patch("app.api.agent.routes.Session", return_value=mock_sess),
         patch("app.api.agent.routes.run_agent") as mock_run_agent,
         patch("app.api.agent.routes.run_plan", side_effect=fake_run_plan) as mock_rp,
+        patch("app.api.agent.routes._focus_case_sources", return_value=[]),
         TestClient(app) as client,
     ):
         mock_run_agent.return_value.output = partial_plan

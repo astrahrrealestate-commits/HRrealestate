@@ -361,29 +361,6 @@ def _focus_case_sources(engine: Engine, company_id: UUID, case_id: str | UUID | 
     return list(with_links(engine, company_id, [Source(kind="message", ref=str(msg_id), label=label)]))
 
 
-def _focus_case_sources(engine: Engine, company_id: UUID, case_id: str | UUID | None) -> list[Source]:
-    parsed_cid = case_id if isinstance(case_id, UUID) else _parse_uuid(case_id)
-    if parsed_cid is None:
-        return []
-    with Session(engine) as session:
-        row = session.execute(
-            select(MessageRow.id, MessageRow.sent_at)
-            .join(CaseLink, CaseLink.message_id == MessageRow.id)
-            .where(
-                CaseLink.company_id == company_id,
-                CaseLink.case_id == parsed_cid,
-                MessageRow.company_id == company_id,
-            )
-            .order_by(MessageRow.sent_at.desc(), MessageRow.id.desc())
-            .limit(1)
-        ).first()
-    if row is None:
-        return []
-    msg_id, sent_at = row
-    label = f"Open thread ({sent_at.date().isoformat()})" if sent_at else "Open thread"
-    return list(with_links(engine, company_id, [Source(kind="message", ref=str(msg_id), label=label)]))
-
-
 def _entities(engine: Engine, company_id: UUID, question: str) -> Entities:
     """Who and what the question names, inside the company; a failure costs the hint, never the answer."""
     try:
@@ -713,8 +690,10 @@ def _resolve_draft_card(
                     .limit(1)
                 ).first()
                 if latest_in and isinstance(latest_in.meta, dict):
-                    raw_to = latest_in.meta.get("to") if isinstance(latest_in.meta.get("to"), list) else []
-                    raw_cc = latest_in.meta.get("cc") if isinstance(latest_in.meta.get("cc"), list) else []
+                    meta_to = latest_in.meta.get("to")
+                    meta_cc = latest_in.meta.get("cc")
+                    raw_to = meta_to if isinstance(meta_to, list) else []
+                    raw_cc = meta_cc if isinstance(meta_cc, list) else []
                     own_addrs = company_own_addresses(session, act.company_id)
                     card_reply_all_cc = reply_all_cc(
                         [str(x) for x in raw_to],
@@ -2453,8 +2432,8 @@ def ask_agent(
     if not sources:
         for r in results:
             if r.ok and r.intent in (Intent.draft_reply, Intent.show_drafts, Intent.compose_mail):
-                cid = (r.data or {}).get("case_id")
-                for src in _focus_case_sources(engine, company_id, cid):
+                focus_case = (r.data or {}).get("case_id")
+                for src in _focus_case_sources(engine, company_id, focus_case):
                     if src not in sources:
                         sources.append(src)
     if sources:

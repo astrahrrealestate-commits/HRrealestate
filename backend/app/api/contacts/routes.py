@@ -352,11 +352,13 @@ def get_contact_communications(
                     reply_action = _find_reply_action(msg.id) if msg.direction == Direction.inbound else None
                     email_drafts = _action_to_draft_variants(reply_action, email_labels)
                     m_meta = msg.meta if isinstance(msg.meta, dict) else {}
-                    raw_to = m_meta.get("to") if isinstance(m_meta.get("to"), list) else []
+                    meta_to = m_meta.get("to")
+                    raw_to = meta_to if isinstance(meta_to, list) else []
                     to_list = [str(x).strip() for x in raw_to if str(x).strip()]
                     if not to_list and msg.direction == Direction.inbound and isinstance(m_meta.get("mailbox"), str):
                         to_list = [m_meta["mailbox"].strip()]
-                    raw_cc = m_meta.get("cc") if isinstance(m_meta.get("cc"), list) else []
+                    meta_cc = m_meta.get("cc")
+                    raw_cc = meta_cc if isinstance(meta_cc, list) else []
                     cc_list = [str(x).strip() for x in raw_cc if str(x).strip()]
                     primary_to = (
                         (msg.sender_identity or "")
