@@ -62,3 +62,8 @@ def test_one_extra_id_or_a_long_name_trims_the_choice_never_loses_the_plan() -> 
     plan = ConciergePlan.model_validate({**OLD_STORED_PLAN, "show_cases": ids, "not_matched": ["x" * 200] * 4})
     assert [str(i) for i in plan.show_cases] == ids[:3]
     assert plan.not_matched == ["x" * 80] * 3
+
+
+def test_show_quotes_defaults_to_no_and_old_plans_still_validate() -> None:
+    assert ConciergePlan.model_validate(OLD_STORED_PLAN).show_quotes is False
+    assert ConciergePlan.model_validate({**OLD_STORED_PLAN, "show_quotes": True}).show_quotes is True

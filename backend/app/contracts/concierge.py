@@ -154,3 +154,4 @@ class ConciergePlan(Contract):
     content_earlier: bool = Field(default_factory=bool)  # what a mail should say was given in an earlier turn
     new_mail: bool = Field(default_factory=bool)  # a new mail, not a reply to an open thread
     uses_chat: bool = Field(default_factory=bool)  # the mail's content is what was said in this chat
+    show_quotes: bool = Field(default_factory=bool)  # he wants to see the latest contractor quotes as cards

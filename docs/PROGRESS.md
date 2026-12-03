@@ -817,3 +817,10 @@ Open:
 - Open: only the planner ran on a real model, not the executor, retrieval, drafting or latency; stage QA questions not
   re-run; Q166 and Q248 not reproduced; a looked-up quote
   or invoice is not yet quoted into a reply on an existing thread
+
+### 2026-12-03 `concierge/v16`: the planner chooses to show quotes
+- `show_quotes` (plan flag, `concierge/v16`; v15 stays published): the newest three quotes as cards with an Open in Money
+  button, built from the company's rows (`result_cards.quote_cards`), only for an in-scope plan with no other cards. It
+  replaces the keyword-triggered quote cards removed in ADR 0026. Real model (`3.5-flash`, 6 questions): chosen for
+  "show me the latest quotes" (EN, NL) and "what did the plumber quote", not for "what should I do first?" or "the bill is
+  wrong, what did they write?". Golden `quotes-01..04`, not run as a full set

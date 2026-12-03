@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from pydantic_ai.exceptions import ModelHTTPError, UnexpectedModelBehavior
 
 from app.api.agent import result_cards, verify
+from app.api.agent.cards import ActionButtonData, PreviewCardData
 from app.contracts import ConciergePlan, Intent, PlanStep
 from app.core.errors import AgentFailedError
 from app.core.settings import Settings
@@ -196,3 +197,35 @@ def test_only_the_cases_matched_to_his_words_are_offered() -> None:
     assert verify.candidates([wanted.case_id], [other, wanted]) == ["Sanne"]
     assert verify.candidates([], [other, wanted]) == []
     assert verify.which_one([], "en") == ""
+
+
+def _quote_card() -> PreviewCardData:
+    return PreviewCardData(type="financial_item", badgeLabel="QUOTE", unitLabel="", title="Bakker", targetUrl="/money")
+
+
+@pytest.mark.parametrize(
+    ("shown", "in_scope", "expect_cards"),
+    [(True, True, True), (False, True, False), (True, False, False)],
+)
+def test_quote_cards_appear_only_when_the_plan_chose_them_and_is_in_scope(
+    shown: bool, in_scope: bool, expect_cards: bool
+) -> None:
+    """Words like "quote" or "bill" in the question change nothing: only the plan's `show_quotes` does."""
+    plan = ConciergePlan(
+        in_scope=in_scope, steps=[_step_of(Intent.answer)] if in_scope else [], reply=None, show_quotes=shown
+    )
+    results = [StepResult(Intent.answer, True, "Here they are.", None, None)]
+    buttons = [ActionButtonData(label="Open in Money", actionType="navigate", payload="/money", isPrimary=True)]
+    with (
+        patch("app.api.agent.routes.result_cards.quote_cards", return_value=([_quote_card()], buttons)) as builder,
+        _client(plan, results) as (client, _),
+    ):
+        data = _ask(client, "show me the latest quotes and the bill")
+    assert bool(data["previewCards"]) is expect_cards
+    assert builder.called is expect_cards
+    if expect_cards:
+        assert [a["payload"] for a in data["actions"]] == ["/money"]
+
+
+def _step_of(intent: Intent) -> PlanStep:
+    return PlanStep(intent=intent, case_id=None, task_ref=None, text=None, view=None)

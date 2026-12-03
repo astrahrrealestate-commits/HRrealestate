@@ -81,14 +81,15 @@ def test_prompt_escapes_hostile_text_in_every_block() -> None:
     assert prompt.rstrip().endswith("</message>")
 
 
-def test_prompt_v15_is_current_and_names_every_choice() -> None:
-    assert CONCIERGE.prompt.key == "concierge/v15"
+def test_prompt_v16_is_current_and_names_every_choice() -> None:
+    assert CONCIERGE.prompt.key == "concierge/v16"
     text = load_prompt(CONCIERGE.prompt).text
     flags = ("draft_change", "to_contractor", "reply_all", "content_earlier", "new_mail", "uses_chat")
     for choice in (
         "look_in",
         "deep",
         "show_cases",
+        "show_quotes",
         "not_matched",
         "channel",
         *flags,

@@ -1742,6 +1742,12 @@ def _answer_turn(
             ]
         preview_card = preview_cards_list[0]
         action_buttons.append(result_cards.case_button(shown, len(briefs)))
+    if in_scope and plan is not None and plan.show_quotes and not preview_cards_list:
+        with Session(engine) as quote_session:
+            quote_list, quote_buttons = result_cards.quote_cards(quote_session, company_id)
+        if quote_list:
+            preview_cards_list, preview_card = quote_list, quote_list[0]
+            action_buttons.extend(b for b in quote_buttons if all(a.payload != b.payload for a in action_buttons))
 
     # Ensure answer text clearly introduces single or multiple draft cards without dumping duplicate Draft 1 blocks
     draft_msg_cards = [c for c in preview_cards_list if c.type == "draft_message"]
