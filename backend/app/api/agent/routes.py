@@ -644,11 +644,7 @@ def _resolve_draft_card(
                     if contractor_email
                     else None
                 )
-                contractor_thread_url = (
-                    f"https://mail.google.com/mail/u/0/#search/{quote_plus(contractor_email)}"
-                    if contractor_email
-                    else None
-                )
+                contractor_thread_url = None
 
                 return PreviewCardData(
                     type="draft_message",
@@ -747,6 +743,7 @@ def _resolve_draft_card(
                         own_addrs,
                     )
 
+            is_new_compose = bool(payload.get("compose"))
             ext_url = None
             thread_url = None
             if chan_str == "whatsapp" and clean_phone:
@@ -755,7 +752,8 @@ def _resolve_draft_card(
                     if draft_body
                     else f"https://wa.me/{clean_phone}"
                 )
-                thread_url = f"https://wa.me/{clean_phone}"
+                if not is_new_compose and target_case:
+                    thread_url = f"https://wa.me/{clean_phone}"
             elif chan_str == "gmail" and resolved_recipient:
                 subj_str = str(payload.get("subject") or "Maintenance Update")
                 ext_url = f"https://mail.google.com/mail/?view=cm&fs=1&to={quote_plus(str(resolved_recipient))}&su={quote_plus(subj_str)}&body={quote_plus(draft_body)}"
@@ -763,10 +761,8 @@ def _resolve_draft_card(
                     ext_url += f"&cc={quote_plus(','.join(default_cc))}"
                 if default_bcc:
                     ext_url += f"&bcc={quote_plus(','.join(default_bcc))}"
-                if resolved_thread_ref:
+                if resolved_thread_ref and not is_new_compose:
                     thread_url = f"https://mail.google.com/mail/u/0/#inbox/{resolved_thread_ref}"
-                else:
-                    thread_url = f"https://mail.google.com/mail/u/0/#search/{quote_plus(str(resolved_recipient))}"
 
             raw_variants = payload.get("body_variants") or []
             card_variants = [str(v) for v in raw_variants if v] if isinstance(raw_variants, list) else []

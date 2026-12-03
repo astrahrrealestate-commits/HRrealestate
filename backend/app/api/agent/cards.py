@@ -139,15 +139,15 @@ def build_cards_list(target_cards: list[PreviewCardData]) -> list[AssistantCardD
                         variant="secondary",
                     )
                 )
-            card_actions.append(
-                CardActionData(
-                    label="Open in Inbox",
-                    kind="navigate",
-                    targetUrl=p_card.targetUrl
-                    or (f"/inbox?thread=case-{p_card.caseId}" if p_card.caseId else "/inbox"),
-                    variant="secondary",
+            if p_card.targetUrl or p_card.caseId:
+                card_actions.append(
+                    CardActionData(
+                        label="Open in Inbox",
+                        kind="navigate",
+                        targetUrl=p_card.targetUrl or f"/inbox?thread=case-{p_card.caseId}",
+                        variant="secondary",
+                    )
                 )
-            )
         elif p_card.type == "notice":
             card_actions.append(
                 CardActionData(

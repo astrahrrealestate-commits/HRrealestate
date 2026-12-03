@@ -1335,7 +1335,7 @@ export function AskEstateOSPanel({
                       )}
                       <button
                         type="button"
-                        onClick={() => handleNavigate(pCard?.targetUrl || `/inbox?thread=case-${pCard?.caseId || ""}`)}
+                        onClick={() => handleNavigate(pCard?.targetUrl || (pCard?.caseId ? `/inbox?thread=case-${pCard.caseId}` : "/inbox"))}
                         className="text-[11px] text-[#1a73e8] hover:underline flex items-center gap-1 cursor-pointer font-medium whitespace-nowrap"
                       >
                         <span>{t("Open in Inbox")}</span>
@@ -1611,25 +1611,27 @@ export function AskEstateOSPanel({
                             </button>
                           )}
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const draftText = activeDraftBody ? encodeURIComponent(activeDraftBody) : "";
-                              const baseTarget = pCard?.targetUrl || `/inbox?thread=case-${pCard?.caseId || ""}`;
-                              const urlWithDraft =
-                                draftText && !baseTarget.includes("draft=")
-                                  ? `${baseTarget}${baseTarget.includes("?") ? "&" : "?"}draft=${draftText}`
-                                  : baseTarget;
-                              handleNavigate(urlWithDraft);
-                            }}
-                            className={cn(
-                              "text-[11px] flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap",
-                              cardDark ? "text-[#888888] hover:text-[#FFFFFF]" : "text-[#6B7280] hover:text-[#0A0A0A]"
-                            )}
-                          >
-                            <span>Open in Inbox</span>
-                            <ExternalLink className="w-3 h-3 shrink-0" />
-                          </button>
+                          {(pCard?.targetUrl || pCard?.caseId) && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const draftText = activeDraftBody ? encodeURIComponent(activeDraftBody) : "";
+                                const baseTarget = pCard?.targetUrl || `/inbox?thread=case-${pCard?.caseId}`;
+                                const urlWithDraft =
+                                  draftText && !baseTarget.includes("draft=")
+                                    ? `${baseTarget}${baseTarget.includes("?") ? "&" : "?"}draft=${draftText}`
+                                    : baseTarget;
+                                handleNavigate(urlWithDraft);
+                              }}
+                              className={cn(
+                                "text-[11px] flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap",
+                                cardDark ? "text-[#888888] hover:text-[#FFFFFF]" : "text-[#6B7280] hover:text-[#0A0A0A]"
+                              )}
+                            >
+                              <span>Open in Inbox</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>

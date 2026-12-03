@@ -179,20 +179,15 @@ function InboxContent() {
 
   const deepLinkedRef = useRef<string>("");
   const fetchedByIdRef = useRef(new Set<string>());
+  const localSelectRef = useRef<string>("");
 
   useEffect(() => {
     if (threadParam) {
       const matched = findMatchingThread(threads, threadParam);
       if (matched) {
         setSelectedThreadId(matched.id);
-        if (
-          matched.status === "approved" ||
-          matched.status === "replied" ||
-          matched.status === "closed" ||
-          matched.status === "fyi" ||
-          matched.status === "rejected" ||
-          isActivelySnoozed(matched)
-        ) {
+        const isLocalSelection = localSelectRef.current === matched.id;
+        if (!isLocalSelection && !matchesTab(matched, activeTab)) {
           setActiveTab("all");
         }
       } else {
@@ -204,14 +199,7 @@ function InboxContent() {
             fetchedByIdRef.current.add(fetched.id);
             setThreads((prev) => (findMatchingThread(prev, fetched.id) ? prev : [fetched, ...prev]));
             setSelectedThreadId(fetched.id);
-            if (
-              fetched.status === "approved" ||
-              fetched.status === "replied" ||
-              fetched.status === "closed" ||
-              fetched.status === "fyi" ||
-              fetched.status === "rejected" ||
-              isActivelySnoozed(fetched)
-            ) {
+            if (!matchesTab(fetched, activeTab)) {
               setActiveTab("all");
             }
           });
@@ -219,9 +207,10 @@ function InboxContent() {
       }
     } else {
       deepLinkedRef.current = "";
+      localSelectRef.current = "";
       setSelectedThreadId("");
     }
-  }, [threadParam, threads, loadState, setThreads]);
+  }, [threadParam, threads, loadState, setThreads, activeTab]);
 
   useEffect(() => {
     const handleCustomNav = (e: Event) => {
@@ -234,7 +223,7 @@ function InboxContent() {
           const matched = findMatchingThread(threads, target);
           if (matched) {
             setSelectedThreadId(matched.id);
-            if (matched.status === "approved" || matched.status === "replied" || matched.status === "closed") {
+            if (!matchesTab(matched, activeTab)) {
               setActiveTab("all");
             }
           } else {
@@ -245,7 +234,7 @@ function InboxContent() {
     };
     window.addEventListener("estateos:navigate", handleCustomNav);
     return () => window.removeEventListener("estateos:navigate", handleCustomNav);
-  }, [threads]);
+  }, [threads, activeTab]);
 
   const threadParamRef = useRef(threadParam);
   useEffect(() => {
@@ -385,22 +374,37 @@ function InboxContent() {
     }
   };
 
+  const handleTabChange = useCallback(
+    (nextTab: string) => {
+      setActiveTab(nextTab);
+      localSelectRef.current = "";
+      const tabQuery = nextTab && nextTab !== "all" ? `tab=${encodeURIComponent(nextTab)}` : "";
+      const threadQuery = selectedThreadId ? `thread=${encodeURIComponent(selectedThreadId)}` : "";
+      const qs = [tabQuery, threadQuery].filter(Boolean).join("&");
+      router.replace(qs ? `/inbox?${qs}` : "/inbox", { scroll: false });
+    },
+    [router, selectedThreadId]
+  );
+
   const handleSelectThread = useCallback(
     (id: string) => {
       setSelectedThreadId(id);
       setShowThreadsDrawer(false);
       readOnOpenRef.current = id;
+      localSelectRef.current = id;
 
+      const tabQuery = activeTab && activeTab !== "all" ? `tab=${encodeURIComponent(activeTab)}` : "";
       if (id) {
         const target = threads.find((t) => t.id === id);
         setThreads((prev) => prev.map((t) => (t.id === id ? { ...t, isRead: true } : t)));
         void markThreadRead(target?.caseId || id, true);
-        router.push(`/inbox?thread=${encodeURIComponent(id)}`, { scroll: false });
+        const qs = [tabQuery, `thread=${encodeURIComponent(id)}`].filter(Boolean).join("&");
+        router.push(`/inbox?${qs}`, { scroll: false });
       } else {
-        router.push("/inbox", { scroll: false });
+        router.push(tabQuery ? `/inbox?${tabQuery}` : "/inbox", { scroll: false });
       }
     },
-    [router, setThreads, threads]
+    [activeTab, router, setThreads, threads]
   );
 
   const handleMarkUnread = useCallback(
@@ -683,8 +687,12 @@ function InboxContent() {
   };
 
   const filteredAndSortedThreads = useMemo(() => {
-    // The server already filtered and searched; this only drops rows his own clicks just moved out of the view.
-    const result = threads.filter((t) => matchesTab(t, activeTab) && matchesFilters(t, selectedFilterIds));
+    // The server already filtered and searched; keep the currently open unread row visible until tab switch.
+    const result = threads.filter(
+      (t) =>
+        (matchesTab(t, activeTab) || (activeTab === "unread" && t.id === selectedThreadId)) &&
+        matchesFilters(t, selectedFilterIds)
+    );
 
     const urgencyTier = (t: InboxThread) => {
       if (t.urgency === "emergency") return 0;
@@ -891,7 +899,7 @@ function InboxContent() {
           <FilterBar
             tabs={tabs}
             activeTab={activeTab}
-            onTabChange={setActiveTab}
+            onTabChange={handleTabChange}
             searchQuery={searchQuery}
             onSearchChange={setSearchQuery}
             filterGroups={filterGroups}

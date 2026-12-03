@@ -238,14 +238,14 @@ function MoneyContent() {
       const matched = findMatchingTransaction(allTransactions, invoiceParam, txParam, tenantParam);
       if (matched) {
         setSelectedTx(matched);
-        if (matched.status === "overdue") {
-          setActiveTab("overdue");
-        } else if (matched.status === "paid") {
-          setActiveTab("paid");
+        if (activeTab !== "all" && activeTab !== matched.status) {
+          if (matched.status === "overdue" || matched.status === "paid" || matched.status === "pending") {
+            setActiveTab(matched.status);
+          }
         }
       }
     }
-  }, [invoiceParam, txParam, tenantParam, allTransactions]);
+  }, [invoiceParam, txParam, tenantParam, allTransactions, activeTab]);
 
   // Listen for instant custom navigation events (handles same-page Super Agent clicks)
   useEffect(() => {
@@ -262,17 +262,17 @@ function MoneyContent() {
         const matched = findMatchingTransaction(allTransactions, inv, tx, tnt);
         if (matched) {
           setSelectedTx(matched);
-          if (matched.status === "overdue") {
-            setActiveTab("overdue");
-          } else if (matched.status === "paid") {
-            setActiveTab("paid");
+          if (activeTab !== "all" && activeTab !== matched.status) {
+            if (matched.status === "overdue" || matched.status === "paid" || matched.status === "pending") {
+              setActiveTab(matched.status);
+            }
           }
         }
       }
     };
     window.addEventListener("estateos:navigate", handleCustomNav);
     return () => window.removeEventListener("estateos:navigate", handleCustomNav);
-  }, [allTransactions]);
+  }, [allTransactions, activeTab]);
 
   useEffect(() => {
     superAgent.setCurrentPageName("Money");

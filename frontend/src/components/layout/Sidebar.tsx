@@ -132,7 +132,7 @@ export function Sidebar() {
       section: "dashboard",
       href: "/",
       icon: Home,
-      badge: effectiveCount > 0 ? `(${effectiveCount} ${t("nav.today_badge") || "Today"})` : undefined,
+      badge: effectiveCount > 0 ? `(${effectiveCount})` : undefined,
     },
     {
       label: t("nav.messages") || "Messages",
