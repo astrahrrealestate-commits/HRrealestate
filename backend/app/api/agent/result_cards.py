@@ -12,11 +12,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.agent.cards import ActionButtonData, PreviewCardData
+from app.api.agent.verify import shown_name
 from app.contracts import ActionType
 from app.contracts.sourced_answer import Source
 from app.core.ids import case_ref as short_case_ref
 from app.core.logging import get_logger
-from app.db.models import ActionRow, Person
+from app.db.models import ActionRow, Person, QuoteRow
 from app.llm.agents.owner_qa import CaseBrief
 from app.pipeline.concierge_sanitize import redact_contact
 
@@ -316,3 +317,36 @@ def documents(
         Source(kind="document", ref=str(r["document_id"]), label=str(r.get("title") or "Document")[:120]) for r in rows
     ]
     return cards, buttons, sources
+
+
+MAX_QUOTES = 3
+
+
+def quote_cards(session: Session, company_id: UUID) -> tuple[list[PreviewCardData], list[ActionButtonData]]:
+    """The planner's `show_quotes` choice: the company's newest quotes as cards, with a button to Money."""
+    rows = session.scalars(
+        select(QuoteRow).where(QuoteRow.company_id == company_id).order_by(QuoteRow.quote_date.desc()).limit(MAX_QUOTES)
+    ).all()
+    cards: list[PreviewCardData] = []
+    for row in rows:
+        vendor = session.get(Person, row.person_id) if row.person_id else None
+        name = shown_name(vendor.display_name) if vendor and vendor.display_name else "Contractor quote"
+        status = row.status.value.replace("_", " ")
+        cards.append(
+            PreviewCardData(
+                type="financial_item",
+                badgeLabel="QUOTE",
+                badgeColor="amber",
+                unitLabel="",
+                title=name,
+                body=f"Status: {status}",
+                amount=f"{row.currency} {row.total:,.2f}" if row.total is not None else None,
+                contractor=name,
+                dueDate=row.quote_date.strftime("%d %b %Y"),
+                status=status,
+                caseId=str(row.case_id) if row.case_id else None,
+                targetUrl="/money",
+            )
+        )
+    buttons = [ActionButtonData(label="Open in Money", actionType="navigate", payload="/money", isPrimary=True)]
+    return cards, buttons if cards else []
