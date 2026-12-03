@@ -68,6 +68,10 @@ def force_fake_calendar():
         yield fake
 
 
+# the day the planner read from "Friday": always ahead, so a booking is never refused as passed
+NEXT_FRIDAY = (datetime.now(AMSTERDAM) + timedelta(days=10)).date().isoformat()
+
+
 def _step(intent: Intent, *, text: str | None = None, case_id: UUID | None = None, **chosen: Any) -> PlanStep:
     return PlanStep(intent=intent, case_id=case_id, task_ref=None, text=text, view=None, **chosen)
 
@@ -362,7 +366,15 @@ def test_super_agent_schedule_command_returns_preview_card():
         TestClient(app) as client,
     ):
         planner.return_value.output = _plan(
-            _step(Intent.calendar, text=query, calendar_action="book", person="Kevin", place="Keizersgracht 42-A")
+            _step(
+                Intent.calendar,
+                text=query,
+                calendar_action="book",
+                person="Kevin",
+                place="Keizersgracht 42-A",
+                on=NEXT_FRIDAY,
+                at="15:00",
+            )
         )
         res = client.post("/api/agent/ask", json={"query": query})
         assert res.status_code == 200
@@ -457,10 +469,17 @@ DRAFTED = StepResult(
 
 
 BOOK_PLUMBER = PlanStep(
-    intent=Intent.calendar, case_id=None, task_ref=None, view=None,
+    intent=Intent.calendar,
+    case_id=None,
+    task_ref=None,
+    view=None,
     text="book the plumber Thursday at 10:00 at Keizersgracht",
-    calendar_action="book", person="Jan Plumber", place="Keizersgracht",
-)  # fmt: skip
+    calendar_action="book",
+    person="Jan Plumber",
+    place="Keizersgracht",
+    on=NEXT_FRIDAY,
+    at="10:00",
+)
 
 
 def _portfolio_session() -> MagicMock:
@@ -629,7 +648,14 @@ def test_a_calendar_step_the_helper_cannot_place_points_to_the_calendar_page() -
 @pytest.mark.parametrize(
     "step",
     [
-        _step(Intent.calendar, text="book a focus review Friday at 3 PM", calendar_action="book", person="self"),
+        _step(
+            Intent.calendar,
+            text="book a focus review Friday at 3 PM",
+            calendar_action="book",
+            person="self",
+            on=NEXT_FRIDAY,
+            at="15:00",
+        ),
         _step(Intent.calendar, text="show visits this week", calendar_action="show"),
     ],
 )

@@ -170,12 +170,20 @@ def rest_plan(plan: ConciergePlan, api_intents: Collection[Intent]) -> Concierge
     """`plan` without the steps the API layer answers (unchanged when there are none). The model's reply or research
     stays only when the WHOLE plan could show it: an answer must never sit beside a real action's summary just because
     the action was answered elsewhere (`concierge_reply.reply_allowed`)."""
-    steps = [s for s in plan.steps if s.intent not in api_intents]
-    if len(steps) == len(plan.steps):
+    kept = [at for at, s in enumerate(plan.steps) if s.intent not in api_intents]
+    if len(kept) == len(plan.steps):
         return plan
+    steps = [_moved(plan.steps[at], kept) for at in kept]
     shown = reply_allowed(plan)
     update = {"steps": steps, "reply": plan.reply if shown else None, "needs_research": plan.needs_research and shown}
     return plan.model_copy(update=update)
+
+
+def _moved(step: PlanStep, kept: list[int]) -> PlanStep:
+    """The step with `uses_step` counting only the kept steps; -1 (cannot run) when it used a removed one."""
+    if step.uses_step is None:
+        return step
+    return step.model_copy(update={"uses_step": kept.index(step.uses_step) if step.uses_step in kept else -1})
 
 
 def rest_position(plan: ConciergePlan, api_intents: Collection[Intent]) -> int | None:

@@ -12,14 +12,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.agent.cards import ActionButtonData, PreviewCardData
-from app.api.agent.verify import shown_name
 from app.contracts import ActionType
 from app.contracts.sourced_answer import Source
 from app.core.ids import case_ref as short_case_ref
 from app.core.logging import get_logger
 from app.db.models import ActionRow, Person, QuoteRow
 from app.llm.agents.owner_qa import CaseBrief
-from app.pipeline.concierge_sanitize import redact_contact
+from app.pipeline.concierge_sanitize import redact_contact, shown_name
 
 log = get_logger(__name__)
 MAX_ROWS = 15

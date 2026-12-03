@@ -103,6 +103,7 @@ from app.directory.contacts import link_secondary_identity
 from app.ingestion.gmail_sync import sync_mailbox
 from app.ingestion.process import IngestDeps, company_mailboxes, owner_addresses
 from app.pipeline import case_done, dashboard_decisions
+from app.pipeline.concierge_proposals import FIXED_NOTES
 from app.pipeline.dashboard_decisions import is_suspicious
 from app.pipeline.enhance import enhance_draft
 from app.pipeline.enhance_history import commit_enhanced_draft, undo_enhanced_draft
@@ -304,6 +305,7 @@ def _build_drafts(
             }
         variants = (reply_action.payload.get("body_variants") or [])[:2]
         raw_commitments = [str(c) for c in reply_action.payload.get("commitments") or []]
+        notes = [n for n in reply_action.payload.get("draft_notes") or [] if n in FIXED_NOTES]  # fixed texts only
         raw_sources = [str(s) for s in reply_action.payload.get("sources") or []]
         if not raw_sources:
             inferred: list[str] = []
@@ -332,6 +334,7 @@ def _build_drafts(
                     "text": text,
                     "commitments": commitments,  # every promise the draft makes, shown next to Approve (M13)
                     "sources": raw_sources,
+                    "notes": notes,  # reused chat, earlier-turn or lookup text: said on the card too
                 }
             )
             whatsapp_drafts.append(
@@ -342,6 +345,7 @@ def _build_drafts(
                     "text": text,
                     "commitments": commitments,  # every promise the draft makes, shown next to Approve (M13)
                     "sources": raw_sources,
+                    "notes": notes,  # reused chat, earlier-turn or lookup text: said on the card too
                 }
             )
 

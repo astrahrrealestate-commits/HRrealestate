@@ -10,19 +10,28 @@ from uuid import UUID
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from app.api.agent.calendar_match import open_case_on, people_matching, units_matching
+from app.api.agent import calendar_find
+from app.api.agent.calendar_match import open_case_on
+from app.api.agent.calendar_time import planned_window
 from app.api.agent.cards import ActionButtonData, PreviewCardData
-from app.api.agent.verify import MAX_SUGGESTED, close_matches, shown_name, which_one
+from app.api.agent.verify import MAX_SUGGESTED, close_matches, which_one
 from app.channels.calendar import CalendarUnavailableError, get_calendar_client
 from app.contracts import Channel, PlanStep
 from app.core.localtime import to_local
 from app.db.enums import PersonKind
 from app.db.models import Case, ChannelIdentity, Person, Unit
 from app.db.models.calendar import CalendarEventRow
-from app.llm.agents.calendar import TimeNotStatedError, propose_calendar_event
+from app.llm.agents.calendar import propose_calendar_event
+from app.pipeline.concierge_sanitize import shown_name
+from app.pipeline.named_records import people_matching, people_of_trade, units_matching
 
 OWN_TIME = "self"  # the plan's `person` for a block of the owner's own time
 LOOK_OR_BOOK = "Should I show your visits, or book one? If booking, tell me who, where, the day and the time."
+WHICH_DAY = "Which day should the visit with {who} at {where} be? I do not guess a meeting date."
+WHAT_TIME = "What time should the visit with {who} at {where} be? I do not guess a meeting time."
+WHICH_DAY_TIME = "Which day and time should the visit with {who} at {where} be? I do not guess either."
+PASSED = "That time has passed. Which day and time should the visit with {who} at {where} be?"
+ASK = {"day": WHICH_DAY, "time": WHAT_TIME, "both": WHICH_DAY_TIME, "passed": PASSED}
 WHO_AND_WHEN = "Who is this meeting or visit with (and which property if applicable), plus the day and time?"
 NOT_ON_FILE = "I don't have “{name}” in your records, so I booked nothing. Tell me the name as it is on file."
 
@@ -35,6 +44,10 @@ def resolve_calendar(step: PlanStep, engine: Engine, company_id: UUID) -> Resolv
     with Session(engine) as session:
         if step.calendar_action == "show":
             return _upcoming(session, company_id)
+        if step.calendar_action == "search":
+            return calendar_find.search(session, company_id, step)
+        if step.calendar_action == "reschedule":
+            return calendar_find.reschedule(session, company_id, step)
         return _propose(session, company_id, step)
 
 
@@ -67,9 +80,22 @@ def _propose(session: Session, company_id: UUID, step: PlanStep) -> Resolved:
         if people:
             return _ambiguous([p.display_name for p in people])
         return _missing(named_person, _names(session, company_id))
+    if step.trade and not people:  # "the plumber": the contacts whose recorded trade it is
+        people = people_of_trade(session, company_id, step.trade)
+        if len(people) != 1:
+            return (
+                _ambiguous([p.display_name for p in people])
+                if people
+                else _missing(step.trade, _trades(session, company_id))
+            )
     if not units and not people and not own_time:
         return WHO_AND_WHEN, None, [], ["Awaiting appointment details"]
-    return _book(session, company_id, step.text or "", units[0] if units else None, people[0] if people else None)
+    return _book(session, company_id, step, units[0] if units else None, people[0] if people else None)
+
+
+def _trades(session: Session, company_id: UUID) -> list[str]:
+    people = session.scalars(select(Person).where(Person.company_id == company_id, Person.valid_to.is_(None))).all()
+    return sorted({p.trade for p in people if p.trade and p.kind != PersonKind.other})
 
 
 def _ambiguous(labels: list[str]) -> Resolved:
@@ -77,7 +103,7 @@ def _ambiguous(labels: list[str]) -> Resolved:
 
 
 def _book(
-    session: Session, company_id: UUID, request: str, target_unit: Unit | None, matched_c: Person | None
+    session: Session, company_id: UUID, step: PlanStep, target_unit: Unit | None, matched_c: Person | None
 ) -> Resolved:
     target_case: Case | None = open_case_on(session, company_id, target_unit) if target_unit else None
     is_block = matched_c is None and target_unit is None
@@ -107,21 +133,19 @@ def _book(
         else ("focus_block" if is_block and matched_c is None else "meeting")
     )
 
+    window, missing = planned_window(step.on, step.at, step.until, datetime.now(UTC))
+    if window is None or missing:
+        asked = ASK[missing or "both"]
+        return asked.format(who=contractor_name, where=addr), None, [], ["Awaiting appointment time"]
     try:
         proposal = propose_calendar_event(
-            message_text=request,
+            message_text=step.text or "",
+            window=window,
             property_address=addr,
             calendar_client=get_calendar_client(),
             contractor_name=contractor_name,
             contractor_email=contractor_email,
             lockbox_pin=getattr(target_unit, "lockbox_code", None),
-        )
-    except TimeNotStatedError:
-        return (
-            "Which day and time should the visit be? I do not guess a meeting time.",
-            None,
-            [],
-            ["Awaiting appointment time"],
         )
     except CalendarUnavailableError as exc:
         return (

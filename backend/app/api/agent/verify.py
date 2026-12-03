@@ -8,7 +8,7 @@ from rapidfuzz import fuzz, process
 
 from app.api.agent.turn_budget import TOO_SLOW
 from app.llm.agents.owner_qa import CaseBrief
-from app.pipeline.concierge_sanitize import plain_line, redact_contact
+from app.pipeline.concierge_sanitize import shown_name
 
 PLAN_UNREADABLE = "I could not process that, so nothing was done. Please ask it again, perhaps in other words."
 MODEL_DOWN = "I couldn't reach the AI model just now, so nothing was done. Please ask again in a minute."
@@ -17,8 +17,6 @@ REST_UNANSWERED = "I couldn't answer the rest of your question."
 LIMIT_REACHED = "The AI limit for now is reached, so nothing was done. Inbox, approvals and your tasks still work."
 CLOSE_SCORE = 70.0
 MAX_SUGGESTED = 3
-MAX_SHOWN_NAME = 80
-_MARKUP = str.maketrans("", "", "[]<>*_`|#")  # without brackets no markdown link forms
 _NOT_FOUND = {
     "en": "I don't have “{name}” in your records.",
     "nl": "Ik heb “{name}” niet in uw gegevens.",
@@ -52,13 +50,6 @@ def localised(text: str, language: str) -> str:
     for english, dutch in _DUTCH.items():
         text = text.replace(english, dutch)
     return text
-
-
-def shown_name(text: str) -> str:
-    """A name or label as Astra may write it. It may come from a mail's From line: links, addresses and numbers are
-    redacted, markdown characters dropped, and it is cut short."""
-    # markup out first: a value split by it ("NL91_ABNA…") would otherwise be put together after redaction
-    return redact_contact(plain_line(text).translate(_MARKUP)).strip()[:MAX_SHOWN_NAME]
 
 
 def close_matches(name: str, known: Sequence[str], language: str) -> str:

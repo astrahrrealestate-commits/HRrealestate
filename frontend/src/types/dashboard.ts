@@ -19,6 +19,7 @@ export interface DraftOption {
   dutchMeaning?: string; // cached Dutch of an English draft
   commitments?: string[]; // promises made in this reply, shown above Approve
   sources?: string[]; // sources/research used for drafting this message
+  notes?: string[]; // what the owner must know before sending: the draft reused chat, earlier-turn or lookup text
 }
 
 export interface MultiPartyDrafts {

@@ -28,6 +28,10 @@ _PHONE = re.compile(r"\+?\d(?:[\s()./+--]*\d){7,}")  # 8+ digits; a held d
 _RESTORE = re.compile("([-])")
 
 
+MAX_SHOWN_NAME = 80
+_MARKUP = str.maketrans("", "", "[]<>*_`|#")  # without brackets no markdown link forms
+
+
 def _normalise(text: str) -> str:
     """Control characters become spaces, format and private-use characters vanish, whitespace collapses."""
     kept = []
@@ -98,6 +102,13 @@ def safe_question(text: str) -> str:
 def plain_line(text: str) -> str:
     """One line of model text, normalised (control/format/private-use characters out, whitespace collapsed)."""
     return _normalise(text)
+
+
+def shown_name(text: str) -> str:
+    """A name or label as Astra may write it. It may come from a mail's From line: links, addresses and numbers are
+    redacted, markdown characters dropped, and it is cut short."""
+    # markup out first: a value split by it ("NL91_ABNA…") would otherwise be put together after redaction
+    return redact_contact(plain_line(text).translate(_MARKUP)).strip()[:MAX_SHOWN_NAME]
 
 
 def normalise_query(text: str) -> str:

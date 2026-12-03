@@ -7,10 +7,11 @@ from uuid import uuid4
 
 import pytest
 
-from app.api.agent import calendar_match, calendar_step
+from app.api.agent import calendar_step
 from app.contracts import Intent, PlanStep
 from app.db.enums import PersonKind
 from app.db.models import Person, Unit
+from app.pipeline import named_records
 
 COMPANY = uuid4()
 UNIT = Unit(id=uuid4(), company_id=COMPANY, address="Keizersgracht 42-A")
@@ -93,7 +94,7 @@ def test_a_near_miss_offers_the_name_on_file_and_still_books_nothing() -> None:
 def test_a_place_matches_whole_words_only(place: str, units: list[str], found: list[str]) -> None:
     session = MagicMock()
     session.scalars.return_value.all.return_value = [Unit(id=uuid4(), company_id=COMPANY, address=u) for u in units]
-    assert [u.address for u in calendar_match.units_matching(session, COMPANY, place)] == found
+    assert [u.address for u in named_records.units_matching(session, COMPANY, place)] == found
 
 
 def test_two_people_of_one_name_are_asked_about_not_called_unknown() -> None:

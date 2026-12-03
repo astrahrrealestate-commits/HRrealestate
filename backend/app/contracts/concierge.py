@@ -99,11 +99,22 @@ class PlanStep(Contract):
         ]
         | None
     )
-    # concierge/v14, `calendar` steps only: look visits up or book one, and who and where as the owner named them. The
+    # `calendar` steps: list, search, book or move visits, and who and where as the owner named them (case steps carry
+    # `person`/`place` too, to check the case chosen). The
     # names are looked up in the company's own rows; ids and invitees never come from the model.
-    calendar_action: Literal["show", "book"] | None = Field(default_factory=_none)
+    calendar_action: Literal["show", "book", "search", "reschedule"] | None = Field(default_factory=_none)
     person: Name | None = Field(default_factory=_none)
     place: Name | None = Field(default_factory=_none)
+    # concierge/v15: this step works on what an earlier step of the plan returned (that step's index), with `pick`
+    # "latest" on the newest case it returned. Model output: only case ids found in the company's rows are handed on.
+    uses_step: int | None = Field(default_factory=_none)
+    pick: Literal["latest"] | None = Field(default_factory=_none)
+    # `calendar`: the day (YYYY-MM-DD) and clock times (HH:MM, Amsterdam) the planner read from his message. For
+    # `search` the day asked about, for `book` the visit, for `reschedule` the NEW time. Code validates them.
+    on: Annotated[str, max_len(10)] | None = Field(default_factory=_none)
+    at: Annotated[str, max_len(5)] | None = Field(default_factory=_none)
+    until: Annotated[str, max_len(5)] | None = Field(default_factory=_none)
+    trade: Name | None = Field(default_factory=_none)  # `calendar`: a trade he named ("plumber") instead of a name
 
 
 MAX_PLAN_STEPS = 4

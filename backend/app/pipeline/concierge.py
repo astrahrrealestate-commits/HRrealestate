@@ -3,12 +3,12 @@
 A plan is untrusted model output. Out-of-scope plans run nothing. A `case_id` must be one the planner was shown as
 company data (the brief's open cases or a case id on a resolved page-facts line); any other id, including one copied
 from tenant text, gets "open that case's page first" (whether or not it exists). Each `case_id`/`task_ref` is then
-resolved company-scoped before use; a bad step fails on its own and the plan goes on. A handler error fails only its
+resolved company-scoped before use; a bad step fails on its own and the plan goes on. `concierge_chain` orders the
+steps: slow reads together, a step that uses an earlier one after it. A handler error fails only its
 step, except transient infrastructure errors, which propagate so the calling DBOS step retries.
 """
 
 from collections.abc import Collection, Sequence
-from dataclasses import replace
 from datetime import datetime
 from uuid import UUID
 
@@ -23,8 +23,10 @@ from app.llm.agents.owner_qa import REFUSAL_ANSWER, page_case_ids
 from app.llm.page_blocks import NO_PAGE, PagePrompt
 from app.pipeline import (
     case_repo,
+    concierge_chain,
     concierge_chase,
     concierge_documents,
+    concierge_named,
     concierge_proposals,
     concierge_reads,
     concierge_writes,
@@ -76,7 +78,6 @@ _NEEDS_CASE = frozenset(
     {
         Intent.case_status,
         Intent.draft_reply,
-        Intent.show_drafts,
         Intent.chase_now,
         Intent.reschedule_wait,
         Intent.mark_received,
@@ -183,6 +184,7 @@ def _run_step(ctx: Ctx, step: PlanStep) -> StepResult:
     try:
         with Session(ctx.engine) as session:
             problem = check_step(session, ctx.company_id, step, ctx.known_cases)
+            problem = problem or concierge_named.named_problem(session, ctx.company_id, step, ctx.question)
         if problem is not None:
             log.info("concierge.step_rejected", company_id=str(ctx.company_id), intent=step.intent.value)
             return failed(step, problem)
@@ -228,4 +230,4 @@ def run_plan(
         needs_research=plan.needs_research and reply_allowed(plan), research=research, history=tuple(history),
         plan=plan,
     )  # fmt: skip
-    return [_run_step(replace(ctx, step_index=i), step) for i, step in enumerate(plan.steps[:MAX_STEPS])]
+    return concierge_chain.run(ctx, plan.steps[:MAX_STEPS], _run_step)

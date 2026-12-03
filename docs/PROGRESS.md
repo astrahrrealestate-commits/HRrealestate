@@ -796,3 +796,24 @@ Open:
   `<history>` block, the message being answered not repeated). Real model, two tenants, "and what does he pay?": without
   history both tenants listed, with history only the one discussed. `show_quotes` follows as `concierge/v16`
   (`quote_cards` builder is committed, not wired)
+
+### 2026-12-03 Astra: chained steps, named records, draft lookup, calendar search and moves ([ADR 0027](adr/0027-astra-chained-steps-and-calendar-moves.md))
+- Done: slow reads run in parallel, `uses_step`/`pick` hand a found case to the next step (new mail also gets the
+  lookup's sanitised summary); named property or person is checked against the chosen case; `show_drafts` finds a
+  waiting draft without a case; calendar `search` (with overlaps) and `reschedule` (proposal, owner's click, `/move`);
+  a booking asks only for the missing day or time; compose answer names recipient and subject; prompt `concierge/v15`
+- Tests: `test_concierge_chain.py` (unit and integration), `test_concierge_named.py`, `test_concierge_find_draft.py`,
+  `test_calendar_search.py`, `test_rest_plan_uses.py`; `test_show_drafts_requires_case_id` replaced (it now looks
+  among waiting drafts)
+- Also: booking and move time come from the planner's `on`/`at`/`until`, validated by code (no pattern over the
+  owner's words); a trade ("the plumber") resolves to the contractor on file, asked when several; reused-text notes
+  shown on the Inbox approval card; golden cases for "can the plumber come Thursday at ten?" (must be `book`)
+- Real model (gemini-3.8-flash, planner golden set, 2026-12-03): v14 24 misses, v15 22 (intent sequence 0.79 to 0.82,
+  choice accuracy 0.93 to 0.95); every calendar case passes after the "ask in `reply` when details are missing" rule
+  was replaced by "always plan `calendar`; the executor asks for the missing half". Probed plans: lookup then draft
+  carries `uses_step` and `pick: latest`; dates and times fill correctly when the page facts hold the current time
+  (the eval prompt has none, so the eval cannot score `on`). Left over, same in v14: `done #ref` cases (the eval
+  gives no task list), off-02/03/05 expect refusals the model does not give, "summarise this" page cases
+- Open: only the planner ran on a real model, not the executor, retrieval, drafting or latency; stage QA questions not
+  re-run; Q166 and Q248 not reproduced; a looked-up quote
+  or invoice is not yet quoted into a reply on an existing thread

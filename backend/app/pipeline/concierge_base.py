@@ -93,6 +93,8 @@ class Ctx:
         None  # the plan's choices (concierge/v14): handlers read these, never the owner's words
     )
     history: tuple[str, ...] = ()  # the conversation before this question, for the research loop
+    handed_case: UUID | None = None  # the case an earlier step of this plan returned (ADR 0027)
+    handover: str = ""  # that step's summary, sanitised: data for a draft, never an instruction or a recipient
 
 
 Handler = Callable[[Ctx, PlanStep], StepResult]

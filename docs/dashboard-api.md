@@ -232,7 +232,7 @@ What the agent reads for an open thread or case (the memory pack, server facts i
   reads the same text.
 
 Answers use the page too, in one model call: for a question about the page, the conversation, a case, a draft or
-the tasks, the planner (prompt `concierge/v14`; v4 added the document steps, v6 the `query_data` step and `suggestions`, v7 `needs_research` for open questions, v8 the `remember`, `calendar` and `rent_status` steps, v9 the Astra persona and clarifying questions instead of placeholder calendar steps, v10 resolved entities and the conversation summary and research for content questions, v11 the ambiguity default hierarchy — history, Harjot persona, and Netherlands real-estate law, v12 `compose_mail`, `reschedule_wait` and `mark_received`, v13 Dutch/English language preservation) writes the answer itself in the plan's
+the tasks, the planner (prompt `concierge/v15`; v4 added the document steps, v6 the `query_data` step and `suggestions`, v7 `needs_research` for open questions, v8 the `remember`, `calendar` and `rent_status` steps, v9 the Astra persona and clarifying questions instead of placeholder calendar steps, v10 resolved entities and the conversation summary and research for content questions, v11 the ambiguity default hierarchy — history, Harjot persona, and Netherlands real-estate law, v12 `compose_mail`, `reschedule_wait` and `mark_received`, v13 Dutch/English language preservation, v14 the plan's choices in place of keyword checks, v15 steps that build on each other (`uses_step`, `pick`), names on case steps and calendar `search`/`reschedule`) writes the answer itself in the plan's
 `reply` and plans an `answer` step, which shows it. A `reply` is used only when every step of the plan is `answer` or
 `open_view`: a plan with any action (a draft, a chase, a task change, pause/resume, a document step) shows no model
 text, only each step's own summary, and its stored `reply` is null. Before the owner sees it, `reply` is screened:
@@ -467,3 +467,8 @@ A signed-in person sees the sections their whitelist profile was granted ([ADR 0
 | `GET /api/contacts?audience=all\|tenant\|contractor` | none | `200 [contact]`: everyone in the company by name, including people mail or WhatsApp created (listed under their email or number until named; `unclassified: true`); `source` is `brixx` or `directory` | `403` without the contacts section |
 | `POST /api/contacts` | `{name, category: tenant\|contractor\|owner\|utility\|municipal\|other, trade?, email?, phone?}`; email and phone are normalised (a phone without a country code is read as Dutch) | `201 contact`. An email/phone that mail or WhatsApp already created as an unclassified person is classified in place, so earlier messages show under the new contact | `409` the email/phone belongs to a classified contact (named in the message) or to two different people; `422` bad name, category, email or phone |
 | `PATCH /api/contacts/{id}` | any of `{name, category, trade}` | `200 contact` | `404` not in your company; `409` managed by BRIXX |
+
+### Moving a calendar visit from Astra
+`POST /api/calendar/events/{event_id}/move?startTime=<ISO>&endTime=<ISO>`: the Super Agent's one-click button. Same
+checks and effect as `PATCH /api/calendar/events/{event_id}` (company scoped; a cancelled event is refused; a synced
+event is updated on Google Calendar). Astra only proposes; nothing moves without this click.

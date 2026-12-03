@@ -91,6 +91,7 @@ from app.pipeline.concierge import StepResult, run_plan
 from app.pipeline.concierge_base import NEED_DETAIL, NOT_FOUND, NOT_SHOWN, Researched, Researcher, ResearchScope
 from app.pipeline.concierge_entities import NO_ENTITIES, Entities, resolve_entities
 from app.pipeline.concierge_outcome import task_brief
+from app.pipeline.concierge_proposals import FROM_CHAT_NOTE, FROM_EARLIER_NOTE, FROM_LOOKUP_NOTE
 from app.pipeline.concierge_reply import prepare_plan, screen_reply
 from app.pipeline.concierge_sanitize import sanitize
 from app.pipeline.page_facts import facts_text, resolve_page_facts
@@ -102,8 +103,6 @@ from app.superagent.turn import make_researcher
 from app.tools.query_agent.agent import sanitize_rows_for_display
 
 REPLY_ALL_HINT = "That mail had other recipients. Use Reply all on the card to add them; check each address."
-FROM_CHAT_NOTE = "This draft includes text from this chat. Check it before sending."
-FROM_EARLIER_NOTE = "This draft uses what you wrote earlier in this chat. Check it is about the right person."
 router = APIRouter(prefix="/api/agent", tags=["agent"], dependencies=[Depends(require_agent)])
 log = get_logger(__name__)
 
@@ -1817,6 +1816,8 @@ def _answer_turn(
         ans_text = f"{FROM_CHAT_NOTE}\n\n{ans_text}"
     if any(r.ok and r.data and r.data.get("from_earlier") for r in results):
         ans_text = f"{FROM_EARLIER_NOTE}\n\n{ans_text}"
+    if any(r.ok and r.data and r.data.get("includes_lookup") for r in results):
+        ans_text = f"{FROM_LOOKUP_NOTE}\n\n{ans_text}"
 
     if len(draft_msg_cards) == 1:
         asked = plan.channel if plan else None

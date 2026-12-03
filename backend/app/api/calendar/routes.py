@@ -287,6 +287,35 @@ def reschedule_calendar_event(
         return _event_response(evt)
 
 
+@router.post("/events/{event_id}/move", response_model=CalendarEventResponse, dependencies=[Depends(decide_limit)])
+def move_calendar_event(
+    event_id: str,
+    start: Annotated[str, Query(alias="startTime")],
+    end: Annotated[str, Query(alias="endTime")],
+    engine: Annotated[Engine, Depends(get_engine)],
+    principal: Annotated[Principal, Depends(require_session)],
+    expect: Annotated[str | None, Query(alias="expectStart")] = None,
+) -> CalendarEventResponse:
+    """The one-click form of a reschedule: the Super Agent's button posts a URL without a body. The times must be
+    timezone-aware, in order and ahead; `expectStart` is the start the proposal was made for, so an old button cannot
+    overwrite a later change."""
+    first, last = _parse_time(start), _parse_time(end)
+    if first.tzinfo is None or last.tzinfo is None or last <= first or first < datetime.now(UTC):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="the new time is not a usable future slot")
+    if expect is not None:
+        with Session(engine) as session:
+            current = session.scalar(
+                select(CalendarEventRow.start_time).where(
+                    CalendarEventRow.id == _parse_id(event_id.removeprefix("evt-").removeprefix("cal-"), ""),
+                    CalendarEventRow.company_id == principal.company_id,
+                )
+            )
+        if current is not None and current != _parse_time(expect):
+            raise HTTPException(status.HTTP_409_CONFLICT, detail="this appointment changed since the proposal")
+    times = RescheduleCalendarEventRequest(startTime=start, endTime=end)
+    return reschedule_calendar_event(event_id, times, engine, principal)
+
+
 @router.post("/events/{event_id}/cancel", response_model=CalendarEventResponse, dependencies=[Depends(decide_limit)])
 def cancel_calendar_event(
     event_id: str,

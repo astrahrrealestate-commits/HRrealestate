@@ -149,9 +149,12 @@ def propose_calendar_event(
     tenant_email: str | None = None,
     lockbox_pin: str | None = None,
     reference_date: datetime | None = None,
+    window: ExtractedTimeWindow | None = None,
 ) -> CalendarProposal:
-    """Analyze message, extract timing, check Google Calendar busy slots, and propose 1-click event."""
-    tw = extract_time_window(message_text, reference_date=reference_date)
+    """Analyze message, extract timing, check Google Calendar busy slots, and propose 1-click event. A `window` the
+    caller already validated (the Super Agent's planned day and time) is used as it is; otherwise the message's own
+    words are read."""
+    tw = window or extract_time_window(message_text, reference_date=reference_date)
     needs_lockbox = detect_lockbox_need(message_text)
 
     # Check for busy conflicts on calendar

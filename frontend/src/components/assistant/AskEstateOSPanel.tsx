@@ -1866,6 +1866,31 @@ export function AskEstateOSPanel({
             isMemApprove &&
             (approvedMemoryIds.has(act.payload) || (msg.previewCard?.actionId && approvedMemoryIds.has(msg.previewCard.actionId)));
 
+          // a calendar button (add or move a visit) says what came of his click, and cannot be clicked twice
+          const calendarKey = act.actionType === "approve_calendar" ? act.payload : null;
+          const calendarProblem = calendarKey ? calendarProblems[calendarKey] : "";
+
+          if (calendarKey && approvedCalendarIds.has(calendarKey)) {
+            return (
+              <button
+                key={idx}
+                type="button"
+                disabled
+                className="px-3 py-1.5 rounded-[8px] text-[12px] font-semibold flex items-center gap-1.5 bg-[#0F291E] border border-emerald-500/30 text-emerald-400 cursor-default"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Calendar updated</span>
+              </button>
+            );
+          }
+          if (calendarProblem) {
+            return (
+              <p key={idx} role="alert" className={cn("text-[11.5px]", cardDark ? "text-red-400" : "text-red-700")}>
+                {calendarProblem}
+              </p>
+            );
+          }
+
           if (isMemActivated) {
             return (
               <button

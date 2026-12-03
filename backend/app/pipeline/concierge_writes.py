@@ -84,7 +84,7 @@ def create_task(ctx: Ctx, step: PlanStep) -> StepResult:
             )
         )
         task_id = existing or work_repo.create_task(
-            session, ctx.company_id, title=title, assignee="owner", source="owner"
+            session, ctx.company_id, title=title, assignee="owner", source="owner", case_id=ctx.handed_case
         )
     log_change(ctx, step)
     ref = work_repo.short_ref(task_id)

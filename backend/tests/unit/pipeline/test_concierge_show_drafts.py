@@ -1,7 +1,7 @@
 """Unit tests for Concierge `show_drafts` intent (Phase 2 / WP5 + WP6).
 
 Validates:
-- show_drafts without case_id returns NEED_DETAIL.
+- show_drafts without case_id looks among the waiting drafts (ADR 0027; integration: test_concierge_find_draft).
 - show_drafts with pending reply_draft returns StepResult with view=None and approval_ids in data.
 - show_drafts keeps the owner in chat rather than redirecting to inbox.
 """
@@ -16,7 +16,7 @@ from sqlalchemy import create_engine
 from app.contracts import ActionType, Intent, PlanStep
 from app.db.models import ActionRow
 from app.pipeline import concierge_proposals as cp
-from app.pipeline.concierge_base import NEED_DETAIL, Ctx
+from app.pipeline.concierge_base import Ctx
 
 
 @pytest.fixture
@@ -33,11 +33,12 @@ def mock_ctx():
     )
 
 
-def test_show_drafts_requires_case_id(mock_ctx):
+def test_show_drafts_without_a_case_looks_among_the_waiting_drafts(mock_ctx):
     step = PlanStep(intent=Intent.show_drafts, case_id=None, task_ref=None, text=None, view=None)
-    result = cp.show_drafts(mock_ctx, step)
-    assert not result.ok
-    assert result.summary == NEED_DETAIL
+    found = cp.StepResult(Intent.show_drafts, True, "Here is the draft.", None, None)
+    with patch("app.pipeline.concierge_pending.find", return_value=found) as find:
+        assert cp.show_drafts(mock_ctx, step) is found
+    find.assert_called_once_with(mock_ctx, step)
 
 
 def test_show_drafts_returns_pending_reply_draft(mock_ctx):

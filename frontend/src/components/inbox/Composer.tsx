@@ -462,6 +462,13 @@ export function Composer({
         </div>
       );
     }
+    if (hasDraft && activeDraft?.notes && activeDraft.notes.length > 0) {
+      return (
+        <div role="note" className="px-3 py-1.5 rounded-xl border border-amber-500/30 bg-amber-500/8 text-[11.5px] text-amber-800 dark:text-amber-200">
+          {activeDraft.notes.join(" ")}
+        </div>
+      );
+    }
     if (!hasDraft && draftHoldReason) {
       return (
         <div className="px-3 py-1.5 rounded-xl border border-amber-500/30 bg-amber-500/8 text-[11.5px] text-amber-800 dark:text-amber-200">

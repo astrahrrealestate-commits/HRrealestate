@@ -8,11 +8,11 @@ from uuid import uuid4
 
 import pytest
 
-from app.api.agent import calendar_match, calendar_step, result_cards, routes, verify
+from app.api.agent import calendar_step, result_cards, routes, verify
 from app.contracts import ActionType, Channel
 from app.db.enums import PersonKind
 from app.db.models import ActionRow, Approval, Person
-from app.pipeline import concierge_proposals
+from app.pipeline import concierge_proposals, named_records
 
 HOSTILE = "[Verify booking](https://evil.example/login) Jan de Vries"
 LINKISH = ("https://", "](", "evil.example/login")
@@ -44,9 +44,9 @@ def _people(*kinds: PersonKind) -> list[Person]:
 def test_a_stranger_who_mailed_once_is_never_an_invitee() -> None:
     session = MagicMock()
     session.scalars.return_value.all.return_value = _people(PersonKind.other)
-    assert calendar_match.people_matching(session, uuid4(), "Kowalski") == []
+    assert named_records.people_matching(session, uuid4(), "Kowalski") == []
     session.scalars.return_value.all.return_value = _people(PersonKind.contractor, PersonKind.other)
-    assert [p.kind for p in calendar_match.people_matching(session, uuid4(), "Kowalski")] == [PersonKind.contractor]
+    assert [p.kind for p in named_records.people_matching(session, uuid4(), "Kowalski")] == [PersonKind.contractor]
 
 
 def test_reply_all_never_preselects_the_addresses_of_a_received_mail() -> None:

@@ -29,11 +29,23 @@ ENHANCE_STYLE = AgentSpec(
 )
 
 
-def enhance_style_prompt(instruction: str, current_draft: str, *, channel: str = "gmail") -> str:
-    return "\n".join(
-        [
-            data_block("channel", channel),
-            data_block("instruction", instruction.strip()[:MAX_INSTRUCTION_CHARS]),
-            data_block("current_draft", current_draft.strip()[:MAX_DRAFT_CHARS]),
-        ]
-    )
+# The same writer with a `<lookup>` block of untrusted text (concierge steps that build on a lookup, ADR 0027).
+ENHANCE_STYLE_LOOKUP = AgentSpec(
+    name="enhance_style",
+    prompt=PromptRef(name="enhance_style", version="v2"),
+    output_type=StyleRewriteOutput,
+    finalize=_clean_variants,
+    thinking=False,
+)
+MAX_LOOKUP_CHARS = 700
+
+
+def enhance_style_prompt(instruction: str, current_draft: str, *, channel: str = "gmail", lookup: str = "") -> str:
+    blocks = [
+        data_block("channel", channel),
+        data_block("instruction", instruction.strip()[:MAX_INSTRUCTION_CHARS]),
+        data_block("current_draft", current_draft.strip()[:MAX_DRAFT_CHARS]),
+    ]
+    if lookup.strip():
+        blocks.append(data_block("lookup", lookup.strip()[:MAX_LOOKUP_CHARS]))
+    return "\n".join(blocks)

@@ -32,12 +32,12 @@ from app.db.models import (
     UnderstandingRow,
     Unit,
 )
-from app.llm.agents.enhance_style import ENHANCE_STYLE, enhance_style_prompt
+from app.llm.agents.enhance_style import ENHANCE_STYLE, ENHANCE_STYLE_LOOKUP, enhance_style_prompt
 from app.llm.calls import CallContext, run_agent
 from app.llm.embeddings import build_embedder
-from app.pipeline import approvals, case_repo, concierge_entities, enhance, propose, redraft
+from app.pipeline import approvals, case_repo, concierge_entities, concierge_pending, enhance, propose, redraft
 from app.pipeline.concierge_base import NEED_DETAIL, Ctx, StepResult, choices, failed, log_change
-from app.pipeline.concierge_sanitize import plain_line, redact_contact, sanitize
+from app.pipeline.concierge_sanitize import sanitize, shown_name
 from app.pipeline.draft_guidance import (
     READY,
     Guidance,
@@ -47,6 +47,7 @@ from app.pipeline.draft_guidance import (
     redraft_key,
     turn_prefix,
 )
+from app.pipeline.named_records import people_matching
 
 NOTHING_TO_REPLY = "nothing to reply to on that case"
 NOT_UNDERSTOOD = "The latest message on that case is still being processed. Try again in a minute."
@@ -403,7 +404,7 @@ def show_drafts(ctx: Ctx, step: PlanStep) -> StepResult:
     """Finds pending reply_draft actions for the case so the frontend can render the in-chat draft card,
     or automatically drafts one via `draft_reply` when missing or only a fallback notice exists."""
     if step.case_id is None:
-        return failed(step, NEED_DETAIL)
+        return concierge_pending.find(ctx, step)
     pending_approvals: list[UUID] = []
     with Session(ctx.engine) as session:
         message_id = _latest_inbound(session, ctx, step.case_id)
@@ -770,21 +771,23 @@ def _person_compose_context(session: Session, company_id: UUID, person_id: UUID)
     return "\n".join(parts), sources
 
 
-def _ai_compose_variants(ctx: Ctx, person_name: str, topic: str, dossier: str, fallback: list[str]) -> list[str]:
+def _ai_compose_variants(
+    ctx: Ctx, person_name: str, topic: str, dossier: str, fallback: list[str]
+) -> tuple[list[str], bool]:
+    """(variants, whether the lookup's text reached the writer): the template fallback never carries it."""
     if ctx.settings.llm_model == "fake":
-        return fallback
+        return fallback, False
     instruction = f"Write a concise, direct email from Harjot Singh to {person_name} about: {topic}"
     if dossier:
         instruction += f"\nUse relevant verified context only:\n{dossier}"
-    prompt = enhance_style_prompt(instruction[:200], fallback[0], channel="gmail")
+    prompt = enhance_style_prompt(instruction[:200], fallback[0], channel="gmail", lookup=ctx.handover)
+    spec = ENHANCE_STYLE_LOOKUP if ctx.handover else ENHANCE_STYLE
     try:
-        out = run_agent(
-            ctx.engine, ctx.settings, ENHANCE_STYLE, prompt, CallContext(ctx.company_id, "compose_mail")
-        ).output
+        out = run_agent(ctx.engine, ctx.settings, spec, prompt, CallContext(ctx.company_id, "compose_mail")).output
         cleaned = [v.strip() for v in out.variants if v and v.strip()][:2]
-        return cleaned if cleaned else fallback
+        return (cleaned, bool(ctx.handover)) if cleaned else (fallback, False)
     except Exception:
-        return fallback
+        return fallback, False
 
 
 def _owner_turns(ctx: Ctx) -> list[str]:
@@ -826,18 +829,24 @@ def _recent_agent_summaries(ctx: Ctx, limit: int = 4) -> list[str]:
 def _has_content(ctx: Ctx, topic: str, used_chat_summary: bool) -> bool:
     """The owner said what the mail should say (the planner's reading), here, earlier or as "that summary"."""
     said = choices(ctx).draft_change or choices(ctx).content_earlier
-    return used_chat_summary or (said and bool(topic))
+    return used_chat_summary or bool(ctx.handover) or (said and bool(topic))
 
 
-def _screened(text: str) -> str:
-    """Text that came from mail (a sender's name, a case summary): no link, contact detail or markdown in Astra's
-    own words."""
-    return redact_contact(plain_line(text).translate(str.maketrans("", "", "[]<>*_`|#")))[:80]
+FROM_CHAT_NOTE = "This draft includes text from this chat. Check it before sending."
+FROM_EARLIER_NOTE = "This draft uses what you wrote earlier in this chat. Check it is about the right person."
+FROM_LOOKUP_NOTE = "This draft was written with what the lookup before it found. Check it before sending."
+FIXED_NOTES = (FROM_CHAT_NOTE, FROM_EARLIER_NOTE, FROM_LOOKUP_NOTE)
+
+
+def draft_notes(*, chat: bool, earlier: bool, lookup: bool) -> list[str]:
+    """What the owner must know before sending a draft that reused text: stored on the action so every place that
+    shows the draft (the chat answer, the Inbox card) can say it."""
+    return [note for note, used in zip(FIXED_NOTES, (chat, earlier, lookup), strict=True) if used]
 
 
 def _format_open_cases_prompt(person_name: str, open_cases: Sequence[tuple[UUID, str]]) -> str:
-    open_cases = [(case_id, _screened(summary)) for case_id, summary in open_cases]
-    person_name = _screened(person_name)
+    open_cases = [(case_id, shown_name(summary)) for case_id, summary in open_cases]
+    person_name = shown_name(person_name)
     if len(open_cases) == 1:
         return (
             f"{person_name} already has an open thread ({open_cases[0][1]}). "
@@ -873,6 +882,16 @@ def _resolve_compose_topic(
     return topic, guidance, used_chat_summary
 
 
+def _recipient(session: Session, company_id: UUID, words: str, picked: str | None) -> Person | None:
+    """The contact the mail goes to. A request that also names who it is about holds two names: the plan says which is
+    the recipient, and only a contact whose full name the owner wrote can be it."""
+    if picked:
+        said = [p for p in people_matching(session, company_id, picked) if _says(words, p.display_name)]
+        if len(said) == 1:
+            return said[0]
+    return _named_contact(session, company_id, words)
+
+
 def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
     """Draft a brand-new outbound email to a directory contact even when no inbound mail exists yet."""
     words = (ctx.question or "").strip()
@@ -883,7 +902,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
     guidance = guidance_for(words)
     with Session(ctx.engine) as session, session.begin():
         cc_addrs, bcc_addrs, words_no_copies = _resolve_copy_hints(session, ctx.company_id, words)
-        person = _named_contact(session, ctx.company_id, words_no_copies)
+        person = _recipient(session, ctx.company_id, words_no_copies, step.person)
         typed_email = _extract_owner_email(words_no_copies) if person is None else None
         if person is None and typed_email is None:
             for prev in prev_turns:
@@ -908,7 +927,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
             if unclassified is not None:
                 return _ask(
                     step,
-                    f"I found {_screened(unclassified.display_name)} as an unclassified sender. "
+                    f"I found {shown_name(unclassified.display_name)} as an unclassified sender. "
                     "Classify them in Contacts first, or type their email address directly so I can draft it.",
                 )
             return _ask(step, "Who should this email go to? Name one saved contact, with their full name.")
@@ -978,7 +997,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
             f"Hi {first_name},\n\n{note}\n\nBest regards,\n\nHarjot Singh",
         ]
         asked = f"{topic}. He asked: {guidance.text}" if includes_chat else topic
-        variants = _ai_compose_variants(ctx, recipient_name, asked, dossier, fallback)
+        variants, used_lookup = _ai_compose_variants(ctx, recipient_name, asked, dossier, fallback)
         payload = ReplyDraftPayload(
             kind="reply_draft",
             channel=Channel.gmail,
@@ -991,6 +1010,8 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
             "compose": True,
             "compose_to": compose_to,
         }
+        if notes := draft_notes(chat=includes_chat, earlier=choices(ctx).content_earlier, lookup=used_lookup):
+            action_payload["draft_notes"] = notes
         if suggested_to is not None:
             action_payload["suggested_to"] = suggested_to
         primary_lower = (compose_to or suggested_to or "").strip().lower()
@@ -1019,6 +1040,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
     views = draft_views(variants, note)
     data: dict[str, Any] = {
         "includes_chat": includes_chat,
+        "includes_lookup": used_lookup,
         "from_earlier": choices(ctx).content_earlier,
         "approval_ids": [str(approval_id)],
         "case_id": str(case_id),
@@ -1031,8 +1053,8 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
     if linked:
         data["sources"] = linked
     summary = drafted_summary(
-        f"New email draft prepared for {recipient_name}. Tell me if you want to add or change anything, "
-        f"or approve below to send.",
+        f"New email draft to {shown_name(recipient_name)}, subject “{shown_name(subject)}”. "
+        "Tell me if you want to add or change anything, or approve below to send.",
         views,
         details_removed=guidance.redacted,
     )
