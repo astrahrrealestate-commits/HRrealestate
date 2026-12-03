@@ -90,6 +90,69 @@ export function ThreadRow({
       ? new Date(t.dueAt).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })
       : null;
 
+  const urgencyAndWaitBadges = (
+    <>
+      {t.urgency === "emergency" ? (
+        <span className="font-bold text-[#E14D12] text-[11px] uppercase tracking-wide">
+          Emergency
+        </span>
+      ) : (t.urgent || t.urgency === "high") ? (
+        <span className="font-semibold text-[var(--accent-ink)] text-xs">
+          Urgent
+        </span>
+      ) : null}
+
+      {isEscalated ? (
+        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#E14D12]/12 text-[#E14D12] text-[11px] font-bold">
+          Escalated{overdueDays > 0 ? ` · ${overdueDays}d overdue` : ""}
+        </span>
+      ) : overdueDays > 0 ? (
+        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#E14D12]/10 text-[#E14D12] text-[11px] font-semibold">
+          {overdueDays}d overdue{chaseTag}
+        </span>
+      ) : t.waitStatus === "promise" && dueShort ? (
+        <span className="text-[var(--accent-ink)] text-[11.5px] font-medium">
+          Promise · {dueShort}
+        </span>
+      ) : dueShort && t.status === "waiting" ? (
+        <span className="text-[var(--ink-2)] text-[11.5px] font-medium">
+          Due {dueShort}{chaseTag}
+        </span>
+      ) : (t.waitingDays ?? 0) >= 1 ? (
+        <span className="text-[var(--accent-ink)] text-xs font-medium">
+          {t.waitingDays}d waiting
+        </span>
+      ) : null}
+
+      {onChase && !t.hasDraft && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onChase(e);
+          }}
+          className="inline-flex items-center px-2 py-0.5 rounded-[var(--radius-ctl)] border border-[#E14D12]/35 bg-[#E14D12]/8 hover:bg-[#E14D12]/15 text-[11px] font-semibold text-[#E14D12] transition-colors cursor-pointer"
+        >
+          Draft chaser
+        </button>
+      )}
+    </>
+  );
+
+  const askAstraButton = onAskAstra ? (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onAskAstra(e);
+      }}
+      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-ctl)] border border-[var(--line)] bg-[var(--pane)] hover:bg-[var(--selected)] text-[11px] font-medium text-[var(--ink-2)] hover:text-[var(--ink)] transition-colors cursor-pointer"
+    >
+      <MessageSquareText className="w-3 h-3" />
+      <span>Ask Astra</span>
+    </button>
+  ) : null;
+
   return (
     <div
       role="button"
@@ -105,10 +168,10 @@ export function ThreadRow({
       }}
       aria-current={selected ? "true" : undefined}
       className={cn(
-        "group grid w-full items-start gap-2.5 border-b border-[var(--line)]/60 px-3.5 py-2.5 text-left transition-colors cursor-pointer relative focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]",
+        "group grid w-full items-start gap-2.5 border-b border-[var(--line)]/60 px-3 sm:px-3.5 py-2.5 text-left transition-colors cursor-pointer relative focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]",
         onToggleCheck
-          ? "grid-cols-[18px_8px_36px_1fr_auto]"
-          : "grid-cols-[8px_40px_1fr_auto]",
+          ? "grid-cols-[18px_8px_36px_minmax(0,1fr)] sm:grid-cols-[18px_8px_36px_1fr_auto]"
+          : "grid-cols-[8px_36px_minmax(0,1fr)] sm:grid-cols-[8px_40px_1fr_auto]",
         // Transparent, understated row styling: calm transparent surface with subtle soft highlight
         !selected && "bg-transparent hover:bg-black/[0.025] dark:hover:bg-white/[0.035]",
         checked && !selected && "bg-[#1a73e8]/[0.035]",
@@ -146,15 +209,27 @@ export function ThreadRow({
 
       {/* Text column: Sender name, Flat/Address, Subject, Snippet + clean tag line */}
       <div className="min-w-0 overflow-hidden">
-        <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex items-center justify-between gap-2 min-w-0">
           <span
             className={cn(
-              "truncate text-[14px] leading-snug",
+              "truncate text-[14px] leading-snug min-w-0",
               isUnread ? "font-bold text-[var(--ink)]" : "font-normal text-[var(--ink-2)]"
             )}
           >
             {t.contactName}
           </span>
+          {formattedTime ? (
+            <time
+              suppressHydrationWarning
+              className={cn(
+                "sm:hidden font-mono text-[11px] shrink-0 whitespace-nowrap",
+                isUnread ? "font-bold text-[var(--ink)]" : "font-medium text-[var(--ink-3)]"
+              )}
+              title={isoTime || formattedTime}
+            >
+              {formattedTime}
+            </time>
+          ) : null}
         </div>
 
         <span className="block truncate text-[13px] leading-normal mt-0.5" title={t.subject || undefined}>
@@ -191,10 +266,21 @@ export function ThreadRow({
             )}
           </div>
         )}
+
+        {/* Mobile meta/action strip so sender, subject, and snippet keep 100% width */}
+        <div className="flex sm:hidden flex-wrap items-center gap-1.5 mt-1.5 text-xs">
+          {urgencyAndWaitBadges}
+          {askAstraButton}
+          {(t.count ?? 1) > 1 && (
+            <span className="text-[var(--ink-3)] text-[11px] tabular-nums ml-auto">
+              {t.count} msgs
+            </span>
+          )}
+        </div>
       </div>
 
-      {/* Time & urgency / waiting indicator */}
-      <span className="flex flex-col items-end gap-1 whitespace-nowrap text-xs flex-shrink-0 pt-0.5">
+      {/* Desktop right column: Time & urgency / waiting indicator */}
+      <span className="hidden sm:flex flex-col items-end gap-1 whitespace-nowrap text-xs flex-shrink-0 pt-0.5">
         {formattedTime ? (
           <time
             suppressHydrationWarning
@@ -209,52 +295,7 @@ export function ThreadRow({
         ) : null}
 
         <div className="flex items-center gap-1.5">
-          {/* Emergency vs Urgent label */}
-          {t.urgency === "emergency" ? (
-            <span className="font-bold text-[#E14D12] text-[11px] uppercase tracking-wide">
-              Emergency
-            </span>
-          ) : (t.urgent || t.urgency === "high") ? (
-            <span className="font-semibold text-[var(--accent-ink)] text-xs">
-              Urgent
-            </span>
-          ) : null}
-
-          {/* Overdue / Escalated / Chasing / Waiting indicator */}
-          {isEscalated ? (
-            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#E14D12]/12 text-[#E14D12] text-[11px] font-bold">
-              Escalated{overdueDays > 0 ? ` · ${overdueDays}d overdue` : ""}
-            </span>
-          ) : overdueDays > 0 ? (
-            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-[#E14D12]/10 text-[#E14D12] text-[11px] font-semibold">
-              {overdueDays}d overdue{chaseTag}
-            </span>
-          ) : t.waitStatus === "promise" && dueShort ? (
-            <span className="text-[var(--accent-ink)] text-[11.5px] font-medium">
-              Promise · {dueShort}
-            </span>
-          ) : dueShort && t.status === "waiting" ? (
-            <span className="text-[var(--ink-2)] text-[11.5px] font-medium">
-              Due {dueShort}{chaseTag}
-            </span>
-          ) : (t.waitingDays ?? 0) >= 1 ? (
-            <span className="text-[var(--accent-ink)] text-xs font-medium">
-              {t.waitingDays}d waiting
-            </span>
-          ) : null}
-
-          {onChase && !t.hasDraft && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onChase(e);
-              }}
-              className="inline-flex items-center px-2 py-0.5 rounded-[var(--radius-ctl)] border border-[#E14D12]/35 bg-[#E14D12]/8 hover:bg-[#E14D12]/15 text-[11px] font-semibold text-[#E14D12] transition-colors cursor-pointer"
-            >
-              Draft chaser
-            </button>
-          )}
+          {urgencyAndWaitBadges}
 
           {actionLabel && (
             <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-[var(--radius-ctl)] border border-[var(--line)] bg-[var(--bg)] text-[11px] font-semibold text-[var(--ink)]">
@@ -262,19 +303,7 @@ export function ThreadRow({
             </span>
           )}
 
-          {onAskAstra && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onAskAstra(e);
-              }}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[var(--radius-ctl)] border border-[var(--line)] bg-[var(--pane)] hover:bg-[var(--selected)] text-[11px] font-medium text-[var(--ink-2)] hover:text-[var(--ink)] transition-colors cursor-pointer"
-            >
-              <MessageSquareText className="w-3 h-3" />
-              <span>Ask Astra</span>
-            </button>
-          )}
+          {askAstraButton}
 
           {/* Quick hover actions: Done & Snooze (Section 5.2) */}
           {(onDone || onSnooze) && (

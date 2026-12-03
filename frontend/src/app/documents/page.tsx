@@ -14,7 +14,7 @@ export default function DocumentsPage() {
     <div className="flex h-dvh bg-[var(--bg)] text-[var(--ink)] overflow-hidden">
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
         <TopCommandBar pageTitle="Documents" hideSearch onAskAgent={() => setIsAskAgentOpen(true)} />
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-6 pb-24 md:pb-8">
+        <main className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 lg:p-8 space-y-6 pb-24 md:pb-8">
           <div className="max-w-5xl mx-auto">
             <Suspense
               fallback={

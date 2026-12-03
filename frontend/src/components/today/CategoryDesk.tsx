@@ -167,7 +167,7 @@ export function CategoryDeskView({
   return (
     <section
       aria-label="Category desk"
-      className="space-y-4 pt-1"
+      className="space-y-4 pt-1 min-w-0 max-w-full"
     >
       <CategoryTabs
         summaries={summaries}
@@ -214,7 +214,7 @@ export function CategoryDeskView({
                   <div
                     role="group"
                     aria-label="Urgency filter"
-                    className="inline-flex items-center gap-1"
+                    className="inline-flex flex-wrap items-center gap-1 max-w-full"
                   >
                     {(
                       [
@@ -266,7 +266,7 @@ export function CategoryDeskView({
                 )}
 
                 {/* Minimalist Controls: Sort, Period & Commitments */}
-                <div className="flex items-center gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2 text-xs max-w-full">
                   {onSelectSort && (
                     <div
                       role="group"

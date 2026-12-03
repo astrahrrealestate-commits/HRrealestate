@@ -251,7 +251,7 @@ function KnowledgeContent() {
       cardClassName="bg-[var(--bg)]"
     >
       {/* Scrollable Page Body */}
-      <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 space-y-6 pb-24 md:pb-8">
+      <main className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 lg:p-8 space-y-6 pb-24 md:pb-8">
           <div className="max-w-5xl mx-auto space-y-6">
             {/* Page Header */}
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-[var(--line)]">

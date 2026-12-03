@@ -52,8 +52,8 @@ export function WorkspaceShell({
   }, [pendingCount]);
 
   return (
-    <div className="h-dvh bg-[#0A1B2F] flex font-sans antialiased text-[var(--ink)] overflow-hidden">
-      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-[#0A1B2F]">
+    <div className="h-dvh w-full max-w-full bg-[#0A1B2F] flex font-sans antialiased text-[var(--ink)] overflow-hidden">
+      <div className="flex-1 flex flex-col min-w-0 w-full h-full overflow-hidden bg-[#0A1B2F]">
         <div className={cn(hideTopBarOnMobile ? "hidden md:block shrink-0" : "block shrink-0")}>
           <TopCommandBar
             pageTitle={pageTitle}

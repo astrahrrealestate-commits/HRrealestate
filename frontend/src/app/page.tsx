@@ -228,7 +228,7 @@ export default function TodayPage() {
         }
       }}
     >
-      <main className="flex-1 w-full max-w-[920px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-24 md:pb-12 space-y-5 overflow-y-auto">
+      <main className="flex-1 w-full max-w-[920px] mx-auto px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 pb-24 md:pb-12 space-y-5 overflow-y-auto overflow-x-hidden min-w-0">
         {/* Top Greeting & Live Executive Briefing */}
         <header className="space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
