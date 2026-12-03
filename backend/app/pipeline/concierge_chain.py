@@ -35,12 +35,14 @@ _MUST_HAVE_CASE = frozenset(
         Intent.chase_now,
         Intent.reschedule_wait,
         Intent.mark_received,
+        Intent.create_task,  # a task made from a lookup that found nothing would be made from nothing
     }
 )
-_MAY_HAVE_CASE = frozenset({Intent.create_task, Intent.find_document, Intent.read_document, Intent.open_view})
+_MAY_HAVE_CASE = frozenset({Intent.find_document, Intent.read_document, Intent.open_view})
 _DRAFTS = frozenset({Intent.draft_reply, Intent.show_drafts})
 MAX_HANDOVER = 600
 MAX_CHOICES = 3
+MAX_TOPIC = 60
 
 NOT_EARLIER = "That step can only build on an earlier step of the same request, so I did not run it."
 PRODUCER_FAILED = "I did not do the next part: the lookup before it did not work."
@@ -92,7 +94,7 @@ def _step(ctx: Ctx, steps: Sequence[PlanStep], at: int, done: Sequence[StepResul
     if not earlier.ok:
         return failed(step, PRODUCER_FAILED)
     try:
-        return _chained(mine, step, earlier, run_one)
+        return _chained(mine, step, earlier, steps[step.uses_step], run_one)
     except Exception as exc:  # the handover's own error fails this step only, as a handler's error does
         if is_transient(exc):
             raise
@@ -100,8 +102,8 @@ def _step(ctx: Ctx, steps: Sequence[PlanStep], at: int, done: Sequence[StepResul
         return failed(step, STEP_FAILED)
 
 
-def _chained(ctx: Ctx, step: PlanStep, earlier: StepResult, run_one: RunOne) -> StepResult:
-    ctx = replace(ctx, handover=sanitize(earlier.summary)[:MAX_HANDOVER])
+def _chained(ctx: Ctx, step: PlanStep, earlier: StepResult, producer: PlanStep, run_one: RunOne) -> StepResult:
+    ctx = replace(ctx, handover=sanitize(earlier.summary)[:MAX_HANDOVER], handover_topic=_topic(producer))
     if step.intent not in _MUST_HAVE_CASE | _MAY_HAVE_CASE:
         return run_one(ctx, step)
     with Session(ctx.engine) as session:
@@ -115,6 +117,14 @@ def _chained(ctx: Ctx, step: PlanStep, earlier: StepResult, run_one: RunOne) -> 
         _read_latest(ctx, chosen)
     ctx = replace(ctx, handed_case=chosen, known_cases=ctx.known_cases | {chosen})
     return run_one(ctx, step.model_copy(update={"case_id": chosen}))
+
+
+def _topic(producer: PlanStep) -> str:
+    """What a search step looked for, as a short plain phrase fit for a mail subject; nothing for other producers."""
+    if producer.intent not in (Intent.search_inbox, Intent.find_document):
+        return ""
+    words = shown_name(producer.text or "")
+    return words if len(words) <= MAX_TOPIC else words[:MAX_TOPIC].rsplit(" ", 1)[0]
 
 
 def _chosen(step: PlanStep, found: Sequence[UUID]) -> UUID | None:

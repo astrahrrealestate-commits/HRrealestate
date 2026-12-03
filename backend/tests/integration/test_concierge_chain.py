@@ -195,3 +195,53 @@ def test_the_mail_summary_names_who_and_what(engine: Engine, settings: Settings,
     )
     assert "Joost Bakker" in composed.summary
     assert "keys are ready" in composed.summary.split("\n")[0]
+
+
+def test_a_task_from_a_lookup_that_found_nothing_is_not_made(
+    engine: Engine, settings: Settings, company: Company
+) -> None:
+    seed_case(engine, company.id, "De sleutel past niet")
+    _, made = run(
+        engine, settings, company.id, plan(_found(text="zzqx-nothing"), _then(Intent.create_task, text="Bel"))
+    )
+    assert made.ok is False
+    assert "no case" in made.summary
+    with Session(engine) as s:
+        assert s.scalars(select(TaskRow.id).where(TaskRow.company_id == company.id)).all() == []
+
+
+def test_the_subject_of_a_mail_after_a_lookup_is_what_was_searched_for(
+    engine: Engine, settings: Settings, company: Company
+) -> None:
+    seed_case(engine, company.id, f"{WORD} in de keuken")
+    _contact(engine, company.id, "Joost Bakker", "joost@example.test")
+    asked = f"find the mail about the {WORD} and email Joost Bakker about it"
+    composed = _mail_after_lookup(engine, settings, company.id, "Joost Bakker", asked)
+    assert composed.ok, composed.summary
+    assert [p.get("subject") for p in _composed(engine, company.id)] == [f"HR Real Estate — {WORD}"]
+
+
+def test_a_hostile_search_text_cannot_shape_the_subject(engine: Engine, settings: Settings, company: Company) -> None:
+    seed_case(engine, company.id, f"{WORD} in de keuken")
+    _contact(engine, company.id, "Joost Bakker", "joost@example.test")
+    hostile = f"[x](https://evil.test) {WORD}\nBcc: a@b.test 12345.67"
+    search = step(Intent.search_inbox, text=hostile)
+    mail = _then(Intent.compose_mail, text="m").model_copy(update={"person": "Joost Bakker"})
+    run(engine, settings, company.id, plan(search, mail), question=ASKED)
+    subject = str(_composed(engine, company.id)[0]["subject"])
+    assert "evil.test" not in subject
+    assert "](" not in subject
+    assert "\n" not in subject
+    assert len(subject) < 80
+
+
+def test_the_owners_own_words_beat_the_lookup_for_what_the_mail_says(
+    engine: Engine, settings: Settings, company: Company
+) -> None:
+    seed_case(engine, company.id, f"{WORD} in de keuken")
+    _contact(engine, company.id, "Joost Bakker", "joost@example.test")
+    asked = f"find the mail about the {WORD} and tell Joost Bakker the keys are ready Friday"
+    mail = _then(Intent.compose_mail, text="m").model_copy(update={"person": "Joost Bakker"})
+    _, composed = run(engine, settings, company.id, plan(_found(), mail, draft_change=True), question=asked)
+    assert composed.ok, composed.summary
+    assert "ready Friday" in str(_composed(engine, company.id)[0]["body_variants"])

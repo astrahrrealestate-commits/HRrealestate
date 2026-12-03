@@ -45,3 +45,10 @@ could be drafted on a neighbour's case, `show_drafts` needed a case id, and the 
   card shows who is invited and the owner's click is the control. `pick: latest` is the newest only for message and
   document lookups; for list results it is the first row. A retried turn can make a second new-mail draft (compose has
   no turn key; it did not before either). A move does not notify invitees (no `sendUpdates`).
+- Found by running Astra on the real model (2026-12-03): a task that follows a lookup now needs exactly one case from
+  it (none or several is said, nothing is created); a mail after a lookup takes its subject from the search step's text
+  (search and document lookups only, plain text, cut at a word) while its content stays the owner's words and the
+  lookup block; a new mail's answer names its recipient (shown as sent to) and subject; a booking with nobody invited
+  is just "an appointment"; planner prompt v17 sends a weekday that is today but already past to next week.
+- Real-model cost found: the draft writer takes 47-90 s per draft at `LLM_QUALITY_THINKING=medium` and 13-22 s at
+  `low` (not decided; draft quality at `low` was not judged). It is outside the turn budget.

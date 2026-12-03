@@ -824,3 +824,14 @@ Open:
   replaces the keyword-triggered quote cards removed in ADR 0026. Real model (`3.5-flash`, 6 questions): chosen for
   "show me the latest quotes" (EN, NL) and "what did the plumber quote", not for "what should I do first?" or "the bill is
   wrong, what did they write?". Golden `quotes-01..04`, not run as a full set
+
+### 2026-12-03 Astra: fixes from a real-model end-to-end run ([ADR 0027](adr/0027-astra-chained-steps-and-calendar-moves.md))
+- Ran 23 questions through `/api/agent/ask` on gemini-3.8-flash (planner gemini-3.5-flash) against a seeded test
+  database, with a fake calendar client. Found and fixed: a task made from an empty lookup; a new mail answered as "a
+  draft reply" without subject; a subject like "find boiler and it"; "Internal / Focus Block" on a viewing with nobody
+  invited; "Thursday at ten" on a Thursday after ten answered "that time has passed" (planner prompt v17)
+- Not fixed, needs a decision: the draft writer takes 47-90 s per draft (13-22 s at `LLM_QUALITY_THINKING=low`), past
+  the 55 s `/ask` budget and the 60 s load balancer limit; the planner sometimes leaves `draft_change` off for "write
+  an email to X that ..." and Astra asks again what the mail should say
+- Planner golden set v17 on gemini-3.5-flash: choice accuracy 1.00, intent sequence 0.82, 26 misses (v15 on 3.8-flash:
+  22); the two v16 quote cases miss on this model

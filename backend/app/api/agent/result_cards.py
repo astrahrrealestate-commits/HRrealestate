@@ -12,13 +12,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.agent.cards import ActionButtonData, PreviewCardData
-from app.contracts import ActionType
+from app.contracts import ActionType, Intent
 from app.contracts.sourced_answer import Source
 from app.core.ids import case_ref as short_case_ref
 from app.core.logging import get_logger
 from app.db.models import ActionRow, Person, QuoteRow
 from app.llm.agents.owner_qa import CaseBrief
-from app.pipeline.concierge_sanitize import redact_contact, shown_name
+from app.pipeline.concierge_base import StepResult
+from app.pipeline.concierge_sanitize import address_for_display, redact_contact, shown_name
 
 log = get_logger(__name__)
 MAX_ROWS = 15
@@ -254,6 +255,26 @@ def suggestions(raw: Sequence[str], cards: Sequence[PreviewCardData]) -> list[st
         if pill not in kept:
             kept.append(pill)
     return kept[:3]
+
+
+def compose_sentence(card: PreviewCardData, *, nl: bool) -> str:
+    """What Astra says under a brand-new mail: who it goes to and its subject. Both may come from a mail's own
+    words, so they are shown as plain text."""
+    to = address_for_display(card.recipient or "") or ("dit gesprek" if nl else "this thread")
+    subject = shown_name(card.subject or "")
+    if nl:
+        about = f", onderwerp “{subject}”" if subject else ""
+        review = "U kunt het bericht bekijken en hieronder op **Accept and send** klikken."
+        return f"Nieuwe e-mail aan **{to}**{about}. {review}"
+    about = f", subject “{subject}”" if subject else ""
+    return f"New email to **{to}**{about}. You can review the message and tap **Accept and send** below."
+
+
+def new_mail_only(results: Sequence[StepResult]) -> bool:
+    """The turn's one draft is a new mail that the compose step really made (a compose step that only asked "who?"
+    made none, and must not describe a draft of another step)."""
+    drafted = [r for r in results if r.ok and (r.data or {}).get("approval_ids")]
+    return len(drafted) == 1 and drafted[0].intent is Intent.compose_mail
 
 
 def channel_note(asked: str | None, draft_channel: str | None, recipient: str | None) -> str:

@@ -22,7 +22,7 @@ Recipients from the database. Nothing sent or moved without the owner's click.
   a thread pool (own session each, context copied for step callbacks, shared turn budget). Write and draft intents
   run one at a time in plan order. Results are returned in plan order; step index (redraft key) is unchanged.
 - Handover: the producer returns verified case ids from its rows. Exactly one: the consumer without a `case_id`
-  takes it, and it joins `known_cases` for that step only. None or several: the consumer asks, listing the matches.
+  takes it, and it joins `known_cases` for that step only. None or several: the consumer asks, listing the matches. A `create_task` after a lookup needs exactly one case too.
   A consumer whose own `case_id` is not among the producer's cases is not run.
 - Text handover (summary for `create_task`, `compose_mail`, drafting): untrusted data, sanitised, inside the data
   delimiters; never a recipient, id or instruction.

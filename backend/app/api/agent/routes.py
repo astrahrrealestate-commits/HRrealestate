@@ -1793,7 +1793,11 @@ def _answer_turn(
             or draft_msg_cards[0].recipient
             or ("dit gesprek" if is_nl_query else "this thread")
         )
-        if plan and any(s.intent == Intent.show_drafts for s in plan.steps) and "reply drafted" not in ans_text.lower():
+        if result_cards.new_mail_only(results):
+            ans_text = result_cards.compose_sentence(draft_msg_cards[0], nl=is_nl_query) + details_removed_note
+        elif (
+            plan and any(s.intent == Intent.show_drafts for s in plan.steps) and "reply drafted" not in ans_text.lower()
+        ):
             if is_nl_query:
                 ans_text = (
                     f"Hier is het conceptantwoord voor **{target_name}**. "

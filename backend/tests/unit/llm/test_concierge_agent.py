@@ -81,8 +81,8 @@ def test_prompt_escapes_hostile_text_in_every_block() -> None:
     assert prompt.rstrip().endswith("</message>")
 
 
-def test_prompt_v16_is_current_and_names_every_choice() -> None:
-    assert CONCIERGE.prompt.key == "concierge/v16"
+def test_prompt_v17_is_current_and_names_every_choice() -> None:
+    assert CONCIERGE.prompt.key == "concierge/v17"
     text = load_prompt(CONCIERGE.prompt).text
     flags = ("draft_change", "to_contractor", "reply_all", "content_earlier", "new_mail", "uses_chat")
     for choice in (
@@ -323,3 +323,8 @@ def test_prompt_v7_limits_research_to_read_only_questions_no_other_intent_covers
 
 def test_the_choices_come_from_the_owners_words_only() -> None:
     assert "only from his message and his own earlier turns" in load_prompt(CONCIERGE.prompt).text
+
+
+def test_prompt_v17_pushes_a_weekday_that_is_today_and_past_to_next_week() -> None:
+    text = " ".join(load_prompt(CONCIERGE.prompt).text.split())
+    assert "already past today" in text

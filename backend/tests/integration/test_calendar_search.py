@@ -18,7 +18,7 @@ from app.api.calendar.routes import move_calendar_event
 from app.contracts import Intent, PlanStep
 from app.core.localtime import AMSTERDAM
 from app.db.enums import PersonKind
-from app.db.models import Company, Person
+from app.db.models import Company, Person, Unit
 from app.db.models.calendar import CalendarEventRow
 
 pytestmark = pytest.mark.integration
@@ -304,3 +304,31 @@ def test_events_far_outside_the_window_are_not_listed(engine: Engine, cid: UUID)
     answer = _ask(engine, cid, "search", place="Grutto 53")[0] or ""
     assert "Ancient visit" not in answer
     assert "Viewing A" in answer
+
+
+def _unit(engine: Engine, cid: UUID, address: str) -> None:
+    with Session(engine) as s, s.begin():
+        s.add(Unit(company_id=cid, label=address, address=address, valid_from=date(2026, 1, 1)))
+
+
+def test_a_viewing_with_nobody_invited_does_not_call_the_owner_a_focus_block(engine: Engine, cid: UUID) -> None:
+    _unit(engine, cid, "Grutto 53 Bodegraven")
+    answer, card, _, _ = _ask(engine, cid, "book", "viewing", place="Grutto 53", on=NEW_DAY, at="15:00")
+    assert card is not None
+    assert "Focus Block" not in (answer or "") + (card.title or "")
+    assert "Internal" not in (answer or "") + (card.title or "")
+    assert "Grutto 53" in (answer or "")
+
+
+def test_asking_for_the_time_names_only_what_is_known(engine: Engine, cid: UUID) -> None:
+    _unit(engine, cid, "Grutto 53 Bodegraven")
+    answer = _ask(engine, cid, "book", "viewing", place="Grutto 53", on=NEW_DAY)[0] or ""
+    assert "What time" in answer
+    assert "Focus Block" not in answer
+    assert "Grutto 53" in answer
+
+
+def test_a_block_of_the_owners_own_time_says_so(engine: Engine, cid: UUID) -> None:
+    answer, card, _, _ = _ask(engine, cid, "book", "review", person="self", on=NEW_DAY, at="15:00")
+    assert card is not None
+    assert "your own time" in (answer or "").lower()

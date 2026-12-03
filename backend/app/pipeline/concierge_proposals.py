@@ -990,7 +990,8 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
             dossier = f"{chat_block}\n{dossier}".strip() if dossier else chat_block
 
         first_name = (recipient_name or "there").split()[0]
-        subject = f"HR Real Estate — {topic[:60]}" if topic else f"HR Real Estate — {recipient_name}"
+        subject_topic = ctx.handover_topic if ctx.handover_topic and not choices(ctx).draft_change else topic
+        subject = f"HR Real Estate — {subject_topic[:60]}" if subject_topic else f"HR Real Estate — {recipient_name}"
         note = agent_summaries[0][:350] if used_chat_summary and agent_summaries else (guidance.text or topic)[:350]
         fallback = [
             f"Beste {first_name},\n\n{note}\n\nGroet,\n\nHarjot Singh",

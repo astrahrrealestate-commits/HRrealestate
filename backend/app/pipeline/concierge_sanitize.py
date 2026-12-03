@@ -29,7 +29,10 @@ _RESTORE = re.compile("([-])")
 
 
 MAX_SHOWN_NAME = 80
-_MARKUP = str.maketrans("", "", "[]<>*_`|#")  # without brackets no markdown link forms
+_MARKUP = str.maketrans("", "", "[]<>*_`|#")
+_ADDRESS_MARKUP = str.maketrans(
+    "", "", "[]<>*`"
+)  # an address may hold _ # | and +  # without brackets no markdown link forms
 
 
 def _normalise(text: str) -> str:
@@ -102,6 +105,12 @@ def safe_question(text: str) -> str:
 def plain_line(text: str) -> str:
     """One line of model text, normalised (control/format/private-use characters out, whitespace collapsed)."""
     return _normalise(text)
+
+
+def address_for_display(text: str) -> str:
+    """A mail address the system chose (directory or the owner's own typing) as it is sent to: only the characters
+    that could open a link or a tag are dropped, and it is never cut. For names from mail use `shown_name`."""
+    return plain_line(text).translate(_ADDRESS_MARKUP).strip()
 
 
 def shown_name(text: str) -> str:

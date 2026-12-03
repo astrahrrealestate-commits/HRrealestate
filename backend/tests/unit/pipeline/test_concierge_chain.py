@@ -161,3 +161,11 @@ def test_reading_a_found_message_never_marks_it_failed_and_retries_transient_err
     with pytest.raises(OSError, match="provider down"):
         concierge_chain._read_latest(ctx, uuid4())
     assert read.call_args.kwargs == {"record_failure": False}
+
+
+def test_a_contact_whose_name_is_screened_away_is_still_named_in_the_invite_wording() -> None:
+    from app.api.agent import calendar_step
+
+    assert calendar_step.invitee_label("", None) == "your contact"
+    assert calendar_step.invitee_label("Jan de Vries", "loodgieter") == "Jan de Vries (Loodgieter)"
+    assert calendar_step.invitee_label("Jan de Vries", None) == "Jan de Vries"

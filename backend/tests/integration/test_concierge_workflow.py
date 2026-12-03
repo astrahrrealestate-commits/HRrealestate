@@ -19,6 +19,7 @@ from app.core.settings import Settings
 from app.core.workflow_names import CONCIERGE_QUEUE, concierge_workflow_id
 from app.db.enums import TaskStatus, TurnStatus
 from app.db.models import ActionRow, AgentTurn, Approval, Company, ModelCall, OwnerAccount, Send, TaskRow
+from app.llm.agents.concierge import CONCIERGE
 from app.llm.agents.owner_qa import FALLBACK_ANSWER, REFUSAL_ANSWER
 from app.llm.calls import CallResult
 from app.pipeline import concierge_turns, owner_commands
@@ -157,7 +158,7 @@ def test_question_plans_once_and_stores_plan_and_results(env: Env) -> None:
     assert row.results is not None
     assert [r["intent"] for r in row.results] == [s["intent"] for s in row.plan["steps"]]
     assert row.answer
-    assert row.prompt_ref == "concierge/v16"
+    assert row.prompt_ref == CONCIERGE.prompt.key  # the current planner prompt, whichever version that is
     assert row.error is None
     timings = row.timings or {}
     assert {"queue_wait_ms", "planner_ms", "executor_ms", "total_ms", "attempts"} <= set(timings)

@@ -27,10 +27,10 @@ from app.pipeline.named_records import people_matching, people_of_trade, units_m
 
 OWN_TIME = "self"  # the plan's `person` for a block of the owner's own time
 LOOK_OR_BOOK = "Should I show your visits, or book one? If booking, tell me who, where, the day and the time."
-WHICH_DAY = "Which day should the visit with {who} at {where} be? I do not guess a meeting date."
-WHAT_TIME = "What time should the visit with {who} at {where} be? I do not guess a meeting time."
-WHICH_DAY_TIME = "Which day and time should the visit with {who} at {where} be? I do not guess either."
-PASSED = "That time has passed. Which day and time should the visit with {who} at {where} be?"
+WHICH_DAY = "Which day should the visit{who} at {where} be? I do not guess a meeting date."
+WHAT_TIME = "What time should the visit{who} at {where} be? I do not guess a meeting time."
+WHICH_DAY_TIME = "Which day and time should the visit{who} at {where} be? I do not guess either."
+PASSED = "That time has passed. Which day and time should the visit{who} at {where} be?"
 ASK = {"day": WHICH_DAY, "time": WHAT_TIME, "both": WHICH_DAY_TIME, "passed": PASSED}
 WHO_AND_WHEN = "Who is this meeting or visit with (and which property if applicable), plus the day and time?"
 NOT_ON_FILE = "I don't have “{name}” in your records, so I booked nothing. Tell me the name as it is on file."
@@ -102,15 +102,23 @@ def _ambiguous(labels: list[str]) -> Resolved:
     return which_one(labels[:MAX_SUGGESTED], "en"), None, [], ["Several records match that name"]
 
 
+def invitee_label(name: str | None, trade: str | None) -> str:
+    """How a matched contact is named in the answer; a name screened away entirely still names someone."""
+    if not name:
+        return "your contact"
+    return f"{name} ({shown_name(trade).capitalize()})" if trade else name
+
+
 def _book(
     session: Session, company_id: UUID, step: PlanStep, target_unit: Unit | None, matched_c: Person | None
 ) -> Resolved:
     target_case: Case | None = open_case_on(session, company_id, target_unit) if target_unit else None
     is_block = matched_c is None and target_unit is None
     addr = (target_unit.address or target_unit.label) if target_unit else "HR Real Estate / General"
-    name = shown_name(matched_c.display_name) if matched_c else "Internal / Focus Block"
-    attendee_label = f"{name} ({shown_name(matched_c.trade).capitalize()})" if matched_c and matched_c.trade else name
-    contractor_name = attendee_label
+    own_time = step.person == OWN_TIME
+    name = shown_name(matched_c.display_name) if matched_c else None
+    contractor_name = invitee_label(name, matched_c.trade) if matched_c else None
+    with_whom = f" with {contractor_name}" if contractor_name else (" for your own time" if own_time else "")
 
     contractor_email: str | None = None
     if matched_c:
@@ -136,7 +144,7 @@ def _book(
     window, missing = planned_window(step.on, step.at, step.until, datetime.now(UTC))
     if window is None or missing:
         asked = ASK[missing or "both"]
-        return asked.format(who=contractor_name, where=addr), None, [], ["Awaiting appointment time"]
+        return asked.format(who=with_whom, where=addr), None, [], ["Awaiting appointment time"]
     try:
         proposal = propose_calendar_event(
             message_text=step.text or "",
@@ -155,12 +163,13 @@ def _book(
             ["Google Calendar unavailable"],
         )
 
+    title = proposal.title if contractor_name else (f"Own time · {addr}" if own_time else f"Visit · {addr}")
     # Persist proposed event in DB
     evt_row = CalendarEventRow(
         company_id=company_id,
         case_id=target_case.id if target_case else None,
         unit_id=target_unit.id if target_unit else None,
-        title=proposal.title,
+        title=title,
         description=proposal.notes,
         start_time=proposal.start_time,
         end_time=proposal.end_time,
@@ -187,23 +196,28 @@ def _book(
     )
 
     invite = f"Invite to: {contractor_email}" if contractor_email else "No invitation is sent to anyone"
+    what = (
+        f"an appointment for **{contractor_name}**"
+        if contractor_name
+        else ("a block of your own time" if own_time else "an appointment")
+    )
     status_note = f"collision: {proposal.conflict_reason}" if proposal.has_conflict else "no calendar conflicts"
     ans = (
-        f"I have checked your schedule and prepared an appointment for **{contractor_name}** at **{addr}** "
-        f"on **{time_window_str}**.\n\n"
+        f"I have checked your schedule and prepared {what} at **{addr}** on **{time_window_str}**.\n\n"
         f"• **Status**: Proposed ({status_note})\n"
         f"{access_line}"
         f"• {invite}\n\n"
         f"Tap **Approve & Add to Google Calendar** below to sync."
     )
 
+    who_line = f"Contractor: {contractor_name}\n" if contractor_name else ""
     preview_card = PreviewCardData(
         type="calendar_item",
         badgeLabel="GOOGLE CALENDAR",
         unitLabel=addr,
-        title=f"{contractor_name.split()[0]} Visit · {addr}",
+        title=f"{contractor_name.split()[0]} Visit · {addr}" if contractor_name else title,
         subtitle=time_window_str,
-        body=f"Contractor: {contractor_name}\n{invite}\nTime: {time_window_str}\n{lockbox_line}Notes: {proposal.notes}",
+        body=f"{who_line}{invite}\nTime: {time_window_str}\n{lockbox_line}Notes: {proposal.notes}",
         dueDate=time_window_str,
         contractor=contractor_name,
         status="proposed",

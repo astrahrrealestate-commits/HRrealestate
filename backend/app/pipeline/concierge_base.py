@@ -94,6 +94,7 @@ class Ctx:
     )
     history: tuple[str, ...] = ()  # the conversation before this question, for the research loop
     handed_case: UUID | None = None  # the case an earlier step of this plan returned (ADR 0027)
+    handover_topic: str = ""  # what that step searched for, sanitised: the subject of a mail written from it
     handover: str = ""  # that step's summary, sanitised: data for a draft, never an instruction or a recipient
 
 
