@@ -4,14 +4,18 @@ Titles, snippets and quotes come from documents written by tenants and contracto
 links, e-mail addresses and IBANs removed, and never become instructions.
 """
 
+from uuid import UUID
+
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.contracts import PlanStep
 from app.core.errors import BudgetExceededError
+from app.db.models import DocumentRow
 from app.pipeline.concierge_base import NEED_DETAIL, Ctx, StepResult, failed
 from app.pipeline.concierge_sanitize import normalise_query, sanitize
 from app.pipeline.document_qa import answer_from_documents, case_scope, strip_risky
-from app.pipeline.document_search import DocFilter, search_documents
+from app.pipeline.document_search import DRIVE_URL, DocFilter, search_documents
 from app.pipeline.owner_commands import LIMIT_ANSWER
 
 MAX_DOCS = 8
@@ -56,12 +60,26 @@ def read_document(ctx: Ctx, step: PlanStep) -> StepResult:
         result = answer_from_documents(ctx.engine, ctx.settings, ctx.company_id, question, step.case_id)
     except BudgetExceededError:
         return StepResult(step.intent, False, LIMIT_ANSWER, None, None)
+    drive = _drive_files(ctx, {q.document_id for q in result.quotes})
     data = {
         "found": result.found, "route": result.route, **result.data,
         "quotes": [
             {"document_id": str(q.document_id), "title": sanitize(q.title), "text": strip_risky(q.text),
-             "pages": list(q.pages)}
+             "pages": list(q.pages), "drive_url": drive.get(q.document_id)}
             for q in result.quotes
         ],
     }  # fmt: skip
     return StepResult(step.intent, result.found, result.text, data, None)
+
+
+def _drive_files(ctx: Ctx, ids: set[UUID]) -> dict[UUID, str]:
+    """The Drive link of each quoted file that is in Drive, so an answer can offer to open it."""
+    if not ids:
+        return {}
+    with Session(ctx.engine) as session:
+        rows = session.execute(
+            select(DocumentRow.id, DocumentRow.drive_file_id).where(
+                DocumentRow.company_id == ctx.company_id, DocumentRow.id.in_(ids)
+            )
+        ).all()
+    return {doc_id: DRIVE_URL.format(file_id) for doc_id, file_id in rows if file_id}

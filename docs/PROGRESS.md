@@ -783,3 +783,11 @@ Open:
 - Security audit (2026-12-03): 2 blockers fixed (the planner's reply-all no longer pre-fills Cc from a received mail;
   suggested names can no longer be links) and 7 smaller items; re-audit and its 4 follow-ups: pass, then fixed.
   `test_agent_security.py`
+
+### 2026-12-03 Open items after the Astra rewrite
+- Next.js 16.4.2 to 16.4.6 (`npm audit` 0 vulnerabilities; the build had stopped once with the advisory notice)
+- Quote-only document answers carry the file's Drive link, so "Open in Google Drive" shows (`concierge_documents._drive_files`)
+- Planner model measured on the real API (4 questions, one run each): `gemini-3.8-flash` 2 to 27 s, `3.5-flash` 1.4 to 6.2 s,
+  same intents and the booking question right; `3.5-flash-lite` got the booking question wrong. `CONCIERGE_MODEL` set to
+  `google-gla:gemini-3.5-flash` in stage and prod terraform. **Not applied live**: the task definitions still need it
+- Not measured: the full golden set (a 125-case run on `3.8-flash` produced no result in 12 minutes and was stopped)

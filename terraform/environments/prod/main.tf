@@ -164,6 +164,8 @@ module "ecs" {
     { name = "DASHBOARD_AUTH_PROVIDER", value = "google" },
     { name = "DASHBOARD_TRUST_FORWARDED_FOR", value = "true" },
     { name = "LLM_MODEL", value = "google-gla:gemini-3.8-flash" }, # live since 2026-11-23; every eval ran on it
+    # The planner runs on 3.5-flash: 1.4 to 6 s per call against 2 to 27 s on 3.8-flash, same answers (measured 2026-12-03).
+    { name = "CONCIERGE_MODEL", value = "google-gla:gemini-3.5-flash" },
     { name = "EMBEDDING_MODEL", value = "google-gla:gemini-embedding-001" },
     # google-genai 3.x defaults to API v1, which rejects instructions/tools; the code pins v1beta too.
     { name = "GOOGLE_GENAI_API_VERSION", value = "v1beta" },

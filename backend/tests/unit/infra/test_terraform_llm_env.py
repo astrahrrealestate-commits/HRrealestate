@@ -18,7 +18,7 @@ ENVIRONMENTS = ("prod", "stage")
 
 def _variables(environment: str) -> dict[str, str]:
     text = (ROOT / "terraform" / "environments" / environment / "main.tf").read_text()
-    return dict(re.findall(r'\{ name = "(LLM_[A-Z_]+)", value = "([^"]*)" \}', text))
+    return dict(re.findall(r'\{ name = "((?:LLM|CONCIERGE)_[A-Z_]+)", value = "([^"]*)" \}', text))
 
 
 @pytest.mark.parametrize("environment", ENVIRONMENTS)
@@ -46,3 +46,19 @@ def test_the_values_load_into_settings_and_pass_the_prod_model_check(environment
     )
     assert settings.llm_fallback_models == ["google-gla:gemini-3.5-flash", "google-gla:gemini-3.5-flash-lite"]
     assert [p for p in production_problems(settings) if "llm" in p or "model" in p] == []
+
+
+@pytest.mark.parametrize("environment", ENVIRONMENTS)
+def test_the_planner_runs_on_the_steady_fast_model_and_passes_the_prod_model_check(environment: str) -> None:
+    variables = _variables(environment)
+    assert variables["CONCIERGE_MODEL"] == "google-gla:gemini-3.5-flash"
+    settings = Settings(  # type: ignore[call-arg]
+        database_url="postgresql+psycopg://u:p@h/db",
+        env="prod",
+        llm_model=variables["LLM_MODEL"],
+        concierge_model=variables["CONCIERGE_MODEL"],
+        embedding_model="google-gla:gemini-embedding-001",
+        gemini_api_key="g-test",
+        _env_file=None,
+    )
+    assert [p for p in production_problems(settings) if "concierge" in p or "model" in p] == []
