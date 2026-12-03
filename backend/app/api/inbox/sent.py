@@ -141,12 +141,10 @@ def list_sent_mail(
             continue
         seen_ids.add(msg_id)
         meta = msg.meta if isinstance(msg.meta, dict) else {}
-        is_estateos = send_id is not None or bool(meta.get("estateos_key"))
+        is_estateos = any((send_id is not None, meta.get("estateos_key")))
         body_html_raw = meta.get("body_html")
         body_html = (
-            sanitize_email_html(body_html_raw)
-            if isinstance(body_html_raw, str) and body_html_raw.strip()
-            else None
+            sanitize_email_html(body_html_raw) if isinstance(body_html_raw, str) and body_html_raw.strip() else None
         )
         body_text = msg.text or ""
         item = SentMailItem(
