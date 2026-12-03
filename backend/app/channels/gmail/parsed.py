@@ -43,3 +43,4 @@ class ParsedEmail:
     precedence: str | None = None
     return_path: str | None = None
     is_dsn: bool = False
+    estateos_key: str | None = None

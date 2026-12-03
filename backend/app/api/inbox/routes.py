@@ -32,6 +32,7 @@ from app.api.inbox.delivery import router as delivery_router
 from app.api.inbox.listing import GROUPS, ThreadQuery, list_threads, options, stats_counts
 from app.api.inbox.recipients import for_action, owner_recipients, require_unchanged, set_recipients
 from app.api.inbox.sender_of import thread_label
+from app.api.inbox.sent import router as sent_router
 from app.api.inbox.summary import headline_only
 from app.api.inbox.thread_batch import (
     ThreadDetailsBatch,
@@ -114,6 +115,7 @@ router = APIRouter(
 )
 router.include_router(translate_router)
 router.include_router(delivery_router)
+router.include_router(sent_router)
 log = get_logger(__name__)
 
 

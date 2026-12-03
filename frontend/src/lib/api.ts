@@ -558,6 +558,57 @@ export async function snoozeThread(caseId: string, until?: string): Promise<{ ok
   return { ok: false };
 }
 
+export type SentMailSource = "estateos" | "gmail";
+export type SentMailFilter = "all" | SentMailSource;
+
+export interface SentMailItem {
+  id: string;
+  providerMsgId: string;
+  threadRef: string | null;
+  caseId: string | null;
+  source: SentMailSource;
+  actionId: string | null;
+  fromAddr: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  snippet: string;
+  body: string;
+  bodyHtml: string | null;
+  sentAt: string;
+}
+
+export interface SentMailResponse {
+  items: SentMailItem[];
+  total: number;
+  counts: { all: number; estateos: number; gmail: number };
+  hasMore: boolean;
+}
+
+export async function fetchSentMail(params?: {
+  source?: SentMailFilter;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<SentMailResponse | null> {
+  try {
+    const query = new URLSearchParams();
+    if (params?.source && params.source !== "all") query.set("source", params.source);
+    if (params?.q?.trim()) query.set("q", params.q.trim());
+    if (params?.limit) query.set("limit", String(params.limit));
+    if (params?.offset) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/sent${qs ? `?${qs}` : ""}`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as SentMailResponse;
+  } catch {
+    return null;
+  }
+}
+
 export async function linkThreadTenant(
   caseId: string,
   tenantId: string | undefined,

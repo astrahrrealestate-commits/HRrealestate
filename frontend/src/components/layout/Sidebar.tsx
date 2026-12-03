@@ -8,6 +8,7 @@ import { usePathname } from "next/navigation";
 import {
   Home,
   Inbox,
+  Send,
   MessageCircle,
   Building2,
   Users,
@@ -139,6 +140,12 @@ export function Sidebar() {
       href: "/inbox",
       icon: Inbox,
       badge: effectiveCount > 0 ? `(${effectiveCount})` : undefined,
+    },
+    {
+      label: t("nav.sent") || "Sent",
+      section: "inbox",
+      href: "/sent",
+      icon: Send,
     },
     {
       label: t("nav.chats") || "Chats",

@@ -133,5 +133,6 @@ def to_message(
         "precedence": parsed.precedence,
         "return_path": parsed.return_path,
         "is_dsn": parsed.is_dsn or None,
+        "estateos_key": parsed.estateos_key,
     }
     return message, {k: v for k, v in metadata.items() if v not in (None, [], "")}, parsed.attachments

@@ -304,6 +304,7 @@ def _parse(raw: bytes) -> ParsedEmail:
         precedence=_header(msg, "Precedence"),
         return_path=_header(msg, "Return-Path"),
         is_dsn=is_dsn,
+        estateos_key=_header(msg, "X-EstateOS-Key"),
         to=[a for a, _ in _addresses(msg, "To")],
         cc=[a for a, _ in _addresses(msg, "Cc")],
         subject=subject,
