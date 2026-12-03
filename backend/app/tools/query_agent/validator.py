@@ -25,7 +25,7 @@ def _get_function_name(func: exp.Func | exp.Anonymous) -> str:
     return fname
 
 
-def validate_and_wrap_sql(sql: str, max_limit: int = 50) -> str:
+def validate_and_wrap_sql(sql: str, max_limit: int = 50, *, include_total_count: bool = False) -> str:
     """Validates that SQL is a single, pure, safe SELECT statement and wraps it in a subquery limit.
 
     Guarantees:
@@ -103,6 +103,7 @@ def validate_and_wrap_sql(sql: str, max_limit: int = 50) -> str:
     # 5. Regenerate clean, sanitized SQL from the verified AST (stripping comments)
     clean_sql = tree.sql(dialect="postgres", comments=False)
 
-    # 6. Wrap in subquery limit to guarantee max row ceiling
-    wrapped_sql = f"SELECT * FROM ({clean_sql}) AS q LIMIT {int(max_limit)};"  # noqa: S608 - AST-regenerated SQL
-    return wrapped_sql
+    # 6. Wrap in subquery limit (optionally preserving exact pre-LIMIT total row count)
+    if include_total_count:
+        return f"SELECT COUNT(*) OVER() AS __total_count, q.* FROM ({clean_sql}) AS q LIMIT {int(max_limit)};"  # noqa: S608 - AST-regenerated SQL
+    return f"SELECT * FROM ({clean_sql}) AS q LIMIT {int(max_limit)};"  # noqa: S608 - AST-regenerated SQL

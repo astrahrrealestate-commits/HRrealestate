@@ -180,7 +180,7 @@ export default function TodayPage() {
     () => [
       {
         count: countsKnown ? currentNeedsYouCount : "…",
-        label: t("need you"),
+        label: t("emails need reply"),
         href: "/inbox?tab=needs_you",
       },
       {
@@ -191,7 +191,7 @@ export default function TodayPage() {
       },
       {
         count: metrics ? metrics.autonomousActionsWeek : "…",
-        label: t("handled this week"),
+        label: t("sent this week"),
       },
     ],
     [countsKnown, currentNeedsYouCount, currentUrgentCount, urgentHref, metrics, t]
@@ -284,7 +284,7 @@ export default function TodayPage() {
                   href="/inbox?tab=needs_you"
                   className="font-semibold text-[var(--ink)] hover:underline underline-offset-4 whitespace-nowrap"
                 >
-                  {currentNeedsYouCount} need your call
+                  {currentNeedsYouCount} emails need reply
                 </Link>
               ) : (
                 <span className="text-[var(--ink-3)] whitespace-nowrap">counting what needs your call…</span>

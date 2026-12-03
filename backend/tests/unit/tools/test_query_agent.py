@@ -451,3 +451,111 @@ def test_gemini_prefers_configured_google_model_before_fallback():
     with patch("app.tools.query_agent.agent.httpx.post", return_value=MagicMock(status_code=503, text="")) as post:
         assert _call_gemini("q", settings) is None
     assert "gemini-2.5-flash" in post.call_args_list[0].args[0]
+
+
+def test_validate_and_wrap_sql_includes_pre_limit_total_count():
+    wrapped = validate_and_wrap_sql(
+        "WITH t AS (SELECT tenant_name FROM v_active_leases) SELECT tenant_name FROM t",
+        max_limit=50,
+        include_total_count=True,
+    )
+    assert "COUNT(*) OVER() AS __total_count" in wrapped
+    assert "LIMIT 50" in wrapped
+
+
+def test_execute_readonly_query_strips_total_count_and_preserves_true_total():
+    mock_engine = MagicMock()
+    mock_engine.dialect.name = "postgresql"
+    mock_session = MagicMock()
+    mock_session.__enter__.return_value = mock_session
+    mock_session.__exit__.return_value = None
+
+    mock_cursor = MagicMock()
+    mock_cursor.keys.return_value = ["__total_count", "tenant_name"]
+    mock_cursor.fetchall.return_value = [(61, f"Tenant {i}") for i in range(50)]
+    mock_session.execute.return_value = mock_cursor
+
+    with patch("app.tools.query_agent.executor.Session", return_value=mock_session):
+        res = execute_readonly_query(
+            mock_engine,
+            uuid4(),
+            "SELECT COUNT(*) OVER() AS __total_count, q.* FROM (SELECT tenant_name FROM v_active_leases) AS q LIMIT 50",
+        )
+    assert res.ok is True
+    assert res.row_count == 50
+    assert res.total_count == 61
+    assert res.columns == ["tenant_name"]
+    assert "__total_count" not in res.rows[0]
+
+
+def test_run_query_agent_reports_true_total_count_above_limit_50():
+    from app.tools.query_agent.executor import QueryExecutionResult
+
+    mock_engine = MagicMock()
+    proposal = SQLQueryProposal(
+        sql="SELECT tenant_name FROM v_active_leases WHERE is_active = TRUE", rationale="tenants"
+    )
+    exec_res = QueryExecutionResult(
+        ok=True,
+        columns=["tenant_name"],
+        rows=[{"tenant_name": f"Tenant {i}"} for i in range(50)],
+        row_count=50,
+        duration_ms=10.0,
+        error=None,
+        total_count=61,
+    )
+    with (
+        patch("app.tools.query_agent.agent.propose_sql", return_value=proposal),
+        patch("app.tools.query_agent.agent.execute_readonly_query", return_value=exec_res),
+    ):
+        resp = run_query_agent(mock_engine, SETTINGS, uuid4(), "okay who are my tenants")
+    assert resp.ok is True
+    assert resp.row_count == 61
+    assert len(resp.display_rows) == 50
+    assert "**61**" in resp.answer
+    assert "50 of 61 matching records" in resp.answer
+
+
+def test_format_answer_and_synthesis_compute_exact_sum_when_untruncated():
+    from pydantic import SecretStr
+
+    from app.tools.query_agent.agent import _numeric_column_totals, synthesize_query_answer
+
+    rows = [
+        {"tenant_name": "Jan", "monthly_rent_eur": 1200},
+        {"tenant_name": "Piet", "monthly_rent_eur": 1450},
+    ]
+    totals = _numeric_column_totals(rows)
+    assert totals["Monthly Rent (€)"]["sum"] == 2650
+    assert totals["Monthly Rent (€)"]["avg"] == 1325.0
+
+    ans = format_answer("What is the total monthly rent across my tenants?", rows, 2)
+    assert "**Monthly Rent (€):** **2650**" in ans
+
+    settings = SETTINGS.model_copy(
+        update={"env": "production", "llm_model": "google-gla:gemini-2.5-flash", "gemini_api_key": SecretStr("k")}
+    )
+    with patch("app.tools.query_agent.agent._call_gemini", return_value='{"answer": "Total rent is €2,650."}') as call:
+        out = synthesize_query_answer("Total rent?", rows, 2, settings, raw_rows=rows)
+    assert out == "Total rent is €2,650."
+    sent_prompt = call.call_args.args[0]
+    assert '"total_matching_rows": 2' in sent_prompt
+    assert '"truncated": false' in sent_prompt
+    assert '"exact_totals_all_matching_rows"' in sent_prompt
+    assert '"sum": 2650' in sent_prompt
+
+
+def test_propose_sql_adds_aggregate_guidance_for_sum_and_count_queries():
+    from app.llm.calls import CallResult
+    from app.tools.query_agent.agent import propose_sql
+
+    settings = SETTINGS.model_copy(update={"llm_model": "google-gla:gemini-2.5-flash"})
+    proposal = SQLQueryProposal(
+        sql="SELECT COALESCE(SUM(collected_eur), 0) AS total FROM v_rent_ledger", rationale="sum"
+    )
+    with patch("app.tools.query_agent.agent.run_agent", return_value=CallResult(proposal, uuid4())) as run:
+        got = propose_sql(
+            "What is the total collected rent this month?", settings, engine=MagicMock(), company_id=uuid4()
+        )
+    assert got is not None
+    assert "COALESCE(SUM" in run.call_args.args[3]

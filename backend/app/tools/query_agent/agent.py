@@ -135,6 +135,18 @@ _COLUMN_LABELS: dict[str, str] = {
     "late_days": "Late Days",
 }
 
+_AGGREGATE_HINT_RE = re.compile(
+    r"\b(how\s+many|count|total|sum|average|avg|min|max|combined|overall|per\b|"
+    r"hoeveel|totaal|totale|som|gemiddeld|gemiddelde)\b",
+    re.IGNORECASE,
+)
+_SUM_QUESTION_RE = re.compile(
+    r"\b(total|sum|combined|overall|altogether|average|avg|totaal|totale|som|samen|gemiddeld)\b",
+    re.IGNORECASE,
+)
+_EXCLUDED_TOTAL_SUFFIXES = ("_pct", "_days", "_id", "_ref", "_year")
+_EXCLUDED_TOTAL_COLS = frozenset({"chase_count", "run_no", "row_count", "summary_version"})
+
 _SUMMARY_SYNTHESIS_PROMPT = (
     "You are Astra, the executive estate-intelligence copilot for Harjot (property owner).\n"
     "Turn the verified query results inside <data> into a crisp, human-readable executive answer as JSON:\n"
@@ -143,8 +155,12 @@ _SUMMARY_SYNTHESIS_PROMPT = (
     "- Language Matching: Answer in the same language as the user's question (if asked in Dutch, reply in\n"
     "  natural, fluent Dutch; if in English, reply in English).\n"
     "- Be concise (1-3 short sentences, or a brief headline + up to 4 clean '- ' bullets highlighting key items).\n"
+    "- CRITICAL COUNT ACCURACY: Always state `total_matching_rows` as the true total count. NEVER report\n"
+    "  `rows_returned_in_preview` or the length of `rows_shown` as the total when `truncated` is true.\n"
+    "- CRITICAL SUM/AVERAGE ACCURACY: When `exact_totals_all_matching_rows` is provided and the question asks\n"
+    "  for a total, sum, or average, use those exact pre-computed figures — never manually sum `rows_shown`.\n"
     "- A structured data table card is shown directly below your answer whenever multiple records exist, so give the\n"
-    "  key takeaway (counts, urgent issues, dates, names) rather than repeating every column of every row.\n"
+    "  key takeaway (exact counts, sums, urgent issues, dates) rather than repeating every column of every row.\n"
     "- NEVER include 36-character UUIDs, pipe separators ('|'), raw column names like 'unit_address', or ISO\n"
     "  microsecond timestamps.\n"
     "- Refer to tickets as '#<6 chars>' or by tenant and property.\n"
@@ -252,6 +268,15 @@ def propose_sql(
     if history:
         recent_turns = "\n".join(history[-4:])
         user_prompt = f"Recent Chat Context:\n{recent_turns}\n\n{user_prompt}"
+
+    if _AGGREGATE_HINT_RE.search(question):
+        user_prompt += (
+            "\nQuery Planning Guidance: If asking for a count, sum, total, average, or breakdown, compute exact SQL "
+            "aggregates (COUNT(DISTINCT ...), COALESCE(SUM(...), 0), ROUND(AVG(...), 2), GROUP BY) across ALL "
+            "matching rows rather than listing raw rows to count manually. If the question asks for BOTH a list of "
+            "records AND a total/sum across them, include a window aggregate such as SUM(...) OVER () alongside the "
+            "row columns."
+        )
 
     if feedback_error:
         user_prompt += (
@@ -397,6 +422,38 @@ def sanitize_rows_for_display(rows: list[dict[str, Any]]) -> tuple[list[str], li
     return [lbl for _, lbl in col_pairs], display_rows
 
 
+def _numeric_column_totals(rows: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Compute exact sum/avg totals for aggregatable numeric columns across un-truncated rows."""
+    if len(rows) <= 1:
+        return {}
+    sums: dict[str, float] = {}
+    counts: dict[str, int] = {}
+    for row in rows:
+        for col, val in row.items():
+            if col in _HIDDEN_ID_COLS or col in _EXCLUDED_TOTAL_COLS or col == "__total_count":
+                continue
+            low = col.lower()
+            if low.endswith(_EXCLUDED_TOTAL_SUFFIXES):
+                continue
+            if isinstance(val, bool) or not isinstance(val, int | float | Decimal):
+                continue
+            num = float(val)
+            sums[col] = sums.get(col, 0.0) + num
+            counts[col] = counts.get(col, 0) + 1
+    out: dict[str, dict[str, Any]] = {}
+    for col, total in sums.items():
+        cnt = counts[col]
+        if cnt <= 1:
+            continue
+        label = _human_col_label(col)
+        out[label] = {
+            "sum": int(total) if total.is_integer() else round(total, 2),
+            "avg": round(total / cnt, 2),
+            "count": cnt,
+        }
+    return out
+
+
 def synthesize_query_answer(
     question: str,
     display_rows: list[dict[str, Any]],
@@ -404,6 +461,7 @@ def synthesize_query_answer(
     settings: Settings,
     *,
     answer_language: Language | None = None,
+    raw_rows: Sequence[dict[str, Any]] | None = None,
 ) -> str | None:
     """Turn sanitized query rows into an executive prose/bullet answer via Gemini or Groq.
 
@@ -420,11 +478,19 @@ def synthesize_query_answer(
 
     lang = answer_language if answer_language in ("nl", "en") else detect_language(question)
     lang_hint = "\nRespond in Dutch." if lang == "nl" else ("\nRespond in English." if lang == "en" else "")
-    payload = {
+    source_rows = list(raw_rows) if raw_rows is not None else display_rows
+    truncated = row_count > len(source_rows)
+    payload: dict[str, Any] = {
         "question": question,
         "total_matching_rows": row_count,
+        "rows_returned_in_preview": len(display_rows),
+        "truncated": truncated,
         "rows_shown": display_rows[:15],
     }
+    if not truncated:
+        totals = _numeric_column_totals(source_rows)
+        if totals:
+            payload["exact_totals_all_matching_rows"] = totals
     prompt = (
         f"Owner Question: {question}{lang_hint}\n\n"
         f"Verified Portfolio Query Results:\n{data_block('data', json.dumps(payload, ensure_ascii=False))}\n\n"
@@ -649,7 +715,24 @@ def format_answer(
             bullet = "- " + ", ".join(non_empty) if non_empty else "- Record"
         lines.append(bullet)
 
-    if row_count > 5:
+    shown_total = len(display_rows)
+    truncated = row_count > len(rows)
+    if not truncated and _SUM_QUESTION_RE.search(question):
+        totals = _numeric_column_totals(rows)
+        if totals:
+            summary_bits = [f"**{lbl}:** **{info['sum']}**" for lbl, info in list(totals.items())[:3]]
+            prefix = "Totaal" if lang == "nl" else "Total"
+            lines.append(f"\n{prefix} — " + " · ".join(summary_bits))
+
+    if truncated:
+        if lang == "nl":
+            lines.append(
+                f"\nHierboven ziet u de eerste highlights; {shown_total} van de {row_count} overeenkomende resultaten "
+                "staan in de tabel hieronder."
+            )
+        else:
+            lines.append(f"\nShowing {shown_total} of {row_count} matching records in the table below.")
+    elif row_count > 5:
         if lang == "nl":
             lines.append(f"\nHierboven ziet u de eerste 5 resultaten; alle {row_count} staan in de tabel hieronder.")
         else:
@@ -691,7 +774,7 @@ def run_query_agent(
 
         last_sql = proposal.sql
         try:
-            wrapped_sql = validate_and_wrap_sql(proposal.sql, max_limit=50)
+            wrapped_sql = validate_and_wrap_sql(proposal.sql, max_limit=50, include_total_count=True)
         except SQLSecurityError as sec_err:
             last_error = str(sec_err)
             log.warning("query_agent.security_rejected", attempt=attempt, error=last_error, sql=last_sql)
@@ -705,9 +788,18 @@ def run_query_agent(
             continue
 
         cols, display_rows = sanitize_rows_for_display(exec_res.rows)
+        raw_total = getattr(exec_res, "total_count", None)
+        total_count = (
+            raw_total if isinstance(raw_total, int) and raw_total >= exec_res.row_count else exec_res.row_count
+        )
         prose = (
             synthesize_query_answer(
-                question, display_rows, exec_res.row_count, settings, answer_language=answer_language
+                question,
+                display_rows,
+                total_count,
+                settings,
+                answer_language=answer_language,
+                raw_rows=exec_res.rows,
             )
             if summarize
             else None
@@ -715,7 +807,7 @@ def run_query_agent(
         answer = prose or format_answer(
             question,
             exec_res.rows,
-            exec_res.row_count,
+            total_count,
             engine=engine,
             company_id=company_id,
             answer_language=answer_language,
@@ -725,7 +817,7 @@ def run_query_agent(
             answer=answer,
             sql=wrapped_sql,
             rows=exec_res.rows,
-            row_count=exec_res.row_count,
+            row_count=total_count,
             duration_ms=exec_res.duration_ms,
             error=None,
             columns=cols,

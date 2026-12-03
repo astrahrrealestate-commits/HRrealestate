@@ -21,6 +21,7 @@ class QueryExecutionResult:
     row_count: int
     duration_ms: float
     error: str | None = None
+    total_count: int = 0
 
 
 def execute_readonly_query(
@@ -54,17 +55,26 @@ def execute_readonly_query(
 
             # 3. Execute the pre-validated query
             cursor = session.execute(text(wrapped_sql))
-            cols = list(cursor.keys())
+            raw_cols = list(cursor.keys())
             raw_rows = cursor.fetchall()
             duration_ms = (time.perf_counter() - start) * 1000
 
-            # 3. Format as untrusted data dictionaries
-            formatted_rows = [dict(zip(cols, row, strict=True)) for row in raw_rows]
+            # 4. Extract true pre-LIMIT count (when present) and strip internal wrapper column
+            formatted_rows = [dict(zip(raw_cols, row, strict=True)) for row in raw_rows]
+            if "__total_count" in raw_cols:
+                total_count = int(formatted_rows[0]["__total_count"]) if formatted_rows else 0
+                cols = [c for c in raw_cols if c != "__total_count"]
+                for row in formatted_rows:
+                    row.pop("__total_count", None)
+            else:
+                cols = raw_cols
+                total_count = len(formatted_rows)
 
             log.info(
                 "query_agent.executed",
                 company_id=str(company_id),
                 rows_count=len(formatted_rows),
+                total_count=total_count,
                 duration_ms=round(duration_ms, 2),
                 sql=wrapped_sql,
             )
@@ -76,6 +86,7 @@ def execute_readonly_query(
                 row_count=len(formatted_rows),
                 duration_ms=duration_ms,
                 error=None,
+                total_count=total_count,
             )
     except Exception as exc:
         duration_ms = (time.perf_counter() - start) * 1000

@@ -28,46 +28,6 @@ export function CategoryTabs({
       aria-label="Business categories"
       className="flex items-center gap-1 overflow-x-auto no-scrollbar pb-0.5"
     >
-      {showAllTab && (() => {
-        const isAllActive = activeCategory === "all";
-        return (
-          <button
-            key="all"
-            type="button"
-            role="tab"
-            aria-selected={isAllActive}
-            data-category="all"
-            onClick={() => onSelect("all")}
-            className={cn(
-              "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer",
-              isAllActive
-                ? "bg-[var(--ink)] text-white font-semibold shadow-2xs"
-                : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)]"
-            )}
-          >
-            <span>All</span>
-            {allCount !== null && allCount > 0 && (
-              <span
-                className={cn(
-                  "tabular-nums text-[11px] font-semibold",
-                  isAllActive ? "text-white/85" : "text-[var(--ink-3)]"
-                )}
-              >
-                {allCount}
-              </span>
-            )}
-            {allHasUrgent && (
-              <span
-                aria-label="urgent"
-                className={cn(
-                  "w-1.5 h-1.5 rounded-full",
-                  isAllActive ? "bg-amber-300" : "bg-[var(--accent)]"
-                )}
-              />
-            )}
-          </button>
-        );
-      })()}
       {summaries.map((summary) => {
         const isActive = summary.category === activeCategory;
         const { label, count, hasUrgent } = tabDisplay(summary);
@@ -112,6 +72,46 @@ export function CategoryTabs({
           </button>
         );
       })}
+      {showAllTab && (() => {
+        const isAllActive = activeCategory === "all";
+        return (
+          <button
+            key="all"
+            type="button"
+            role="tab"
+            aria-selected={isAllActive}
+            data-category="all"
+            onClick={() => onSelect("all")}
+            className={cn(
+              "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer",
+              isAllActive
+                ? "bg-[var(--ink)] text-white font-semibold shadow-2xs"
+                : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)]"
+            )}
+          >
+            <span>BRIXX &amp; Calendar</span>
+            {allCount !== null && allCount > 0 && (
+              <span
+                className={cn(
+                  "tabular-nums text-[11px] font-semibold",
+                  isAllActive ? "text-white/85" : "text-[var(--ink-3)]"
+                )}
+              >
+                {allCount}
+              </span>
+            )}
+            {allHasUrgent && (
+              <span
+                aria-label="urgent"
+                className={cn(
+                  "w-1.5 h-1.5 rounded-full",
+                  isAllActive ? "bg-amber-300" : "bg-[var(--accent)]"
+                )}
+              />
+            )}
+          </button>
+        );
+      })()}
     </div>
   );
 }
