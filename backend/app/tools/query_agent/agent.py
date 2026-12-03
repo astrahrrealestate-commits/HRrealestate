@@ -186,16 +186,16 @@ def _call_gemini(
     if not gemini_key:
         return None
     for model in _gemini_models(settings):  # 2.0 and 2.5 are retired (404)
+        generation: dict[str, Any] = {"responseMimeType": "application/json", "temperature": 0.0}
+        if model.startswith("gemini-3"):  # no level means the model's own default, past this call's 12 s (ADR 0019)
+            generation["thinkingConfig"] = {"thinkingLevel": "low"}
         try:
             resp = httpx.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}",
                 json={
                     "systemInstruction": {"parts": [{"text": system_instruction}]},
                     "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {
-                        "responseMimeType": "application/json",
-                        "temperature": 0.0,
-                    },
+                    "generationConfig": generation,
                 },
                 timeout=12.0,
             )
@@ -244,7 +244,10 @@ def propose_sql(
 ) -> SQLQueryProposal | None:
     """Generates an SQL proposal from natural language, with optional error-feedback correction.
 
-    Groq answers when a key is configured; otherwise (or when it fails) the configured LLM does."""
+    One call of the configured model (versioned prompt, budget, `model_calls` row, first-token failover). A raw HTTP
+    attempt used to run first, with no thinking level and a 12 s timeout, so a slow answer was paid for twice."""
+    if engine is None or company_id is None or settings.llm_model == "fake":
+        return None
     user_prompt = f"User Question: {question}"
     if history:
         recent_turns = "\n".join(history[-4:])
@@ -260,24 +263,10 @@ def propose_sql(
     else:
         user_prompt += "\n\nRespond with a valid JSON object with keys 'sql' and 'rationale'."
 
-    raw_output = _call_gemini(user_prompt, settings)
-    if not raw_output:
-        if engine is None or company_id is None or settings.llm_model == "fake":
-            return None
-        proposal = _propose_with_configured_llm(user_prompt, engine, settings, company_id)
-        if proposal is None:
-            return None
-        return SQLQueryProposal(sql=proposal.sql.strip().strip("`").rstrip(";"), rationale=proposal.rationale)
-
-    try:
-        data = json.loads(raw_output)
-        return SQLQueryProposal(
-            sql=data.get("sql", "").strip().strip("`").rstrip(";"),
-            rationale=data.get("rationale", ""),
-        )
-    except Exception as exc:
-        log.warning("query_agent.parse_failed", error=str(exc), raw=raw_output)
+    proposal = _propose_with_configured_llm(user_prompt, engine, settings, company_id)
+    if proposal is None:
         return None
+    return SQLQueryProposal(sql=proposal.sql.strip().strip("`").rstrip(";"), rationale=proposal.rationale)
 
 
 # The aliases the prompt itself tells the model to use for a single number, in Dutch for a Dutch sentence.
@@ -678,8 +667,11 @@ def run_query_agent(
     max_retries: int = 1,
     *,
     answer_language: Language | None = None,
+    summarize: bool = True,
 ) -> QueryAgentResponse:
-    """End-to-end execution of the Custom Query Agent:
+    """`summarize=False` for a caller that reads the rows itself (the research loop): no model writes prose about them.
+
+    End-to-end execution of the Custom Query Agent:
     1. Proposes SQL from natural language question.
     2. Runs AST validation & limit wrapping (read-only enforcement).
     3. Retries on security or SQL execution errors with feedback loop (up to max_retries).
@@ -713,9 +705,14 @@ def run_query_agent(
             continue
 
         cols, display_rows = sanitize_rows_for_display(exec_res.rows)
-        answer = synthesize_query_answer(
-            question, display_rows, exec_res.row_count, settings, answer_language=answer_language
-        ) or format_answer(
+        prose = (
+            synthesize_query_answer(
+                question, display_rows, exec_res.row_count, settings, answer_language=answer_language
+            )
+            if summarize
+            else None
+        )
+        answer = prose or format_answer(
             question,
             exec_res.rows,
             exec_res.row_count,

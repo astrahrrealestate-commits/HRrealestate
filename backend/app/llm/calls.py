@@ -118,14 +118,15 @@ def _row(
 def model_settings(settings: Settings, spec: AgentSpec[Any]) -> ModelSettings:
     """Quality agents (app.llm.tiers) think `llm_quality_thinking` with the longer timeout and token cap, since Gemini
     counts thinking tokens as output. The rest keep the global token cap, the short timeout (long inputs, SLOW_AGENTS,
-    the long one) and their own level, else Astra's answers think like the drafts and the rest `llm_fast_thinking`."""
+    the long one) and their own level, else Astra's answers think `llm_astra_thinking` and the rest
+    `llm_fast_thinking`."""
     if tier_of(spec.name) == "quality":
         return ModelSettings(
             timeout=settings.llm_quality_timeout_sec,
             max_tokens=settings.llm_quality_max_output_tokens,
             thinking=settings.llm_quality_thinking,
         )
-    default = settings.llm_quality_thinking if spec.name in READ_BY_OWNER else settings.llm_fast_thinking
+    default = settings.llm_astra_thinking if spec.name in READ_BY_OWNER else settings.llm_fast_thinking
     thinking = default if spec.thinking is None else spec.thinking
     timeout = settings.llm_quality_timeout_sec if spec.name in SLOW_AGENTS else settings.llm_timeout_sec
     if spec.name in INTERACTIVE_AGENTS:

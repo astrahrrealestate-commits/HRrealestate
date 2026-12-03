@@ -50,11 +50,11 @@ def test_both_levels_can_be_changed_by_environment() -> None:
     assert model_settings(settings, CONCIERGE)["thinking"] == "low"
 
 
-def test_astra_thinks_like_the_drafts_on_the_fast_model_and_caps() -> None:
+def test_astra_thinks_lightly_on_the_fast_model_and_caps() -> None:
     assert model_settings(_s(), CONCIERGE)["thinking"] == "low"
     for spec in (OWNER_QA, DOC_QA):
         chosen = model_settings(_s(), spec)
-        assert (chosen["thinking"], chosen["timeout"], chosen["max_tokens"]) == ("medium", 60, 4000)
+        assert (chosen["thinking"], chosen["timeout"], chosen["max_tokens"]) == ("low", 60, 4000)
 
 
 def test_draft_research_still_gets_only_the_time_that_is_left(monkeypatch: pytest.MonkeyPatch) -> None:

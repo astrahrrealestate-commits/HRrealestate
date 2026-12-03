@@ -81,9 +81,26 @@ def test_prompt_escapes_hostile_text_in_every_block() -> None:
     assert prompt.rstrip().endswith("</message>")
 
 
-def test_prompt_v13_is_current_and_loads_with_hash() -> None:
-    loaded = load_prompt(CONCIERGE.prompt)
-    assert CONCIERGE.prompt.key == "concierge/v13"
+def test_prompt_v14_is_current_and_names_every_choice() -> None:
+    assert CONCIERGE.prompt.key == "concierge/v14"
+    text = load_prompt(CONCIERGE.prompt).text
+    flags = ("draft_change", "to_contractor", "reply_all", "content_earlier", "new_mail", "uses_chat")
+    for choice in (
+        "look_in",
+        "deep",
+        "show_cases",
+        "not_matched",
+        "channel",
+        *flags,
+        "calendar_action",
+        "person",
+        "place",
+    ):
+        assert f"`{choice}`" in text, choice
+
+
+def test_prompt_v13_stays_published_and_loads_with_hash() -> None:
+    loaded = load_prompt(PromptRef(name="concierge", version="v13"))
     assert re.fullmatch(r"[0-9a-f]{64}", loaded.sha256)
     loaded = load_prompt(PromptRef(name="concierge", version="v13"))
     assert "NL in -> NL out" in loaded.text
@@ -293,3 +310,7 @@ def test_prompt_v7_limits_research_to_read_only_questions_no_other_intent_covers
     for rule in rules:
         assert rule in section
     assert "`reply` to null" in section
+
+
+def test_the_choices_come_from_the_owners_words_only() -> None:
+    assert "only from his message and his own earlier turns" in load_prompt(CONCIERGE.prompt).text

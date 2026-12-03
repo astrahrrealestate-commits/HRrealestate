@@ -252,15 +252,15 @@ def test_a_lookup_that_runs_its_own_model_call_works_inside_a_research_tool(
     assert "reranked: boiler still broken" in seen["returns"][0]
 
 
-def test_the_research_loop_thinks_medium_never_high() -> None:
-    """ADR 0019: what Harjot reads thinks `medium`. `high` ran half the eval questions past the old deadline."""
+def test_the_research_loop_thinks_lightly_never_high() -> None:
+    """ADR 0025: every tool turn thinks again while Harjot waits, so the loop thinks `low` unless set higher."""
     from app.superagent import research_run
 
     seen: dict[str, Any] = {}
     agent = MagicMock(run_sync=lambda query, **kwargs: seen.update(kwargs))
     deps = research.SuperAgentDeps(MagicMock(), _settings(), uuid4(), None)
     research_run._start(35.0, agent, "q", deps).result()
-    assert seen["model_settings"]["thinking"] == "medium"
+    assert seen["model_settings"]["thinking"] == "low"
 
 
 def test_each_research_request_gets_90_seconds_within_the_deadline() -> None:

@@ -4,7 +4,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import ConfigDict, Field
+from pydantic import BeforeValidator, ConfigDict, Field
 
 from app.contracts.common import Contract, max_len
 
@@ -39,7 +39,43 @@ class Intent(StrEnum):
     rent_status = "rent_status"
 
 
+class LookIn(StrEnum):
+    """Where the research loop starts (concierge/v14)."""
+
+    mail = "mail"  # emails, attachments and WhatsApp messages
+    documents = "documents"  # leases, contracts and files
+    records = "records"  # the database: units, leases, rent, people, tasks
+    cases = "cases"
+    calendar = "calendar"
+    web = "web"  # public pages: laws, rules, prices
+
+
+def _all_required(schema: dict[str, Any]) -> None:
+    """Strict structured output wants every property listed as required, those parsed with a default too."""
+    schema["required"] = list(schema["properties"])
+
+
+def _none() -> None:
+    return None
+
+
+MAX_NAME = 80
+
+
+def _trim_name(value: object) -> object:
+    return value[:MAX_NAME] if isinstance(value, str) else value
+
+
+def _trim_shown(value: object) -> object:
+    return value[:3] if isinstance(value, list) else value
+
+
+Name = Annotated[str, BeforeValidator(_trim_name), max_len(MAX_NAME)]
+
+
 class PlanStep(Contract):
+    model_config = ConfigDict(frozen=True, extra="forbid", json_schema_extra=_all_required)
+
     intent: Intent
     case_id: UUID | None  # only for case_status, draft_reply, show_drafts, chase_now, open_view
     task_ref: Annotated[str, max_len(8)] | None  # 6-hex task ref
@@ -63,15 +99,16 @@ class PlanStep(Contract):
         ]
         | None
     )
+    # concierge/v14, `calendar` steps only: look visits up or book one, and who and where as the owner named them. The
+    # names are looked up in the company's own rows; ids and invitees never come from the model.
+    calendar_action: Literal["show", "book"] | None = Field(default_factory=_none)
+    person: Name | None = Field(default_factory=_none)
+    place: Name | None = Field(default_factory=_none)
 
 
 MAX_PLAN_STEPS = 4
 MAX_REPLY = 1200
-
-
-def _all_required(schema: dict[str, Any]) -> None:
-    """Strict structured output wants every property listed as required, `suggestions` (parsed with a default) too."""
-    schema["required"] = list(schema["properties"])
+MAX_SHOWN = 3
 
 
 class ConciergePlan(Contract):
@@ -88,3 +125,21 @@ class ConciergePlan(Contract):
     # the read-only research loop instead of a `reply`. Model output: honoured only beside read steps, see
     # `concierge_reply.prepare_plan`. Default false so plans stored by earlier prompt versions still validate.
     needs_research: Annotated[bool, Field(default_factory=bool)]  # no `default` keyword: strict schemas forbid it
+    # concierge/v14: what the question needs and what the owner asked for, read from meaning by the planner instead of
+    # matched from his words by code. Model output: ids are checked against the cases it was shown. All default to
+    # "nothing" so plans stored by earlier versions still validate.
+    look_in: list[LookIn] = Field(default_factory=list, max_length=6)  # empty: no preference
+    deep: bool = Field(default_factory=bool)  # research that needs several lookups, not one or two
+    show_cases: Annotated[list[UUID], BeforeValidator(_trim_shown)] = Field(
+        default_factory=list, max_length=MAX_SHOWN
+    )  # cases to show as cards
+    not_matched: Annotated[list[Name], BeforeValidator(_trim_shown)] = Field(
+        default_factory=list, max_length=MAX_SHOWN
+    )  # named, not found
+    channel: Literal["gmail", "whatsapp"] | None = Field(default_factory=_none)  # the channel he asked for
+    draft_change: bool = Field(default_factory=bool)  # he said what a draft should say or how to change it
+    to_contractor: bool = Field(default_factory=bool)  # the message he means goes to a contractor
+    reply_all: bool = Field(default_factory=bool)
+    content_earlier: bool = Field(default_factory=bool)  # what a mail should say was given in an earlier turn
+    new_mail: bool = Field(default_factory=bool)  # a new mail, not a reply to an open thread
+    uses_chat: bool = Field(default_factory=bool)  # the mail's content is what was said in this chat

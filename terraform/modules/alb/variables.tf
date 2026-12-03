@@ -78,7 +78,7 @@ variable "tags" {
 }
 
 variable "idle_timeout" {
-  description = "Seconds a connection may sit idle. Astra's researched answers take up to SUPER_AGENT_DEADLINE_SEC plus the planner, so this stays above both (M13 T15)."
+  description = "Seconds a connection may sit idle. A Super Agent turn is budgeted at 90 s streamed and 55 s direct (ADR 0025), so this stays above both."
   type        = number
   default     = 60
 }

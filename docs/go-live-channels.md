@@ -307,7 +307,8 @@ Agents run on deterministic offline models until `LLM_MODEL` is set (default `fa
 |---|---|
 | `LLM_MODEL` | fast tier: `google-gla:gemini-3.8-flash`. Prod runs Gemini only (M13): any other provider or `fake` is refused at startup |
 | `LLM_QUALITY_MODEL` | quality tier (the drafts and Astra's research loop; 180 s, 16k output tokens). Empty = `LLM_MODEL`. Pick it with `uv run python -m app.dev.gemini_models` (lists what the key can call); **not chosen yet** |
-| `LLM_QUALITY_THINKING`, `LLM_FAST_THINKING` | reasoning levels, billed as output ([ADR 0019](adr/0019-llm-reasoning-levels.md)): drafts and Astra's answers `medium` (default), background work `low` (default) |
+| `LLM_QUALITY_THINKING`, `LLM_ASTRA_THINKING`, `LLM_FAST_THINKING` | reasoning levels, billed as output ([ADR 0019](adr/0019-llm-reasoning-levels.md), [ADR 0025](adr/0025-astra-turn-budget-and-cheap-turns.md)): drafts `medium` (default), Astra's chat answers `low` (default), background work `low` (default) |
+| `SUPER_AGENT_DEADLINE_SEC` | longest one research run may take, default 75; one turn is budgeted in code at 90 s streamed and 55 s direct ([ADR 0025](adr/0025-astra-turn-budget-and-cheap-turns.md)). The load balancer's idle timeout must stay above it (Terraform: 150 s) |
 | `LLM_FALLBACK_MODELS` | `google-gla:gemini-3.5-flash,google-gla:gemini-3.5-flash-lite` (Gemini only: prod refuses any other provider). Tried in order when the primary errors or sends no first token in time ([ADR 0024](adr/0024-first-token-deadline-and-low-thinking-fallbacks.md)); confirm the key can call both with `uv run python -m app.dev.gemini_models` |
 | `LLM_FALLBACK_THINKING`, `LLM_FIRST_TOKEN_TIMEOUT_SEC` | a fallback thinks at most `low` (default); no first token after 30 s (default, 0 = off) fails over at once. Long-document agents are exempt |
 | `EMBEDDING_MODEL` | `google-gla:gemini-embedding-001` |

@@ -59,8 +59,9 @@ def step(intent: Intent, **kw: Any) -> PlanStep:
     )
 
 
-def plan(*steps: PlanStep) -> ConciergePlan:
-    return ConciergePlan(in_scope=True, steps=list(steps), reply=None)
+def plan(*steps: PlanStep, **chosen: Any) -> ConciergePlan:
+    """`chosen`: the planner's choices (concierge/v14), e.g. `draft_change=True`."""
+    return ConciergePlan(in_scope=True, steps=list(steps), reply=None, **chosen)
 
 
 def understanding(requires_reply: bool = True, suspicious: bool = False) -> Understanding:

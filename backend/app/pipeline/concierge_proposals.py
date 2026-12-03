@@ -36,8 +36,8 @@ from app.llm.agents.enhance_style import ENHANCE_STYLE, enhance_style_prompt
 from app.llm.calls import CallContext, run_agent
 from app.llm.embeddings import build_embedder
 from app.pipeline import approvals, case_repo, concierge_entities, enhance, propose, redraft
-from app.pipeline.concierge_base import NEED_DETAIL, Ctx, StepResult, failed, log_change
-from app.pipeline.concierge_sanitize import sanitize
+from app.pipeline.concierge_base import NEED_DETAIL, Ctx, StepResult, choices, failed, log_change
+from app.pipeline.concierge_sanitize import plain_line, redact_contact, sanitize
 from app.pipeline.draft_guidance import (
     READY,
     Guidance,
@@ -58,22 +58,10 @@ PROPOSER_FAILED = "I could not draft a reply. A notice is waiting in Approvals s
 DRAFTED = f"Reply drafted. {READY}"
 REDRAFTED = f"New draft ready: it replaces the one that was waiting for your approval. {READY}"
 FRESH_DRAFT = f"The earlier reply on that case was already decided, so I drafted a new one. {READY}"
-_CONTRACTOR_WORDS = ("contractor", "plumber", "monteur", "loodgieter", "work order", "conractore", "contractore")
-_STEERING_RE = re.compile(
-    r"(?:\b(?:redraft|re-?draft|rewrite|rephrase|reword|shorten|shorter|longer|firmer|softer|friendlier|"
-    r"formal|translate|dutch|nederlands|english|add|include|mention|remove|change|update|adjust|improve|"
-    r"better|toevoegen|opnemen|korter|zakelijker|vriendelijker|vertalen|aanpassen|"
-    r"with|saying|tell|confirm|decline|explain|ask)\b|:\s+\S)",
-    re.IGNORECASE,
-)
 EXISTING_DRAFT_PROMPT = (
     "A drafted reply is already waiting for your approval below. Tell me what you want to add, remove, "
     "or make better (e.g. 'add the lease clause' or 'make it shorter') and I'll redraft it."
 )
-
-
-def _has_steering_instruction(question: str | None) -> bool:
-    return bool(question and _STEERING_RE.search(question))
 
 
 NOT_REDRAFTED = "I did not create a new draft ({reason}). Nothing was changed."
@@ -232,11 +220,11 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
             c_action, c_approval_id = compose_row
             c_variants = tuple(str(v) for v in ((c_action.payload or {}).get("body_variants") or ()))
             c_version = c_action.draft_version
-            cc_addrs, bcc_addrs, reply_all, _ = _resolve_copy_hints(
+            cc_addrs, bcc_addrs, _ = _resolve_copy_hints(
                 session, ctx.company_id, ctx.question or "", only_known_emails=True
             )
-            if not _has_steering_instruction(ctx.question):
-                _apply_copy_hints(ctx.engine, ctx.company_id, [c_approval_id], cc_addrs, bcc_addrs, reply_all)
+            if not choices(ctx).draft_change:
+                _apply_copy_hints(ctx.engine, ctx.company_id, [c_approval_id], cc_addrs, bcc_addrs)
                 views = draft_views(c_variants, "")
                 data = _data(step, [c_approval_id], c_version, views, guidance_for(ctx.question))
                 return StepResult(
@@ -254,7 +242,7 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
                 instruction=ctx.question or "",
             )
             if enh.ok and enh.approval_id is not None:
-                _apply_copy_hints(ctx.engine, ctx.company_id, [enh.approval_id], cc_addrs, bcc_addrs, reply_all)
+                _apply_copy_hints(ctx.engine, ctx.company_id, [enh.approval_id], cc_addrs, bcc_addrs)
                 views = draft_views(enh.variants, "")
                 guidance = guidance_for(ctx.question)
                 data = _data(step, [enh.approval_id], enh.draft_version, views, guidance)
@@ -262,7 +250,7 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
                 return StepResult(step.intent, True, summary, data, "approvals")
             return failed(step, enh.problem or NOTHING_TO_REPLY)
 
-        is_contractor = any(w in (ctx.question or "").lower() for w in _CONTRACTOR_WORDS)
+        is_contractor = choices(ctx).to_contractor
         if is_contractor:
             actions = _message_actions(session, ctx, message_id)
             if not actions:
@@ -297,26 +285,26 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
                 )
                 return StepResult(step.intent, True, summary, data, "approvals")
 
-        cc_addrs, bcc_addrs, reply_all, _ = _resolve_copy_hints(
+        cc_addrs, bcc_addrs, _ = _resolve_copy_hints(
             session, ctx.company_id, ctx.question or "", only_known_emails=True
         )
     guidance = guidance_for(ctx.question)  # the owner's own message; the plan's text is model output and ignored
 
     def _finish_reply(res: StepResult) -> StepResult:
         if res.ok and res.data and res.data.get("approval_ids"):
-            _apply_copy_hints(ctx.engine, ctx.company_id, res.data["approval_ids"], cc_addrs, bcc_addrs, reply_all)
+            _apply_copy_hints(ctx.engine, ctx.company_id, res.data["approval_ids"], cc_addrs, bcc_addrs)
         return res
 
     if ctx.turn_id is not None:
         with Session(ctx.engine) as session:
             state = redraft.message_state(session, ctx.company_id, message_id, ctx.now)
-        if state.kind == "pending" and state.pending is not None and not _has_steering_instruction(ctx.question):
+        if state.kind == "pending" and state.pending is not None and not choices(ctx).draft_change:
             views = draft_views(state.current, _source(ctx, message_id))
             data = _data(step, [state.pending], None, views, guidance)
             summary = drafted_summary(EXISTING_DRAFT_PROMPT, views, details_removed=False)
             return _finish_reply(StepResult(step.intent, True, summary, data, "approvals"))
         if (
-            _has_steering_instruction(ctx.question)
+            choices(ctx).draft_change
             and ctx.settings.llm_model != "fake"
             and state.kind in ("pending", "decided", "no_reply")
         ):
@@ -441,7 +429,7 @@ def show_drafts(ctx: Ctx, step: PlanStep) -> StepResult:
                 )
 
         pending_approvals = _pending_ids(session, ctx, actions)
-        is_contractor = any(w in (ctx.question or "").lower() for w in _CONTRACTOR_WORDS)
+        is_contractor = choices(ctx).to_contractor
 
         reply = None
         if is_contractor and pending_approvals:
@@ -557,56 +545,10 @@ _NAME_COPY_SEGMENT_RE = re.compile(
     r"(?=\s+(?:and\s+(?:bcc|cc)\b|about|regarding|over|met|with|saying|to|for|please|pls)\b|[,.;:!?\n]|$)",
     re.IGNORECASE,
 )
-_REPLY_ALL_RE = re.compile(r"\b(?:reply[\s-]+all|allen\s+beantwoorden|beantwoord\s+allen)\b", re.IGNORECASE)
-_NEW_MAIL_RE = re.compile(
-    r"\b(?:brand[\s-]+new|new\s+(?:e-?mail|mail|message)|nieuwe\s+(?:e-?mail|mail|bericht))\b",
-    re.IGNORECASE,
-)
-_CHAT_REF_RE = re.compile(
-    r"\b(?:that\s+summary|this\s+summary|that\s+info|this\s+info|above|earlier|previous|"
-    r"what\s+you\s+just|send\s+(?:that|it|this)|email\s+(?:that|it|this)|mail\s+(?:that|it|this)|"
-    r"dat\s+overzicht|deze\s+samenvatting|stuur\s+(?:dat|dit)|mail\s+(?:dat|dit))\b",
-    re.IGNORECASE,
-)
-_VAGUE_TOPIC_WORDS = frozenset(
-    {
-        "update",
-        "updates",
-        "info",
-        "information",
-        "details",
-        "detail",
-        "something",
-        "anything",
-        "nothing",
-        "question",
-        "questions",
-        "vraag",
-        "vragen",
-        "iets",
-        "now",
-        "today",
-        "tomorrow",
-        "vandaag",
-        "morgen",
-        "hi",
-        "hello",
-        "hey",
-        "that",
-        "this",
-        "it",
-        "dat",
-        "dit",
-        "het",
-        "summary",
-        "samenvatting",
-        "overzicht",
-    }
-)
 
 
-def _owner_copy_instructions(words: str) -> tuple[list[str], list[str], bool, str]:
-    """Extract explicit Cc/Bcc email addresses and Reply-All intent from the owner's own prompt."""
+def _owner_copy_instructions(words: str) -> tuple[list[str], list[str], str]:
+    """The Cc/Bcc addresses the owner typed, and his words without them: a recipient never comes from the model."""
     from email.utils import parseaddr
 
     cc_seen: dict[str, str] = {}
@@ -619,7 +561,7 @@ def _owner_copy_instructions(words: str) -> tuple[list[str], list[str], bool, st
             if _VALID_EMAIL_RE.fullmatch(addr):
                 bucket.setdefault(addr.lower(), addr)
     stripped = _COPY_SEGMENT_RE.sub(" ", words or "")
-    return list(cc_seen.values()), list(bcc_seen.values()), bool(_REPLY_ALL_RE.search(words or "")), stripped
+    return list(cc_seen.values()), list(bcc_seen.values()), stripped
 
 
 def _person_email(session: Session, company_id: UUID, person_id: UUID) -> str | None:
@@ -642,9 +584,9 @@ def _resolve_copy_hints(
     words: str,
     *,
     only_known_emails: bool = False,
-) -> tuple[list[str], list[str], bool, str]:
+) -> tuple[list[str], list[str], str]:
     """Extract Cc/Bcc email addresses AND unambiguous saved contact names from Cc/Bcc clauses."""
-    cc_addrs, bcc_addrs, reply_all, stripped = _owner_copy_instructions(words)
+    cc_addrs, bcc_addrs, stripped = _owner_copy_instructions(words)
     has_directory = inspect(session.get_bind()).has_table("channel_identities")
     if only_known_emails and (cc_addrs or bcc_addrs):
         if has_directory:
@@ -668,7 +610,7 @@ def _resolve_copy_hints(
     bcc_seen = {a.lower(): a for a in bcc_addrs}
 
     if not has_directory:
-        return list(cc_seen.values()), list(bcc_seen.values()), reply_all, stripped
+        return list(cc_seen.values()), list(bcc_seen.values()), stripped
 
     def _consume_name_copy(m: re.Match[str]) -> str:
         kind = m.group("kind").lower()
@@ -688,7 +630,7 @@ def _resolve_copy_hints(
         return " " if resolved_any else m.group(0)
 
     stripped = _NAME_COPY_SEGMENT_RE.sub(_consume_name_copy, stripped)
-    return list(cc_seen.values()), list(bcc_seen.values()), reply_all, stripped
+    return list(cc_seen.values()), list(bcc_seen.values()), stripped
 
 
 def _apply_copy_hints(
@@ -697,10 +639,9 @@ def _apply_copy_hints(
     approval_ids: Sequence[UUID | str],
     cc_addrs: Sequence[str],
     bcc_addrs: Sequence[str],
-    reply_all: bool,
 ) -> None:
-    """Attach owner-requested suggested_cc/suggested_bcc/suggested_reply_all to pending ActionRow payloads."""
-    if not (cc_addrs or bcc_addrs or reply_all) or not approval_ids:
+    """Attach owner-requested suggested_cc/suggested_bcc to pending ActionRow payloads."""
+    if not (cc_addrs or bcc_addrs) or not approval_ids:
         return
     uuids: list[UUID] = []
     for raw in approval_ids:
@@ -727,8 +668,6 @@ def _apply_copy_hints(
                 payload["suggested_cc"] = list(cc_addrs)
             if bcc_addrs:
                 payload["suggested_bcc"] = list(bcc_addrs)
-            if reply_all:
-                payload["suggested_reply_all"] = True
             act.payload = payload
 
 
@@ -849,12 +788,14 @@ def _ai_compose_variants(ctx: Ctx, person_name: str, topic: str, dossier: str, f
 
 
 def _owner_turns(ctx: Ctx) -> list[str]:
-    """Recent owner-authored messages from `ctx.history` (newest first, max 4); never model output."""
+    """Earlier owner-authored messages from `ctx.history` (newest first, max 4); never model output. The dashboard
+    sends the message being answered as the last line too: it is not an earlier turn."""
+    current = " ".join((ctx.question or "").split())
     turns: list[str] = []
     for line in reversed(ctx.history or ()):
         if line.startswith("Owner:"):
             text = line.partition(":")[2].strip()
-            if text:
+            if text and " ".join(text.split()) != current:
                 turns.append(text)
             if len(turns) >= 4:
                 break
@@ -882,24 +823,21 @@ def _recent_agent_summaries(ctx: Ctx, limit: int = 4) -> list[str]:
     return summaries
 
 
-def _wants_new_mail(words: str) -> bool:
-    return bool(_NEW_MAIL_RE.search(words or ""))
+def _has_content(ctx: Ctx, topic: str, used_chat_summary: bool) -> bool:
+    """The owner said what the mail should say (the planner's reading), here, earlier or as "that summary"."""
+    said = choices(ctx).draft_change or choices(ctx).content_earlier
+    return used_chat_summary or (said and bool(topic))
 
 
-def _has_clear_compose_body(topic: str, words: str, used_chat_summary: bool) -> bool:
-    if used_chat_summary:
-        return True
-    if ":" in (words or "") and words.partition(":")[2].strip():
-        return True
-    meaningful = [
-        tok
-        for tok in re.findall(r"[^\s,.;:!?]+", topic or "")
-        if len(tok) >= 2 and tok.casefold() not in _VAGUE_TOPIC_WORDS
-    ]
-    return bool(meaningful)
+def _screened(text: str) -> str:
+    """Text that came from mail (a sender's name, a case summary): no link, contact detail or markdown in Astra's
+    own words."""
+    return redact_contact(plain_line(text).translate(str.maketrans("", "", "[]<>*_`|#")))[:80]
 
 
 def _format_open_cases_prompt(person_name: str, open_cases: Sequence[tuple[UUID, str]]) -> str:
+    open_cases = [(case_id, _screened(summary)) for case_id, summary in open_cases]
+    person_name = _screened(person_name)
     if len(open_cases) == 1:
         return (
             f"{person_name} already has an open thread ({open_cases[0][1]}). "
@@ -922,17 +860,16 @@ def _resolve_compose_topic(
     agent_summaries: Sequence[str],
 ) -> tuple[str, Guidance, bool]:
     topic = _extract_compose_topic(words_no_copies, person_name)
-    used_chat_summary = bool(agent_summaries and _CHAT_REF_RE.search(words_no_copies))
-    if not _has_clear_compose_body(topic, words_no_copies, used_chat_summary):
+    used_chat_summary = bool(agent_summaries) and choices(ctx).uses_chat
+    if used_chat_summary:
+        return "Summary", guidance, used_chat_summary
+    if choices(ctx).content_earlier:  # the planner read the content earlier: take it from his own words there
         for prev in prev_turns:
-            _, _, _, prev_no_copies = _resolve_copy_hints(session, ctx.company_id, prev)
-            candidate = _extract_compose_topic(prev_no_copies, person_name)
-            if _has_clear_compose_body(candidate, prev_no_copies, False):
-                topic = candidate
-                guidance = guidance_for(prev)
-                break
-    if used_chat_summary and not _has_clear_compose_body(topic, words_no_copies, False):
-        topic = "Summary"
+            _, _, prev_no_copies = _resolve_copy_hints(session, ctx.company_id, prev)
+            if candidate := _extract_compose_topic(prev_no_copies, person_name):
+                return candidate, guidance_for(prev), used_chat_summary
+        if not choices(ctx).draft_change:  # nothing earlier: this message's leftover words are not a mail
+            return "", guidance, used_chat_summary
     return topic, guidance, used_chat_summary
 
 
@@ -945,12 +882,12 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
     agent_summaries = _recent_agent_summaries(ctx, limit=4)
     guidance = guidance_for(words)
     with Session(ctx.engine) as session, session.begin():
-        cc_addrs, bcc_addrs, _, words_no_copies = _resolve_copy_hints(session, ctx.company_id, words)
+        cc_addrs, bcc_addrs, words_no_copies = _resolve_copy_hints(session, ctx.company_id, words)
         person = _named_contact(session, ctx.company_id, words_no_copies)
         typed_email = _extract_owner_email(words_no_copies) if person is None else None
         if person is None and typed_email is None:
             for prev in prev_turns:
-                p_cc, p_bcc, _, prev_no_copies = _resolve_copy_hints(session, ctx.company_id, prev)
+                p_cc, p_bcc, prev_no_copies = _resolve_copy_hints(session, ctx.company_id, prev)
                 if not cc_addrs and p_cc:
                     cc_addrs = p_cc
                 if not bcc_addrs and p_bcc:
@@ -971,19 +908,20 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
             if unclassified is not None:
                 return _ask(
                     step,
-                    f"I found {unclassified.display_name} as an unclassified sender. "
+                    f"I found {_screened(unclassified.display_name)} as an unclassified sender. "
                     "Classify them in Contacts first, or type their email address directly so I can draft it.",
                 )
             return _ask(step, "Who should this email go to? Name one saved contact, with their full name.")
 
         context_sources: list[Source] = []
+        includes_chat = False
         if person is not None:
             topic, guidance, used_chat_summary = _resolve_compose_topic(
                 session, ctx, words_no_copies, prev_turns, person.display_name, guidance, agent_summaries
             )
-            if not _has_clear_compose_body(topic, words_no_copies, used_chat_summary):
+            if not _has_content(ctx, topic, used_chat_summary):
                 open_cases = _open_person_cases(session, ctx.company_id, person.id, limit=5)
-                if open_cases and not _wants_new_mail(words_no_copies):
+                if open_cases and not choices(ctx).new_mail:
                     extra: dict[str, Any] = {
                         "person_id": str(person.id),
                         "case_id": str(open_cases[0][0]),
@@ -993,7 +931,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
                     return _ask(step, _format_open_cases_prompt(person.display_name, open_cases), **extra)
                 ask_text = (
                     f"What should the new email to {person.display_name} say (main details and preferred subject)?"
-                    if _wants_new_mail(words_no_copies)
+                    if choices(ctx).new_mail
                     else f"There's no open thread with {person.display_name}. "
                     "What should the whole email say (main details and preferred subject)?"
                 )
@@ -1013,7 +951,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
             topic, guidance, used_chat_summary = _resolve_compose_topic(
                 session, ctx, words_no_copies, prev_turns, "", guidance, agent_summaries
             )
-            if not _has_clear_compose_body(topic, words_no_copies, used_chat_summary):
+            if not _has_content(ctx, topic, used_chat_summary):
                 return _ask(
                     step,
                     f"There's no open thread with {typed_email}. "
@@ -1027,6 +965,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
         else:
             return _ask(step, "Who should this email go to? Name one saved contact, with their full name.")
 
+        includes_chat = bool(used_chat_summary and agent_summaries)
         if used_chat_summary and agent_summaries:
             chat_block = "Recent chat summary (last 4 turns):\n" + "\n".join(f"- {s}" for s in agent_summaries)
             dossier = f"{chat_block}\n{dossier}".strip() if dossier else chat_block
@@ -1038,7 +977,8 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
             f"Beste {first_name},\n\n{note}\n\nGroet,\n\nHarjot Singh",
             f"Hi {first_name},\n\n{note}\n\nBest regards,\n\nHarjot Singh",
         ]
-        variants = _ai_compose_variants(ctx, recipient_name, topic, dossier, fallback)
+        asked = f"{topic}. He asked: {guidance.text}" if includes_chat else topic
+        variants = _ai_compose_variants(ctx, recipient_name, asked, dossier, fallback)
         payload = ReplyDraftPayload(
             kind="reply_draft",
             channel=Channel.gmail,
@@ -1078,6 +1018,8 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
         )
     views = draft_views(variants, note)
     data: dict[str, Any] = {
+        "includes_chat": includes_chat,
+        "from_earlier": choices(ctx).content_earlier,
         "approval_ids": [str(approval_id)],
         "case_id": str(case_id),
         "draft_version": 1,

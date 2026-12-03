@@ -18,6 +18,7 @@ import type { BusinessCategory } from "@/lib/categoryLabels";
 import { RECENT_AUTONOMOUS_LOGS } from "@/data/mockData";
 import { StalledItem } from "@/components/today/UnresponsiveRadarCard";
 import { getContactDisplayName, getSnippet, getUnifiedThreadId } from "@/lib/selectors";
+import { acceptedTurn, recoverAnswer, type AcceptedTurn } from "./askRecovery";
 
 
 // ---------------------------------------------------------------------------
@@ -1212,6 +1213,8 @@ function combineAbortSignals(external?: AbortSignal, timeoutMs: number = 300000)
   };
 }
 
+const ASK_TIMEOUT_MS = 300000;
+
 export async function askAgent(
   query: string,
   context?: string,
@@ -1244,7 +1247,10 @@ export async function askAgent(
     },
   });
 
-  const combined = combineAbortSignals(signal, 300000);
+  // The server budgets a turn at 90 s (ADR 0025), but drafting runs under its own timeouts: this only guards against
+  // a connection that never ends.
+  const combined = combineAbortSignals(signal, ASK_TIMEOUT_MS);
+  let accepted: AcceptedTurn | null = null;
   try {
     const res = await apiFetch(`${BACKEND_BASE_URL}/api/agent/ask/stream`, {
       method: "POST",
@@ -1262,7 +1268,6 @@ export async function askAgent(
         approval_id: pageItem?.approvalId || null,
         task_ref: pageItem?.ticketNumber ? `#${pageItem.ticketNumber}` : null,
       }),
-      // A researched answer takes the planner plus SUPER_AGENT_DEADLINE_SEC (270 s backend, 300 s / 5 min client).
       signal: combined.signal,
     });
 
@@ -1290,7 +1295,10 @@ export async function askAgent(
           if (!dataLine) continue;
           if (eventType === "status") {
             try {
-              onStatus?.(JSON.parse(dataLine) as { stage?: string; step?: string });
+              const status = JSON.parse(dataLine) as Record<string, string>;
+              const named = acceptedTurn(status);
+              if (named) accepted = named;
+              else onStatus?.(status);
             } catch {
               // ignore malformed heartbeat
             }
@@ -1309,6 +1317,7 @@ export async function askAgent(
           }
         }
       }
+      throw new Error("The answer stream ended without a result");
     }
 
     let detail = "";
@@ -1344,19 +1353,31 @@ export async function askAgent(
       throw err;
     }
     console.warn("Failed to reach /api/agent/ask, using contextual fallback:", err);
-    if (err instanceof DOMException && err.name === "TimeoutError") {
+    if (!accepted && err instanceof DOMException && err.name === "TimeoutError") {
       return buildErrorResponse(
-        "The request took too long to answer (>5m). Try a shorter or more specific question.",
+        "The request took too long to answer. Try a shorter or more specific question.",
         "timeout",
-        "Client timeout (300s)"
+        "Client timeout"
       );
     }
   } finally {
     combined.cleanup();
   }
 
+  if (accepted) {
+    onStatus?.({ stage: "step", step: "Connection dropped, fetching the finished answer..." });
+    const recovered = await recoverAnswer(accepted, getConversationDetail, { signal });
+    if (recovered) return recovered;
+    if (signal?.aborted) throw signal.reason;
+    const dropped = buildErrorResponse(
+      "The connection dropped before the answer arrived. If Astra finishes it, it will be in this chat's history.",
+      "network_error",
+      "Stream dropped"
+    );
+    return { ...dropped, conversation_id: (accepted as AcceptedTurn).conversationId };
+  }
   return buildErrorResponse(
-    "Unable to reach the EstateOS backend right now. Please verify the API connection and try again.",
+    "I could not reach the EstateOS server; it may be restarting or deploying. Please ask again in a minute.",
     "network_error",
     "Backend request failed"
   );

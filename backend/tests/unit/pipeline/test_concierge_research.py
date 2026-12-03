@@ -87,7 +87,7 @@ def test_the_flag_is_dropped_when_no_answer_step_fits() -> None:
 def test_the_answer_step_uses_the_research_loop_when_the_plan_asks_for_it() -> None:
     calls: list[tuple[UUID, str]] = []
 
-    def research(company_id: UUID, question: str, _page: Any, _history: Any) -> Researched:
+    def research(company_id: UUID, question: str, _page: Any, _history: Any, _scope: Any) -> Researched:
         calls.append((company_id, question))
         return Researched("Piet has two open invoices.", ("Checked the database (2 rows)",))
 
@@ -157,7 +157,7 @@ def test_run_plan_hands_the_flag_to_the_answer_step_only_beside_read_steps(monke
 def test_a_follow_up_is_researched_with_the_conversation() -> None:
     heard: list[Any] = []
 
-    def research(_c: UUID, _q: str, _p: Any, history: Any) -> Researched:
+    def research(_c: UUID, _q: str, _p: Any, history: Any, _scope: Any) -> Researched:
         heard.extend(history)
         return Researched("480 euro.")
 

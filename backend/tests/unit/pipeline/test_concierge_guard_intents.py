@@ -9,7 +9,6 @@ import pytest
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session
 
-from app.api.agent import rent_guard
 from app.contracts import ConciergePlan, Intent, PlanStep
 from app.core import rent_data
 from app.core.settings import Settings
@@ -78,11 +77,6 @@ def test_rent_status_asks_the_query_agent_once_rent_data_exists(
     result = concierge_reads.rent_status(ctx, _step(Intent.rent_status))
     assert result.summary == "3 tenants are behind."
     assert no_query_agent == [_step(Intent.rent_status)]
-
-
-def test_rent_answer_text_is_defined_once_and_re_exported_by_the_rent_guard() -> None:
-    assert rent_guard.NO_RENT_DATA_ANSWER is NO_RENT_DATA_ANSWER
-    assert not hasattr(concierge_reads, "REWRITE_UNSUPPORTED_ANSWER")  # a redraft is `draft_reply`, not refused
 
 
 def test_rent_status_beside_a_draft_step_keeps_both_results(

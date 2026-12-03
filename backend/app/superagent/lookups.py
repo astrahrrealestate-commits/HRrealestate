@@ -39,7 +39,8 @@ def plural(n: int, one: str, many: str) -> str:
 
 
 def database(deps: SuperAgentDeps, question: str) -> tuple[str, int]:
-    result = run_query_agent(deps.engine, deps.settings, deps.company_id, question)
+    # the research model reads the rows and writes the answer: no prose call in between
+    result = run_query_agent(deps.engine, deps.settings, deps.company_id, question, summarize=False)
     if not result.ok:
         return LOOKUP_FAILED, 0
     display = getattr(result, "display_rows", None)
@@ -111,7 +112,8 @@ def message_lines(deps: SuperAgentDeps, query: str, stamp: str, **filters: Any) 
 def documents(deps: SuperAgentDeps, query: str) -> tuple[str, int]:
     """The answering passages (plan, hybrid, rerank), then documents whose title or file name holds the query."""
     flt = DocFilter(readable_only=True)
-    found = retrieve_context(deps.engine, deps.settings, deps.company_id, query, flt, deps.embedder, fact_first=False)
+    settings = deps.settings.model_copy(update={"rag_query_rewrite": False})  # the research model wrote the keywords
+    found = retrieve_context(deps.engine, settings, deps.company_id, query, flt, deps.embedder, fact_first=False)
     rows = [(p.document_id, p.title, p.doc_type, snippet(p.text, query, deps.embedder)) for p in found.passages]
     if found.fact is not None:
         f = found.fact

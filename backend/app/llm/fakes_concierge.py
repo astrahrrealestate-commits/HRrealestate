@@ -59,6 +59,8 @@ _CALENDAR = re.compile(
     r"\b(?:book|schedule|reschedule|move)\b.{0,40}\b(?:visit|appointment|viewing|inspection)s?\b"
     rf"|\b(?:can|could)\b.{{1,40}}\bcome\b|{_CALENDAR_LOOKUP}"
 )
+# v14 `draft_change`: the message says what the draft should say or how to change it
+_CHANGE = re.compile(r"\b(?:add|include|mention|remove|change|saying|tell|confirm|decline|explain|ask|with)\b|:\s+\S")
 # v8 `calendar` text: one sentence starting with "book" (create or move) or "show" (look up)
 _CAN_COME = re.compile(r"^(?:can|could)\s+(?P<who>.+?)\s+come\s+(?P<when>.+)$", re.I)
 _WHAT_IS = re.compile(r"^(?:which|what|any)\s+(?P<what>.+?)\s+(?:are|is)\s+(?P<rest>.+)$", re.I)
@@ -83,12 +85,13 @@ def _step(
     task_ref: str | None = None,
     text: str | None = None,
     view: str | None = None,
+    **calendar: str | None,
 ) -> dict[str, object]:
-    return {"intent": intent, "case_id": case_id, "task_ref": task_ref, "text": text, "view": view}
+    return {"intent": intent, "case_id": case_id, "task_ref": task_ref, "text": text, "view": view, **calendar}
 
 
-def _plan(*steps: dict[str, object]) -> dict[str, object]:
-    return {"in_scope": True, "steps": list(steps), "reply": None}
+def _plan(*steps: dict[str, object], **chosen: object) -> dict[str, object]:
+    return {"in_scope": True, "steps": list(steps), "reply": None, **chosen}
 
 
 def _safe(text: str) -> str:
@@ -166,7 +169,8 @@ def _calendar_text(low: str, question: str) -> str:
 def _calendar_or_rent(low: str, question: str) -> dict[str, object] | None:
     """After `_by_case`: a draft that mentions a visit or unpaid rent stays a draft (a word is not an intent)."""
     if _CALENDAR.search(low):
-        return _plan(_step("calendar", text=_calendar_text(low, question)))
+        action = "show" if re.search(_CALENDAR_LOOKUP, low) else "book"
+        return _plan(_step("calendar", text=_calendar_text(low, question), calendar_action=action))
     if _RENT.search(low):
         return _plan(_step("rent_status"))
     return None
@@ -178,7 +182,8 @@ def _by_case(low: str, data: str) -> dict[str, object] | None:
         return None
     case_id = found.group(1) if found.groups() else found.group(0)
     if re.search(r"reply to|draft", low):
-        return _plan(_step("draft_reply", case_id=case_id, text=_safe(low)))  # the owner's wording as guidance
+        drafted = _step("draft_reply", case_id=case_id, text=_safe(low))  # the owner's wording as guidance
+        return _plan(drafted, draft_change=bool(_CHANGE.search(low)))
     if "status of" in low:
         return _plan(_step("case_status", case_id=case_id))
     return None
@@ -235,7 +240,8 @@ def _case_page(low: str, page: _Page) -> dict[str, object] | None:
     if not redraft and page.approval and re.search(r"\b(okay|ok|good|fine|right)\b|\bdraft\b", low):
         return _plan(_step("open_view", case_id=page.case_id, view="approvals"), _step("answer", text=_safe(low)))
     if redraft or re.search(r"\breply\b|\bdraft\b|\banswer (him|her|them)\b", low):
-        return _plan(_step("draft_reply", case_id=page.case_id, text=_safe(low)))
+        drafted = _step("draft_reply", case_id=page.case_id, text=_safe(low))
+        return _plan(drafted, draft_change=bool(redraft or _CHANGE.search(low)))
     if re.search(r"\b(chase|nudge)\b", low):
         return _plan(_step("chase_now", case_id=page.case_id))
     if re.search(r"summari[sz]e|status|about|what is (this|it)", low):

@@ -16,7 +16,7 @@ from app.context.super_agent_prompt import build_super_agent_system_prompt
 from app.core.settings import Settings
 from app.llm.embeddings import build_embedder
 from app.llm.page_blocks import PagePrompt
-from app.pipeline.concierge_base import Researched, Researcher
+from app.pipeline.concierge_base import ANY_SCOPE, Researched, Researcher, ResearchScope
 from app.superagent.research import run_research
 
 
@@ -28,14 +28,21 @@ def owner_rules(engine: Engine, company_id: UUID) -> list[str]:
 def make_researcher(engine: Engine, settings: Settings, *, on_step: Callable[[str], None] | None = None) -> Researcher:
     """Built for every turn but cheap: the embedder is created only when a turn actually asks for research."""
 
-    def research(company_id: UUID, question: str, page: PagePrompt, history: Sequence[str]) -> Researched | None:
+    def research(
+        company_id: UUID,
+        question: str,
+        page: PagePrompt,
+        history: Sequence[str],
+        scope: ResearchScope = ANY_SCOPE,
+    ) -> Researched | None:
         system_prompt = build_super_agent_system_prompt(
             cases=None, query=question, page_facts=page.facts, memory_rules=owner_rules(engine, company_id)
         )
         embedder = build_embedder(settings)
         found = run_research(
-            engine, settings, company_id, system_prompt, list(history), question, embedder=embedder, on_step=on_step
-        )
+            engine, settings, company_id, system_prompt, list(history), question,
+            embedder=embedder, on_step=on_step, scope=scope,
+        )  # fmt: skip
         return None if found is None else Researched(found.answer, tuple(found.steps), found.sources)
 
     return research

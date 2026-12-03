@@ -11,7 +11,7 @@ from uuid import UUID
 import pytest
 from sqlalchemy import Engine, create_engine
 
-from app.contracts import ActionType, Intent, PlanStep
+from app.contracts import ActionType, ConciergePlan, Intent, PlanStep
 from app.core.settings import Settings
 from app.db.enums import ActionStatus
 from app.pipeline import concierge_proposals as cp
@@ -73,8 +73,12 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> Calls:
     return seen
 
 
-def _ctx(engine: Engine, settings: Settings, turn: UUID | None = TURN, question: str = "make it shorter") -> Ctx:
-    return Ctx(engine, settings, COMPANY, NOW, question, turn_id=turn, step_index=2)
+def _ctx(
+    engine: Engine, settings: Settings, turn: UUID | None = TURN, question: str = "make it shorter", change: bool = True
+) -> Ctx:
+    """`change`: the planner read a wording or change instruction in the message (concierge/v14 `draft_change`)."""
+    plan = ConciergePlan(in_scope=True, steps=[], reply=None, draft_change=change)
+    return Ctx(engine, settings, COMPANY, NOW, question, turn_id=turn, step_index=2, plan=plan)
 
 
 def _step(text: str | None = None) -> PlanStep:
@@ -271,7 +275,7 @@ def test_bare_reply_request_shows_existing_pending_draft_prompt(
     monkeypatch: pytest.MonkeyPatch, engine: Engine, settings: Settings, calls: Calls
 ) -> None:
     _state(monkeypatch, "pending", OLD)
-    result = cp.draft_reply(_ctx(engine, settings, question="draft a reply"), _step())
+    result = cp.draft_reply(_ctx(engine, settings, question="draft a reply", change=False), _step())
     assert (result.ok, result.view) == (True, "approvals")
     assert result.summary.splitlines()[0] == cp.EXISTING_DRAFT_PROMPT
     assert (calls.supersede, calls.fresh) == ([], [])

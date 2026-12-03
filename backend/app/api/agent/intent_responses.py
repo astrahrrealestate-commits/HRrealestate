@@ -32,7 +32,7 @@ STAGES: Mapping[Intent, str] = {Intent.remember: "memory_rule", Intent.calendar:
 _SIDE_CARDS = frozenset({"memory_item", "calendar_item"})
 _SETTINGS = "/settings"
 
-# what `_resolve_calendar_action` (routes) found for a `calendar` step: answer, visit card, buttons, steps
+# what `resolve_calendar` (calendar_step) found for a `calendar` step: answer, visit card, buttons, steps
 CalendarResolved = tuple[str | None, PreviewCardData | None, list[ActionButtonData], list[str]]
 
 
@@ -127,7 +127,7 @@ def _proposed(rule_id: str, text: str) -> Segment:
 
 
 def calendar_segment(resolved: CalendarResolved) -> Segment:
-    """A `calendar` step, as `_resolve_calendar_action` resolved it: a PROPOSED visit with its approve card (stored only
+    """A `calendar` step, as `resolve_calendar` resolved it: a PROPOSED visit with its approve card (stored only
     as proposed; it reaches the calendar on the owner's click), or the visits already on the calendar. Nothing it could
     book or look up gets the pipeline calendar handler's own pointer to the Calendar page."""
     answer, card, actions, steps = resolved

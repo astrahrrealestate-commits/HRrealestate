@@ -230,7 +230,7 @@ def test_done_command_closes_the_owners_task_without_the_model(world: World) -> 
 def test_done_with_an_unknown_ref_changes_nothing_and_says_so(world: World) -> None:
     r = world.client.post("/api/agent/ask", json={"query": "done #abcdef"}, headers=H)
     assert r.status_code == 200
-    assert "no open task #abcdef" in r.json()["answer"].lower()
+    assert "could not find that case/task" in r.json()["answer"].lower()
 
 
 def test_three_requests_in_one_message_all_run_against_postgres(world: World) -> None:
@@ -272,12 +272,13 @@ def test_three_requests_in_one_message_all_run_against_postgres(world: World) ->
 
 
 def test_calendar_step_never_books_with_another_companys_contractor(world: World) -> None:
-    """A planned `calendar` step names a contractor that only another company has. The step's text is model output:
-    that contractor is never used, nothing is guessed in its place, no event is stored for either company and the
-    owner is asked for the property and contractor."""
+    """A planned `calendar` step names a contractor that only another company has. That contractor is never used,
+    nothing is guessed in their place, no event is stored for either company, and the owner gets the same reply as for
+    a name nobody has (no existence oracle)."""
     from datetime import date
     from unittest.mock import patch
 
+    from app.api.agent.calendar_step import NOT_ON_FILE
     from app.channels.calendar import FakeCalendarClient
     from app.contracts import Channel, ConciergePlan, Intent, PlanStep
     from app.db.enums import PersonKind
@@ -298,12 +299,13 @@ def test_calendar_step_never_books_with_another_companys_contractor(world: World
             )
         )
     step = PlanStep(
-        intent=Intent.calendar, case_id=None, task_ref=None, text="book Bram Visser Thursday at 10:00", view=None
-    )
+        intent=Intent.calendar, case_id=None, task_ref=None, text="book Bram Visser Thursday at 10:00", view=None,
+        calendar_action="book", person="Bram Visser",
+    )  # fmt: skip
     try:
         with (
             patch("app.api.agent.routes.run_agent") as planner,
-            patch("app.api.agent.routes.get_calendar_client", return_value=FakeCalendarClient()),
+            patch("app.api.agent.calendar_step.get_calendar_client", return_value=FakeCalendarClient()),
         ):
             planner.return_value.output = ConciergePlan(in_scope=True, steps=[step], reply=None)
             r = world.client.post("/api/agent/ask", json={"query": "can Bram come Thursday at 10:00?"}, headers=H)
@@ -312,8 +314,8 @@ def test_calendar_step_never_books_with_another_companys_contractor(world: World
         with Session(world.engine) as s:
             events = s.scalars(select(CalendarEventRow).where(CalendarEventRow.company_id.in_([world.company, other])))
             assert events.all() == []
-        assert "Bram" not in body["answer"]
-        assert "Who is this meeting or visit with" in body["answer"]
+        assert "bram@b.test" not in str(body)
+        assert body["answer"] == NOT_ON_FILE.format(name="Bram Visser")
         assert body["previewCard"] is None
     finally:
         with Session(world.engine) as s, s.begin():

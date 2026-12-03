@@ -11,7 +11,7 @@ from sqlalchemy import Engine
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
-from app.contracts import Intent, PlanStep
+from app.contracts import ConciergePlan, Intent, LookIn, PlanStep
 from app.contracts.sourced_answer import Source
 from app.core.logging import get_logger
 from app.core.settings import Settings
@@ -56,10 +56,21 @@ class Researched:
     sources: tuple[Source, ...] = ()  # rows and pages the loop's tools returned, never named by the model
 
 
-# (company_id, the owner's question, the turn's page, the conversation before it) -> the loop's answer, or None when it
-# has none (fake model, spent budget, failure). Injected by the workflow so the pipeline never imports the loop
-# (layering, invariant 7).
-Researcher = Callable[[UUID, str, PagePrompt, Sequence[str]], Researched | None]
+@dataclass(frozen=True)
+class ResearchScope:
+    """Where the plan says the research loop starts, and how much it may do (concierge/v14)."""
+
+    look_in: tuple[LookIn, ...] = ()  # empty: no preference
+    deep: bool = True  # False: one or two lookups answer it
+
+
+ANY_SCOPE = ResearchScope()
+
+
+# (company_id, the owner's question, the turn's page, the conversation before it, the scope) -> the loop's answer, or
+# None when it has none (fake model, spent budget, failure). Injected by the workflow so the pipeline never imports the
+# loop (layering, invariant 7).
+Researcher = Callable[[UUID, str, PagePrompt, Sequence[str], ResearchScope], Researched | None]
 
 
 @dataclass(frozen=True)
@@ -78,6 +89,9 @@ class Ctx:
     timer: TurnTimer = field(default_factory=TurnTimer)  # the turn's stage clock (answer_ms of an owner_qa call)
     needs_research: bool = False  # concierge/v7: the `answer` step asks the research loop (read-only plans only)
     research: Researcher | None = None
+    plan: ConciergePlan | None = (
+        None  # the plan's choices (concierge/v14): handlers read these, never the owner's words
+    )
     history: tuple[str, ...] = ()  # the conversation before this question, for the research loop
 
 
@@ -97,3 +111,11 @@ def failed(step: PlanStep, summary: str) -> StepResult:
 def log_change(ctx: Ctx, step: PlanStep) -> None:
     """Every state change the executor makes; ids only, never free text."""
     log.info("concierge.changed", company_id=str(ctx.company_id), intent=step.intent.value)
+
+
+def choices(ctx: Ctx) -> ConciergePlan:
+    """The plan's choices; a context built without a plan chose nothing."""
+    return ctx.plan or _NO_CHOICES
+
+
+_NO_CHOICES = ConciergePlan.model_validate({"in_scope": True, "steps": [], "reply": None})

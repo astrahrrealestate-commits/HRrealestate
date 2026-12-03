@@ -27,7 +27,7 @@ IBAN = "NL91ABNA0417164300"
 def _turn(
     engine: Engine, settings: Settings, cid: UUID, case_id: UUID, turn: UUID, text: str, steps: int = 1
 ) -> list[StepResult]:
-    p = plan(*[step(Intent.draft_reply, case_id=case_id, text=text) for _ in range(steps)])
+    p = plan(*[step(Intent.draft_reply, case_id=case_id, text=text) for _ in range(steps)], draft_change=True)
     return run(engine, settings, cid, p, question=text, turn_id=turn)
 
 

@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
-from app.api.agent.property_scope import property_scope
+from app.api.agent.verify import unmatched_note
 from app.api.dashboard.routes import get_pulse_metrics
 from app.api.inbox.listing import stats_counts
 from app.api.inbox.routes import _build_live_threads
@@ -166,10 +166,9 @@ def test_bug_14_and_15_occupancy_and_unknown_street_number(migrated_engine: Engi
     assert summary.occupiedUnits == 1
     assert summary.totalUnits == 3
 
-    scope_unknown = property_scope("Show tickets for Prinsengracht 999", [("Prinsengracht 10", "Prinsengracht 10")], ())
-    assert scope_unknown.kind == "unknown"
-    scope_known = property_scope("Show tickets for Prinsengracht 10", [("Prinsengracht 10", "Prinsengracht 10")], ())
-    assert scope_known.kind == "scoped"
+    # an address the plan could not match is said when the records do not hold it, and only then
+    assert "Prinsengracht 999" in unmatched_note(["Prinsengracht 999"], ["Prinsengracht 10"], "en")
+    assert unmatched_note(["Prinsengracht 10"], ["Prinsengracht 10"], "en") == ""
 
 
 def test_bug_17_mock_persona_normalized_to_harjot_singh(migrated_engine: Engine) -> None:

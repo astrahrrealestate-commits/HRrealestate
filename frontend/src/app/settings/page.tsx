@@ -24,6 +24,7 @@ import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
 import { ResizeHandle, usePersistedPaneSize } from "@/components/ui/ResizableSplit";
 import { MemoryRulesManager } from "@/components/settings/MemoryRulesManager";
 import { GoogleConnectCard } from "@/components/settings/GoogleConnectCard";
+import { PauseSendingCard } from "@/components/settings/PauseSendingCard";
 import { PersonaEditor } from "@/components/settings/PersonaEditor";
 import { useLanguage } from "@/context/LanguageContext";
 
@@ -204,6 +205,7 @@ function SettingsContent() {
                   <MemoryRulesManager />
                 ) : (
                   <div className="space-y-4">
+                    {activeGroup.id === "channels" && <PauseSendingCard />}
                     {activeGroup.id === "channels" && <GoogleConnectCard />}
                     <div className="divide-y divide-[var(--line)] border border-[var(--line)] rounded-[var(--radius-pane)] bg-[var(--pane)] overflow-hidden shadow-2xs">
                       {activeGroup.settings.map((setting) => (
@@ -343,7 +345,8 @@ function SettingsContent() {
                     </div>
                   ) : (
                     <div className="flex-1 overflow-y-auto bg-[var(--pane)] p-4 space-y-4">
-                      {activeGroup.id === "channels" && <GoogleConnectCard />}
+                      {activeGroup.id === "channels" && <PauseSendingCard />}
+                    {activeGroup.id === "channels" && <GoogleConnectCard />}
                       <div className="divide-y divide-[var(--line)] border border-[var(--line)] rounded-[var(--radius-pane)] bg-[var(--pane)] overflow-hidden">
                         {activeGroup.settings.map((setting) => (
                           <div

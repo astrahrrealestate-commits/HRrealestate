@@ -103,10 +103,15 @@ def test_a_fallback_equal_to_the_primary_is_left_out() -> None:
 # ---- the primary's reasoning level and the total timeout are untouched (tiers.py, calls.model_settings) -------------
 
 
-@pytest.mark.parametrize("agent", ["proposer", "super_agent_research", "concierge", "owner_qa"])
-def test_the_primary_still_thinks_medium_for_drafts_research_and_astra(agent: str) -> None:
+@pytest.mark.parametrize(
+    ("agent", "level"),
+    [("proposer", "medium"), ("super_agent_research", "medium"), ("concierge", "low"), ("owner_qa", "low")],
+)
+def test_the_primary_keeps_the_level_of_its_tier(agent: str, level: str) -> None:
+    """The quality tier thinks `medium`; Astra's own reads think `low` (ADR 0025). The research loop sets its level
+    itself (`research_run`)."""
     spec: AgentSpec[Any] = AgentSpec(name=agent, prompt=None, output_type=object, finalize=lambda o, _p: o)  # type: ignore[arg-type]
-    assert model_settings(_s(), spec).get("thinking") == "medium"
+    assert model_settings(_s(), spec).get("thinking") == level
 
 
 def test_the_total_timeouts_are_unchanged() -> None:

@@ -87,7 +87,7 @@ def chat_answer(
             query,
             message_history=history_messages(history),
             model_settings=ModelSettings(
-                timeout=settings.llm_timeout_sec, max_tokens=CHAT_MAX_TOKENS, thinking=settings.llm_quality_thinking
+                timeout=settings.llm_timeout_sec, max_tokens=CHAT_MAX_TOKENS, thinking=settings.llm_astra_thinking
             ),
         )
     except Exception as exc:  # a provider problem degrades to the caller's fallback, never to a 500

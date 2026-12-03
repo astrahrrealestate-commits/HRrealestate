@@ -235,28 +235,6 @@ def test_draft_card_uses_real_action_payload():
         assert "Bas de Graaf" not in card["body"]
 
 
-def test_invoice_query_does_not_trigger_rag():
-    """Verify that invoice and factuur queries do not invoke document RAG (Issue #5)."""
-    mock_engine = MagicMock()
-    app = as_owner(create_app(SETTINGS, engine=mock_engine))
-
-    mock_sess = create_mock_session()
-    with (
-        patch("app.api.agent.routes.Session", return_value=mock_sess),
-        patch("app.api.agent.routes.search_hybrid") as mock_search_hybrid,
-        patch("app.api.agent.routes.run_agent", side_effect=Exception("skip")),
-        patch("app.api.agent.routes.fake_concierge", return_value={"in_scope": False, "steps": [], "reply": None}),
-        TestClient(app) as client,
-    ):
-        res = client.post(URL, json={"query": "show me the unpaid invoice from Kevin"})
-        assert res.status_code == 200
-        mock_search_hybrid.assert_not_called()
-
-        res2 = client.post(URL, json={"query": "zoek de openstaande factuur"})
-        assert res2.status_code == 200
-        mock_search_hybrid.assert_not_called()
-
-
 def test_dropped_step_surfaces_actionable_warning():
     """Verify that a step rejected due to missing case/task info surfaces actionable guidance (Issue #8)."""
     mock_engine = MagicMock()
@@ -456,8 +434,8 @@ def test_resolve_draft_card_returns_none_without_approvals():
     assert _resolve_draft_card(mock_engine, approval_ids=[]) is None
 
 
-def test_priority_inquiry_matches_urgent_case_not_newsletter():
-    """Verify that asking 'What should I do first?' selects the urgent case, not the newest newsletter case."""
+def test_the_case_the_planner_chose_is_the_card_not_the_newest_one():
+    """The plan names the urgent case (`show_cases`); the newer newsletter case is not shown."""
     from app.contracts import CaseState, Urgency
 
     mock_engine = MagicMock()
@@ -517,7 +495,10 @@ def test_priority_inquiry_matches_urgent_case_not_newsletter():
         TestClient(app) as client,
     ):
         mock_run_agent.return_value.output = ConciergePlan(
-            in_scope=False, steps=[], reply="The urgent matter is the emergency water leak at Keizersgracht 42-A."
+            in_scope=True,
+            steps=[PlanStep(intent=Intent.answer, case_id=None, task_ref=None, text=None, view=None)],
+            reply=None,
+            show_cases=[emergency_case_id],
         )
 
         res = client.post(URL, json={"query": "What should I do first?"})
@@ -529,50 +510,6 @@ def test_priority_inquiry_matches_urgent_case_not_newsletter():
         assert card["caseId"] == str(emergency_case_id)
         assert "Keizersgracht" in card["body"]
         assert "newsletter" not in card["body"].lower()
-
-
-def test_document_rag_returns_document_item_preview_card():
-    """Verify that document inquiries return previewCard.type == 'document_item' with Google Drive link."""
-    from app.db.models import DocumentRow
-
-    mock_engine = MagicMock()
-    app = as_owner(create_app(SETTINGS, engine=mock_engine))
-
-    comp_id = uuid4()
-    doc_id = uuid4()
-
-    mock_hit = MagicMock()
-    mock_hit.document_id = doc_id
-    mock_hit.snippet = "Tenant: Vipin Tyagi. Article 1 - Monthly Rent: EUR 1,850.00."
-
-    mock_doc = MagicMock()
-    mock_doc.id = doc_id
-    mock_doc.title = "Residential Lease Agreement - Keizersgracht 42-A"
-    mock_doc.doc_type = "lease"
-    mock_doc.drive_file_id = "18EMTSCvv6YOWzahd4ObBO3c5BxlSCH8a"
-    mock_doc.drive_folder = "EstateOS/Keizersgracht 42-A/Leases/2026"
-
-    mock_sess = create_mock_session(comp_id=comp_id, get_map={(DocumentRow, doc_id): mock_doc})
-
-    with (
-        patch("app.api.agent.routes.Session", return_value=mock_sess),
-        patch("app.api.agent.routes.search_hybrid", return_value=[mock_hit]),
-        patch(
-            "app.api.agent.routes._generate_chat_answer",
-            return_value="Verified lease agreement for Vipin Tyagi at Keizersgracht 42-A.",
-        ),
-        TestClient(app) as client,
-    ):
-        res = client.post(URL, json={"query": "lease agreement for this case"})
-        assert res.status_code == 200
-        data = res.json()
-        card = data["previewCard"]
-        assert card is not None
-        assert card["type"] == "document_item"
-        assert card["badgeLabel"] == "GOOGLE DRIVE"
-        assert "Keizersgracht" in card["title"]
-        assert "drive.google.com" in card["targetUrl"]
-        assert "whatsapp" not in (card.get("channel") or "")
 
 
 def _plan(*steps: PlanStep) -> ConciergePlan:
@@ -801,7 +738,7 @@ def test_open_question_is_answered_by_the_research_loop_with_its_step_chips():
     with (
         patch("app.api.agent.routes.Session", return_value=create_mock_session()),
         patch("app.api.agent.routes.run_agent", side_effect=Exception("offline")),
-        patch("app.api.agent.routes.fake_concierge", return_value={"in_scope": False, "steps": [], "reply": None}),
+        patch("app.api.agent.routes.fake_concierge", return_value={"in_scope": True, "steps": [], "reply": None}),
         patch("app.api.agent.routes._research_answer", return_value=found) as mock_research,
         patch("app.api.agent.routes._generate_chat_answer") as mock_chat,
         TestClient(app) as client,
@@ -820,7 +757,7 @@ def test_open_question_falls_back_to_the_plain_chat_answer_when_research_returns
     with (
         patch("app.api.agent.routes.Session", return_value=create_mock_session()),
         patch("app.api.agent.routes.run_agent", side_effect=Exception("offline")),
-        patch("app.api.agent.routes.fake_concierge", return_value={"in_scope": False, "steps": [], "reply": None}),
+        patch("app.api.agent.routes.fake_concierge", return_value={"in_scope": True, "steps": [], "reply": None}),
         patch("app.api.agent.routes._research_answer", return_value=None),
         patch("app.api.agent.routes._generate_chat_answer", return_value="Hi Harjot, all quiet today."),
         TestClient(app) as client,
@@ -933,248 +870,6 @@ def test_clean_executive_answer_formats_case_uuids_and_iso_timestamps():
     assert "https://example.com/tickets/01a1ca59-c6cb-7e02-bd67-f86ff1b72267" in cleaned
 
 
-def test_open_view_only_priority_question_triggers_research_prose():
-    """Verify advisory questions planned as open_view only still invoke research prose instead of empty card copy."""
-    from app.superagent.research import ResearchResult
-
-    app = as_owner(create_app(SETTINGS, engine=MagicMock()))
-    fake_plan = ConciergePlan(
-        in_scope=True,
-        steps=[PlanStep(intent=Intent.open_view, case_id=None, task_ref=None, text=None, view="cases")],
-        reply=None,
-    )
-    mock_result = StepResult(
-        intent=Intent.open_view,
-        ok=True,
-        summary="Opening cases.",
-        data=None,
-        view="cases",
-    )
-    researched = ResearchResult(
-        "Start with Ticket #b72267 (Emergency water leak at Keizersgracht 42-B).",
-        ("Checked active cases (3 rows)",),
-    )
-
-    with (
-        patch("app.api.agent.routes.Session", return_value=create_mock_session()),
-        patch("app.api.agent.routes.run_agent") as mock_run_agent,
-        patch("app.api.agent.routes.run_plan", return_value=[mock_result]),
-        patch("app.api.agent.intent_responses.assemble_answer", return_value="Opening cases."),
-        patch("app.api.agent.routes._research_answer", return_value=researched) as mock_res,
-        TestClient(app) as client,
-    ):
-        mock_run_agent.return_value.output = fake_plan
-        res = client.post(URL, json={"query": "What should I do first?"})
-
-    assert res.status_code == 200
-    data = res.json()
-    mock_res.assert_called_once()
-    assert "Start with Ticket #b72267" in data["answer"]
-    assert "Checked active cases (3 rows)" in data["steps"]
-
-
-def test_prioritization_query_strips_draft_intents_and_returns_ranking_cards():
-    """Ranking questions like 'whome to reply first important' must never route to draft_reply."""
-    from app.contracts import CaseState, Category, Urgency
-    from app.superagent.research import ResearchResult
-
-    app = as_owner(create_app(SETTINGS, engine=MagicMock()))
-    comp_id = TEST_COMP_ID
-    urgent_cid = uuid4()
-
-    urgent_case = Case(
-        id=urgent_cid,
-        company_id=comp_id,
-        category=Category.maintenance,
-        urgency=Urgency.emergency,
-        state=CaseState.open,
-        summary="Water leak at Keizersgracht 42-B.",
-    )
-
-    def mock_scalars(query):
-        res = MagicMock()
-        q_str = str(query).lower()
-        if "from companies" in q_str:
-            res.first.return_value = Company(id=comp_id, name="EstateOS Test")
-            res.all.return_value = []
-        elif "from cases" in q_str:
-            res.all.return_value = [urgent_case]
-            res.first.return_value = urgent_case
-        else:
-            res.first.return_value = None
-            res.all.return_value = []
-        return res
-
-    mock_sess = MagicMock()
-    mock_sess.scalars.side_effect = mock_scalars
-    mock_sess.get.side_effect = with_conversation(lambda _m, _k: None)
-    mock_sess.__enter__.return_value = mock_sess
-
-    bad_plan = ConciergePlan(
-        in_scope=True,
-        steps=[PlanStep(intent=Intent.draft_reply, case_id=urgent_cid, task_ref=None, text=None, view=None)],
-        reply=None,
-        suggestions=["Send WhatsApp now", "Make reply firmer", "Open in Inbox"],
-    )
-    researched = ResearchResult(
-        "Reply to Anouk at Keizersgracht 42-B first due to the active water leak.",
-        ("Checked active cases (1 row)",),
-    )
-
-    with (
-        patch("app.api.agent.routes.Session", return_value=mock_sess),
-        patch("app.api.agent.routes.run_agent") as mock_run_agent,
-        patch("app.api.agent.routes.run_plan") as mock_run_plan,
-        patch("app.api.agent.routes._research_answer", return_value=researched) as mock_res,
-        TestClient(app) as client,
-    ):
-        mock_run_agent.return_value.output = bad_plan
-        res = client.post(URL, json={"query": "whome to reply first important"})
-
-    assert res.status_code == 200
-    data = res.json()
-    mock_run_plan.assert_not_called()
-    mock_res.assert_called_once()
-    assert "Keizersgracht 42-B" in data["answer"]
-    assert data["previewCard"] is not None
-    assert data["previewCard"]["type"] == "case_summary"
-    assert "Send WhatsApp now" not in data["suggestedPrompts"]
-    assert "Make reply firmer" not in data["suggestedPrompts"]
-
-
-def test_multi_draft_request_expands_to_three_urgency_ordered_cards():
-    """Plural requests ('give me drafted replies for these tickets') expand to up to 3 urgency-sorted draft cards."""
-    from app.contracts import CaseState, Category, Urgency
-
-    comp_id = TEST_COMP_ID
-    c_emerg = uuid4()
-    c_high = uuid4()
-    c_norm = uuid4()
-
-    ap_emerg, act_emerg = uuid4(), uuid4()
-    ap_high, act_high = uuid4(), uuid4()
-    ap_norm, act_norm = uuid4(), uuid4()
-
-    cases_list = [
-        Case(
-            id=c_norm,
-            company_id=comp_id,
-            category=Category.administration,
-            urgency=Urgency.normal,
-            state=CaseState.open,
-            summary="Lease renewal C",
-        ),
-        Case(
-            id=c_high,
-            company_id=comp_id,
-            category=Category.maintenance,
-            urgency=Urgency.high,
-            state=CaseState.open,
-            summary="No heating A",
-        ),
-        Case(
-            id=c_emerg,
-            company_id=comp_id,
-            category=Category.maintenance,
-            urgency=Urgency.emergency,
-            state=CaseState.open,
-            summary="Water leak B",
-        ),
-    ]
-    get_map = {
-        (Approval, ap_emerg): Approval(id=ap_emerg, company_id=comp_id, action_id=act_emerg),
-        (ActionRow, act_emerg): ActionRow(
-            id=act_emerg,
-            company_id=comp_id,
-            case_id=c_emerg,
-            type=ActionType.reply_draft,
-            payload={"channel": "whatsapp", "to": "+31611111111", "body_variants": ["Plumber on the way B."]},
-        ),
-        (Case, c_emerg): cases_list[2],
-        (Approval, ap_high): Approval(id=ap_high, company_id=comp_id, action_id=act_high),
-        (ActionRow, act_high): ActionRow(
-            id=act_high,
-            company_id=comp_id,
-            case_id=c_high,
-            type=ActionType.reply_draft,
-            payload={"channel": "whatsapp", "to": "+31622222222", "body_variants": ["Heating tech A."]},
-        ),
-        (Case, c_high): cases_list[1],
-        (Approval, ap_norm): Approval(id=ap_norm, company_id=comp_id, action_id=act_norm),
-        (ActionRow, act_norm): ActionRow(
-            id=act_norm,
-            company_id=comp_id,
-            case_id=c_norm,
-            type=ActionType.reply_draft,
-            payload={"channel": "gmail", "to": "elena@example.nl", "body_variants": ["Lease renewal C."]},
-        ),
-        (Case, c_norm): cases_list[0],
-    }
-
-    def mock_scalars(query):
-        res = MagicMock()
-        q_str = str(query).lower()
-        if "from companies" in q_str:
-            res.first.return_value = Company(id=comp_id, name="EstateOS Test")
-            res.all.return_value = []
-        elif "from cases" in q_str:
-            res.all.return_value = cases_list
-            res.first.return_value = cases_list[0]
-        else:
-            res.first.return_value = None
-            res.all.return_value = []
-        return res
-
-    mock_sess = MagicMock()
-    mock_sess.scalars.side_effect = mock_scalars
-    mock_sess.get.side_effect = with_conversation(lambda model, pk: get_map.get((model, pk)))
-    mock_sess.__enter__.return_value = mock_sess
-
-    # Model only emitted c_norm; backend must expand to [c_emerg, c_high, c_norm]
-    partial_plan = ConciergePlan(
-        in_scope=True,
-        steps=[PlanStep(intent=Intent.show_drafts, case_id=c_norm, task_ref=None, text=None, view=None)],
-        reply=None,
-    )
-    appr_by_case = {c_emerg: ap_emerg, c_high: ap_high, c_norm: ap_norm}
-    captured_turns: list[object] = []
-
-    def fake_run_plan(_eng, _set, _cid, plan_obj, **_kwargs):
-        captured_turns.append(_kwargs.get("turn_id"))
-        return [
-            StepResult(
-                intent=s.intent,
-                ok=True,
-                summary="Draft ready\nDraft 1:\n> hi",
-                data={"approval_ids": [str(appr_by_case[s.case_id])], "case_id": str(s.case_id)},
-                view=None,
-            )
-            for s in plan_obj.steps
-        ]
-
-    app = as_owner(create_app(SETTINGS, engine=MagicMock()))
-    with (
-        patch("app.api.agent.routes.Session", return_value=mock_sess),
-        patch("app.api.agent.routes.run_agent") as mock_run_agent,
-        patch("app.api.agent.routes.run_plan", side_effect=fake_run_plan) as mock_rp,
-        patch("app.api.agent.routes._focus_case_sources", return_value=[]),
-        TestClient(app) as client,
-    ):
-        mock_run_agent.return_value.output = partial_plan
-        res = client.post(URL, json={"query": "give me drafted replies for these tickets"})
-
-    assert res.status_code == 200
-    data = res.json()
-    assert len(captured_turns) == 1
-    assert captured_turns[0] is not None
-    dispatched_plan = mock_rp.call_args[0][3]
-    assert [s.case_id for s in dispatched_plan.steps] == [c_emerg, c_high, c_norm]
-    assert len(data["previewCards"]) == 3
-    assert [c["caseId"] for c in data["previewCards"]] == [str(c_emerg), str(c_high), str(c_norm)]
-    assert "Draft 1:" not in data["answer"]
-    assert "3 draft replies" in data["answer"]
-
-
 def test_inline_understanding_triggered_before_draft_when_missing():
     """If an inbound message on a targeted draft case has no UnderstandingRow, run understand_message inline first."""
     from app.contracts import CaseState, Category, Urgency
@@ -1272,10 +967,11 @@ def test_singular_open_ticket_query_routes_to_query_agent():
 
 def test_sanitize_suggestions_filters_unsafe_and_channel_mismatched_pills():
     """Unsafe/unsupported pills and wrong-channel suggestions are stripped and padded to 3 safe items."""
-    from app.api.agent.routes import PreviewCardData, _sanitize_suggestions
+    from app.api.agent.cards import PreviewCardData
+    from app.api.agent.result_cards import suggestions
 
     gmail_card = PreviewCardData(type="draft_message", channel="gmail", unitLabel="42-C")
-    cleaned = _sanitize_suggestions(
+    cleaned = suggestions(
         [
             "Send WhatsApp now",
             "Make reply firmer",
@@ -1286,7 +982,6 @@ def test_sanitize_suggestions_filters_unsafe_and_channel_mismatched_pills():
             "Open in Inbox",
         ],
         [gmail_card],
-        "give me drafted replies",
     )
     assert len(cleaned) == 3
     assert all("send whatsapp now" not in p.lower() for p in cleaned)
@@ -1380,7 +1075,7 @@ def test_research_sources_reach_the_answer():
     with (
         patch("app.api.agent.routes.Session", return_value=create_mock_session()),
         patch("app.api.agent.routes.run_agent", side_effect=Exception("offline")),
-        patch("app.api.agent.routes.fake_concierge", return_value={"in_scope": False, "steps": [], "reply": None}),
+        patch("app.api.agent.routes.fake_concierge", return_value={"in_scope": True, "steps": [], "reply": None}),
         patch("app.api.agent.routes._research_answer", return_value=found),
         TestClient(app) as client,
     ):

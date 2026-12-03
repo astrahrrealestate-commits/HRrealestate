@@ -1,0 +1,318 @@
+"""The cards, buttons and follow-up pills of a Super Agent answer, built from what is verified: the cases the plan chose
+to show (checked against those it was given), the plan's view, the columns a query returned and the cards themselves.
+Nothing here reads the owner's words (spec 2026-12-03)."""
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.agent.cards import ActionButtonData, PreviewCardData
+from app.contracts import ActionType
+from app.contracts.sourced_answer import Source
+from app.core.ids import case_ref as short_case_ref
+from app.core.logging import get_logger
+from app.db.models import ActionRow, Person
+from app.llm.agents.owner_qa import CaseBrief
+from app.pipeline.concierge_sanitize import redact_contact
+
+log = get_logger(__name__)
+MAX_ROWS = 15
+MAX_PILL = 60
+# a pill that offers what Astra cannot do (model text, so screened like any output)
+_UNSUPPORTED_PILL_RE = re.compile(
+    r"\b(send\s+(?:whatsapp|gmail|email|reply\s+now|now)|"
+    r"open\s+ticket\s+drawer|show\s+leak\s+photos|draft\s+plumber\s+order)\b",
+    re.IGNORECASE,
+)
+_DRAFT_PILLS = ("Show open tickets", "What should I do first?", "Open in Inbox")
+_PILLS = ("List active leases", "Show open tickets", "What should I do first?")
+
+_VIEWS: dict[str, tuple[str, str]] = {
+    "waiting": ("View Waiting Radar on Dashboard", "/"),
+    "approvals": ("Review Approvals in Inbox", "/inbox?tab=needs_approval"),
+    "money": ("Open in Money", "/money"),
+    "financial": ("Open in Money", "/money"),
+    "arrears": ("Open in Money", "/money"),
+    "properties": ("Open in Properties", "/properties"),
+    "units": ("Open in Properties", "/properties"),
+    "tenants": ("Open in Tenants", "/tenants"),
+    "contacts": ("Open in Contacts", "/contacts"),
+    "calendar": ("Open Calendar", "/calendar"),
+    "documents": ("Open Documents", "/documents"),
+    "reports": ("Open Reports", "/reports"),
+    "knowledge": ("Open Knowledge Base", "/knowledge"),
+}
+_MESSAGE_VIEWS = frozenset({"inbox", "messages", "message", "mail", "emails", "communication"})
+_HOME_VIEWS = frozenset({"tasks", "dashboard", "home"})
+
+
+def is_maintenance(brief: CaseBrief | None) -> bool:
+    return brief is not None and "(maintenance)" in (brief.label or "").lower()
+
+
+def view_button(view: str, case_id: str | None, brief: CaseBrief | None) -> ActionButtonData:
+    """Where the plan's `view` leads; with a case, to that case."""
+    name = view.lower()
+    ref = short_case_ref(case_id) if case_id else ""
+    if name in ("cases", "maintenance"):
+        label, path = (
+            (f"Open Ticket #{ref} in Maintenance", f"/maintenance?ticket={case_id}")
+            if case_id
+            else ("Open in Maintenance", "/maintenance")
+        )
+    elif name in _MESSAGE_VIEWS:
+        label, path = (
+            (f"Open Thread #{ref} in Messages", f"/inbox?thread=case-{case_id}")
+            if case_id
+            else ("Open Messages", "/inbox")
+        )
+    elif name in _HOME_VIEWS and case_id:
+        label, path = (
+            (f"Review Ticket #{ref} in Maintenance", f"/maintenance?ticket={case_id}")
+            if is_maintenance(brief)
+            else (f"Open Case #{ref} in Messages", f"/inbox?thread=case-{case_id}")
+        )
+    elif name in _HOME_VIEWS:
+        label, path = "Open Today Overview", "/"
+    else:
+        label, path = _VIEWS.get(name, ("View on Dashboard", "/"))
+    return ActionButtonData(label=label, actionType="navigate", payload=path, isPrimary=False)
+
+
+def shown_cases(chosen: Sequence[UUID], briefs: Sequence[CaseBrief]) -> list[CaseBrief]:
+    """The chosen cases the planner was really shown, in its order; any other id shows nothing and says nothing."""
+    by_id = {b.case_id: b for b in briefs}
+    return [by_id[case_id] for case_id in dict.fromkeys(chosen) if case_id in by_id]
+
+
+def _contractor_on(session: Session, company_id: UUID, case_id: UUID) -> str | None:
+    request = session.scalars(
+        select(ActionRow)
+        .where(
+            ActionRow.company_id == company_id,
+            ActionRow.case_id == case_id,
+            ActionRow.type == ActionType.request_contractor,
+        )
+        .order_by(ActionRow.created_at.desc())
+        .limit(1)
+    ).first()
+    if request is None or not isinstance(request.payload, dict):
+        return None
+    try:
+        raw = request.payload.get("contractor_person_id")
+        person = session.get(Person, UUID(str(raw))) if raw else None
+        if person is not None and person.company_id != company_id:
+            return None
+    except (ValueError, TypeError):
+        person = None
+    if person is not None and person.display_name:
+        return f"{person.display_name} ({person.trade.capitalize()})" if person.trade else person.display_name
+    return str(request.payload["assigned_to_name"]) if request.payload.get("assigned_to_name") else None
+
+
+def case_card(session: Session, company_id: UUID, brief: CaseBrief, body: str) -> PreviewCardData:
+    case_id = str(brief.case_id)
+    maintenance = is_maintenance(brief)
+    parts = [p.strip() for p in (brief.label or "").split("·") if p.strip()]
+    unit = parts[1] if len(parts) > 1 else (brief.label or "")
+    urgent = (brief.urgency or "").lower() in ("emergency", "high")
+    try:
+        contractor = _contractor_on(session, company_id, brief.case_id) if maintenance else None
+    except Exception as exc:  # the card shows without the contractor rather than not at all
+        log.warning("api.superagent.case_contractor_lookup_failed", error=type(exc).__name__)
+        contractor = None
+    return PreviewCardData(
+        type="case_summary",
+        badgeLabel="URGENT" if urgent else ("TICKET" if maintenance else "CASE"),
+        badgeColor="rose" if urgent else "blue",
+        unitLabel=unit,
+        title=f"{'Ticket' if maintenance else 'Case'} #{short_case_ref(case_id)} · {unit}",
+        body=body,
+        contractor=contractor,
+        status=brief.state.replace("_", " "),
+        caseId=case_id,
+        targetUrl=f"/maintenance?ticket={case_id}" if maintenance else f"/inbox?thread=case-{case_id}",
+    )
+
+
+def case_button(shown: Sequence[CaseBrief], total: int) -> ActionButtonData:
+    """Under case cards: the whole list when there is more than what is shown, else the first case."""
+    maintenance = all(is_maintenance(b) for b in shown)
+    if total > len(shown):
+        page = "Maintenance" if maintenance else "Messages"
+        path = "/maintenance" if maintenance else "/inbox"
+        return ActionButtonData(label=f"View all {total} cases in {page}", actionType="navigate", payload=path,
+                                isPrimary=False)  # fmt: skip
+    first = view_button("cases" if is_maintenance(shown[0]) else "inbox", str(shown[0].case_id), shown[0])
+    return first.model_copy(update={"isPrimary": True})
+
+
+@dataclass(frozen=True)
+class _Table:
+    columns: frozenset[str]  # any of these names the table
+    badge: str
+    colour: str
+    title: str
+    page: str
+    button: str
+
+
+# first match wins: the more specific columns come first
+_TABLES = (
+    _Table(frozenset({"Net Profit (€)", "Margin (%)"}), "PROFITABILITY", "emerald", "Property Profitability", "/money",
+           "Open Money"),
+    _Table(frozenset({"Invoice Number", "Overdue (€)", "Billing Month", "Collection Rate (%)"}), "RENT LEDGER",
+           "amber", "Rent Ledger & Collections", "/money", "Open Money"),
+    _Table(frozenset({"Amount", "Total", "Overcharge", "Maintenance Cost (€)", "Paid (€)", "Contract Rent (€)",
+                      "Scheduled Rent (€)", "Collected Rent (€)"}), "FINANCE & QUOTES", "amber",
+           "Financial & Rate Records", "/money", "Open Money"),
+    _Table(frozenset({"Expected By", "Chase Count"}), "WAITING RADAR", "amber", "Waiting-For Items", "/waiting",
+           "Open Waiting"),
+    _Table(frozenset({"Doc Type", "File Name"}), "DOCUMENTS", "blue", "Documents", "/documents", "Open Documents"),
+    _Table(frozenset({"Ticket", "Urgency"}), "TICKETS", "blue", "Maintenance & Support Tickets", "/maintenance",
+           "Open Maintenance"),
+    _Table(frozenset({"Lease Start", "Lease End", "Tenant"}), "LEASES", "emerald", "Lease & Tenant Records",
+           "/tenants", "Open Tenants"),
+    _Table(frozenset({"Contractor", "Trade"}), "CONTRACTORS", "amber", "Contractors", "/contacts", "Open Contacts"),
+    _Table(frozenset({"Starts"}), "SCHEDULE", "emerald", "Scheduled Visits", "/calendar", "Open Calendar"),
+    _Table(frozenset({"Property", "Unit", "Unit Address", "Address"}), "PROPERTIES", "blue", "Portfolio Properties",
+           "/properties", "Open Properties"),
+)  # fmt: skip
+_OTHER = _Table(frozenset(), "PORTFOLIO DATA", "blue", "Portfolio Records", "/", "Open Dashboard")
+_LEASE_FIELDS = frozenset({"Tenant", "Name", "Property", "Unit", "Lease Start", "Lease End", "Status"})
+
+
+def query_card(
+    display_rows: list[dict[str, Any]], columns: list[str], row_count: int
+) -> tuple[PreviewCardData | None, list[ActionButtonData]]:
+    """A tenant or table card from sanitised query results, labelled by its columns."""
+    if not display_rows or not columns:
+        return None, []
+    table = next((t for t in _TABLES if t.columns & set(columns)), _OTHER)
+    button = ActionButtonData(label=table.button, actionType="navigate", payload=table.page, isPrimary=True)
+    if row_count == 1 and len(columns) <= 1:
+        return None, [button]
+    if len(display_rows) == 1 and table.badge == "LEASES":
+        return _lease_card(display_rows[0]), [button]
+    shown = display_rows[:MAX_ROWS]
+    card = PreviewCardData(
+        type="data_table",
+        badgeLabel=table.badge,
+        badgeColor=table.colour,
+        unitLabel=f"{row_count} record{'s' if row_count != 1 else ''}",
+        title=f"{table.title} ({row_count})",
+        subtitle=f"Showing {len(shown)} of {row_count} matching entries" if row_count > len(shown) else None,
+        columns=columns,
+        rows=shown,
+        totalCount=row_count,
+        targetUrl=table.page,
+    )
+    return card, [button]
+
+
+def _lease_card(row: dict[str, Any]) -> PreviewCardData:
+    tenant = str(row.get("Tenant") or row.get("Name") or "Tenant")
+    unit = str(row.get("Property") or row.get("Unit") or "")
+    status = str(row.get("Status") or "Active")
+    start, end = str(row.get("Lease Start") or ""), str(row.get("Lease End") or "")
+    active = status.lower() == "active"
+    return PreviewCardData(
+        type="tenant_lease",
+        badgeLabel="ACTIVE LEASE" if active else "LEASE",
+        badgeColor="emerald" if active else "blue",
+        title=tenant,
+        subtitle=unit,
+        unitLabel=unit,
+        recipient=tenant,
+        status=status,
+        leaseStart=start if start and start != "—" else None,
+        leaseEnd=end if end and end != "—" else None,
+        body=" · ".join(f"{k}: {v}" for k, v in row.items() if v and v != "—" and k not in _LEASE_FIELDS),
+        targetUrl="/tenants",
+    )
+
+
+def suggestions(raw: Sequence[str], cards: Sequence[PreviewCardData]) -> list[str]:
+    """The planner's pills without unsupported or channel-mismatched ones, padded to three."""
+    channels = {(c.channel or "").lower() for c in cards if c.type == "draft_message" and c.channel}
+    kept: list[str] = []
+    for pill in (p.strip() for p in raw):
+        low = pill.lower()
+        mismatched = (channels == {"gmail"} and "whatsapp" in low) or (
+            channels == {"whatsapp"} and ("gmail" in low or "email" in low)
+        )
+        safe = len(pill) <= MAX_PILL and redact_contact(pill) == pill  # a tap sends it as the owner's own words
+        if pill and safe and not mismatched and not _UNSUPPORTED_PILL_RE.search(low) and pill not in kept:
+            kept.append(pill)
+    drafted = any(c.type in ("draft_message", "notice") for c in cards)
+    for pill in _DRAFT_PILLS if drafted else _PILLS:
+        if pill not in kept:
+            kept.append(pill)
+    return kept[:3]
+
+
+def channel_note(asked: str | None, draft_channel: str | None, recipient: str | None) -> str:
+    """A sentence before a draft that is for another channel than the one the plan says he asked for."""
+    to = f" to {recipient}" if recipient else ""
+    if asked == "whatsapp" and draft_channel == "gmail":
+        return f"I don't have a WhatsApp number for this contact, so this draft is an email{to} instead."
+    if asked == "gmail" and draft_channel == "whatsapp":
+        return f"I don't have an email address for this contact, so this draft is a WhatsApp message{to} instead."
+    return ""
+
+
+def thread_title(question: str) -> str:
+    """A conversation's title: how its first question begins."""
+    words = " ".join(question.split()).strip(" ?!.,:;\"'")
+    if len(words) <= 48:
+        return words[:1].upper() + words[1:] or "Conversation"
+    cut = words[:48].rsplit(" ", 1)[0]
+    return f"{cut[:1].upper()}{cut[1:]}…"
+
+
+MAX_DOCUMENTS = 3
+
+
+def _document_rows(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """The rows a document step returned (found files, or the files an answer quotes), each once."""
+    rows = [*(data.get("documents") or []), *(data.get("quotes") or [])]
+    unique: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if isinstance(row, dict) and row.get("document_id"):
+            unique.setdefault(str(row["document_id"]), row)
+    return list(unique.values())[:MAX_DOCUMENTS]
+
+
+def documents(
+    results: Sequence[dict[str, Any]],
+) -> tuple[list[PreviewCardData], list[ActionButtonData], list[Source]]:
+    """What opens a document an answer is about: a card per file, a Drive button for the first with a Drive link, and
+    a source chip each. `results`: the `data` of the document steps."""
+    rows = [row for data in results for row in _document_rows(data)][:MAX_DOCUMENTS]
+    cards = [
+        PreviewCardData(
+            type="document_item",
+            badgeLabel="DOCUMENT",
+            unitLabel="",
+            title=str(row.get("title") or "Document"),
+            body=str(row.get("snippet") or row.get("text") or ""),
+            status="Flagged: check this file before you rely on it" if row.get("suspicious") else None,
+            targetUrl=str(row.get("drive_url") or "/documents"),
+        )
+        for row in rows
+    ]
+    linked = next((str(r["drive_url"]) for r in rows if r.get("drive_url")), None)
+    buttons = (
+        [ActionButtonData(label="Open in Google Drive", actionType="external_link", payload=linked, isPrimary=True)]
+        if linked
+        else []
+    )
+    sources = [
+        Source(kind="document", ref=str(r["document_id"]), label=str(r.get("title") or "Document")[:120]) for r in rows
+    ]
+    return cards, buttons, sources

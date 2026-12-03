@@ -63,13 +63,13 @@ def force_fake_calendar():
     with (
         patch("app.channels.calendar.get_calendar_client", return_value=fake),
         patch("app.api.calendar.routes.get_calendar_client", return_value=fake),
-        patch("app.api.agent.routes.get_calendar_client", return_value=fake),
+        patch("app.api.agent.calendar_step.get_calendar_client", return_value=fake),
     ):
         yield fake
 
 
-def _step(intent: Intent, *, text: str | None = None, case_id: UUID | None = None) -> PlanStep:
-    return PlanStep(intent=intent, case_id=case_id, task_ref=None, text=text, view=None)
+def _step(intent: Intent, *, text: str | None = None, case_id: UUID | None = None, **chosen: Any) -> PlanStep:
+    return PlanStep(intent=intent, case_id=case_id, task_ref=None, text=text, view=None, **chosen)
 
 
 def _plan(*steps: PlanStep) -> ConciergePlan:
@@ -357,10 +357,13 @@ def test_super_agent_schedule_command_returns_preview_card():
 
     with (
         patch("app.api.agent.routes.Session", return_value=mock_sess),
+        patch("app.api.agent.calendar_step.Session", return_value=mock_sess),
         patch("app.api.agent.routes.run_agent") as planner,
         TestClient(app) as client,
     ):
-        planner.return_value.output = _plan(_step(Intent.calendar, text=query))
+        planner.return_value.output = _plan(
+            _step(Intent.calendar, text=query, calendar_action="book", person="Kevin", place="Keizersgracht 42-A")
+        )
         res = client.post("/api/agent/ask", json={"query": query})
         assert res.status_code == 200
         data = res.json()
@@ -419,10 +422,11 @@ def test_super_agent_calendar_schedule_inquiry():
 
     with (
         patch("app.api.agent.routes.Session", return_value=mock_sess),
+        patch("app.api.agent.calendar_step.Session", return_value=mock_sess),
         patch("app.api.agent.routes.run_agent") as planner,
         TestClient(app) as client,
     ):
-        planner.return_value.output = _plan(_step(Intent.calendar, text=query))
+        planner.return_value.output = _plan(_step(Intent.calendar, text=query, calendar_action="show"))
         res = client.post("/api/agent/ask", json={"query": query})
         assert res.status_code == 200
         data = res.json()
@@ -450,6 +454,13 @@ DRAFT_CARD = PreviewCardData(
 DRAFTED = StepResult(
     Intent.draft_reply, True, "Reply drafted.", {"approval_ids": [str(UUID(int=14))], "case_id": str(CASE_ID)}, None
 )
+
+
+BOOK_PLUMBER = PlanStep(
+    intent=Intent.calendar, case_id=None, task_ref=None, view=None,
+    text="book the plumber Thursday at 10:00 at Keizersgracht",
+    calendar_action="book", person="Jan Plumber", place="Keizersgracht",
+)  # fmt: skip
 
 
 def _portfolio_session() -> MagicMock:
@@ -499,18 +510,18 @@ def _ask(
     plan: ConciergePlan, query: str, run_plan: MagicMock | None = None
 ) -> tuple[dict[str, Any], MagicMock, MagicMock]:
     """Ask with the planner stubbed to `plan`. The calendar helper runs for real behind a spy; a drafted reply resolves
-    to `DRAFT_CARD`; no lease document is indexed; no model stands behind the fallback chain."""
+    to `DRAFT_CARD`; no model stands behind the fallback chain."""
     sess = _portfolio_session()
-    resolve = MagicMock(wraps=agent_routes._resolve_calendar_action)
+    resolve = MagicMock(wraps=agent_routes.resolve_calendar)
     app = as_owner(create_app(SETTINGS, engine=MagicMock(), workflow_client=MagicMock()))
     with (
         patch("app.api.agent.routes.Session", return_value=sess),
+        patch("app.api.agent.calendar_step.Session", return_value=sess),
         patch("app.api.agent.routes.run_agent") as planner,
         patch("app.api.agent.routes.run_plan", run_plan or MagicMock(return_value=[])),
-        patch("app.api.agent.routes._resolve_calendar_action", resolve),
+        patch("app.api.agent.routes.resolve_calendar", resolve),
         patch("app.api.agent.routes._resolve_draft_card", return_value=DRAFT_CARD),
         patch("app.api.agent.routes._focus_case_sources", return_value=[]),
-        patch("app.api.agent.routes.search_hybrid", return_value=[]),
         patch("app.api.agent.routes._research_answer", return_value=None),
         patch("app.api.agent.routes._generate_chat_answer", return_value=None),
         TestClient(app) as client,
@@ -528,11 +539,11 @@ def _events_added(sess: MagicMock) -> list[CalendarEventRow]:
 
 def test_calendar_intent_books_a_visit() -> None:
     """No calendar word in the message: the planner's `calendar` step books the visit (its text is the request)."""
-    plan = _plan(_step(Intent.calendar, text="book the plumber Thursday at 10:00 at Keizersgracht"))
+    plan = _plan(BOOK_PLUMBER)
     data, sess, resolve = _ask(plan, "can the plumber come Thursday at 10:00 at Keizersgracht")
 
     resolve.assert_called_once()
-    assert resolve.call_args.args[0] == "book the plumber Thursday at 10:00 at Keizersgracht"
+    assert resolve.call_args.args[0] == BOOK_PLUMBER
     assert data["debugInfo"]["pipeline_stage"] == "calendar"
     assert data["previewCard"]["type"] == "calendar_item"
     assert [c["type"] for c in data["cards"]] == ["calendar_item"]
@@ -592,7 +603,7 @@ def test_calendar_and_draft_in_one_message() -> None:
     run_plan = MagicMock(return_value=[DRAFTED])
     plan = _plan(
         _step(Intent.draft_reply, case_id=CASE_ID),
-        _step(Intent.calendar, text="book the plumber Thursday at 10:00 at Keizersgracht"),
+        BOOK_PLUMBER,
     )
     data, sess, _ = _ask(plan, "Draft a reply to the tenant and book the plumber Thursday at 10:00", run_plan=run_plan)
 
@@ -616,9 +627,13 @@ def test_a_calendar_step_the_helper_cannot_place_points_to_the_calendar_page() -
 
 
 @pytest.mark.parametrize(
-    "query", ["Schedule a focus review Friday at 3 PM", "What visits are on my calendar this week?"]
+    "step",
+    [
+        _step(Intent.calendar, text="book a focus review Friday at 3 PM", calendar_action="book", person="self"),
+        _step(Intent.calendar, text="show visits this week", calendar_action="show"),
+    ],
 )
-def test_the_calendar_answer_says_why_google_calendar_is_unavailable(query: str) -> None:
+def test_the_calendar_answer_says_why_google_calendar_is_unavailable(step: PlanStep) -> None:
     reason = "Your Google sign-in has expired or been revoked."
     client = MagicMock()
     client.check_free_busy.side_effect = CalendarUnavailableError(reason)
@@ -628,11 +643,10 @@ def test_the_calendar_answer_says_why_google_calendar_is_unavailable(query: str)
     mock_sess.scalars.return_value.all.return_value = []
 
     with (
-        patch("app.api.agent.routes.Session", return_value=mock_sess),
-        patch("app.api.agent.routes.unit_named", return_value=None),
-        patch("app.api.agent.routes.get_calendar_client", return_value=client),
+        patch("app.api.agent.calendar_step.Session", return_value=mock_sess),
+        patch("app.api.agent.calendar_step.get_calendar_client", return_value=client),
     ):
-        answer, *_ = agent_routes._resolve_calendar_action(query, MagicMock(), TEST_COMP_ID, [])
+        answer, *_ = agent_routes.resolve_calendar(step, MagicMock(), TEST_COMP_ID)
 
     assert reason in (answer or "")
     assert "no upcoming appointments" not in (answer or "")

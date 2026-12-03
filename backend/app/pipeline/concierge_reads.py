@@ -20,7 +20,7 @@ from app.db.models.ingestion import not_chat_only
 from app.llm.agents.briefing import fallback_briefing, render_text
 from app.llm.agents.owner_qa import FALLBACK_ANSWER
 from app.pipeline import briefing, case_repo, chasing, owner_commands, read_approvals, read_work, work_repo
-from app.pipeline.concierge_base import NEED_DETAIL, Ctx, StepResult, failed, log
+from app.pipeline.concierge_base import NEED_DETAIL, Ctx, ResearchScope, StepResult, choices, failed, log
 from app.pipeline.concierge_reply import screen_reply
 from app.pipeline.concierge_sanitize import normalise_query, safe_question, sanitize
 from app.pipeline.read_repo import encode_thread_key
@@ -74,7 +74,9 @@ def answer(ctx: Ctx, step: PlanStep) -> StepResult:
 def _researched_answer(ctx: Ctx, step: PlanStep) -> StepResult | None:
     if not ctx.needs_research or ctx.research is None:
         return None
-    found = ctx.research(ctx.company_id, ctx.question, ctx.page, ctx.history)
+    plan = choices(ctx)
+    scope = ResearchScope(tuple(plan.look_in), plan.deep)
+    found = ctx.research(ctx.company_id, ctx.question, ctx.page, ctx.history, scope)
     text = screen_reply(found.answer) if found is not None else None
     if found is None or text is None:
         return None

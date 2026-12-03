@@ -25,7 +25,7 @@ from app.contracts.common import (
     Money,
     OutboundMode,
 )
-from app.contracts.concierge import ConciergePlan, Intent, PlanStep
+from app.contracts.concierge import ConciergePlan, Intent, LookIn, PlanStep
 from app.contracts.document import (
     DocAnswer,
     DocParty,
@@ -111,6 +111,7 @@ __all__ = [
     "KeyFact",
     "LineStatus",
     "LinkDecision",
+    "LookIn",
     "MailAttachment",
     "Message",
     "Money",

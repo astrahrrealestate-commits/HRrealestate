@@ -751,3 +751,35 @@ Open:
 - Typed reply text: expired entries are swept once per page load; listed in security.md Known gaps
 - Not done: jsdom + Testing Library could not be installed (the install was denied), so the provider abort on chat
   switch and the Composer's late-Enhance guard still have no automated test
+
+### 2026-12-03 Astra speed and "server not reachable" ([ADR 0025](adr/0025-astra-turn-budget-and-cheap-turns.md))
+- Cause of the Stage 504s: 60 s is the load balancer's default idle timeout and `/ask` is silent until done; the 150 s
+  in Terraform is applied by nobody (CD swaps the image only; live AWS not read from this session). Cause of the
+  slowness: stacked timeouts (planner, research 270 s, a second research loop, chat) and unread model calls inside
+  each lookup
+- Done: one budget per turn (90 s stream, 55 s direct) and one research run; research
+  deadline 75 s; query agent is one recorded call (raw Gemini HTTP removed) and rows-only for research; no query
+  rewrite inside research; `LLM_ASTRA_THINKING=low`; research rules start narrow; "open inbox" answers
+  with a sentence; a dropped stream is read back from the conversation instead of "Unable to reach the backend"
+- Tests: `test_agent_speed.py`, `test_research_cost.py`, `askRecovery.test.ts`; five pins of Astra's `medium` thinking
+  moved to `low`
+- Open: nothing run against the real model (latency, tokens and quality unmeasured): re-run the Stage QA pack after
+  deploy; apply the ALB idle timeout and `SUPER_AGENT_DEADLINE_SEC=75` on the live task definitions; check ECS stopped
+  reasons for out-of-memory kills; RDS password rotation due by 2026-12-05
+
+### 2026-12-03 Astra: plan choices replace keyword routing ([ADR 0026](adr/0026-astra-plan-choices-decide.md))
+- Done: `concierge/v14` and flat plan choices; research starts where the plan says (`look_in`, `deep`); drafting,
+  compose, calendar, cards, view buttons, table labels, titles and pills read the plan or verified rows; keyword
+  checks and `property_scope`, `rent_guard`, `fallback`, `draft_requests`, `instant` removed; plain failure replies;
+  `routes.py` 3259 to about 1990 lines
+- Tests: `test_concierge_choices.py`, `test_research_scope.py`, `test_calendar_step.py`, `test_no_word_routing.py`
+  (includes a guard against new word checks in `app/api/agent`); tests that pinned the removed checks rewritten or
+  deleted with their modules
+- Open: **not run against a real model** (golden set incl. 18 new `real_only` cases, latency, tokens, planner model
+  choice); stage question pack; engineering and security review; smoke; not committed
+- Review (2026-12-03): 2 blocking and 12 smaller findings fixed (pause button, documents can be opened again, replies
+  shown, recovery matches the answer turn, calendar matches whole words, planner outage no longer blamed on wording);
+  `test_agent_review_fixes.py`, `companyPause.test.ts`
+- Security audit (2026-12-03): 2 blockers fixed (the planner's reply-all no longer pre-fills Cc from a received mail;
+  suggested names can no longer be links) and 7 smaller items; re-audit and its 4 follow-ups: pass, then fixed.
+  `test_agent_security.py`

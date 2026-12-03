@@ -9,6 +9,7 @@ from uuid import UUID
 
 from sqlalchemy import Engine
 
+from app.contracts import LookIn
 from app.contracts.sourced_answer import Source
 from app.core.settings import Settings
 from app.llm.embeddings import TextEmbedder
@@ -16,6 +17,17 @@ from app.superagent.sources import SourceLog
 
 AGENT_NAME = "super_agent_research"
 MAX_TOOL_CALLS = 5  # each tool turn resends every earlier result (ADR 0019)
+LOOKUP_CALLS = 2  # a question the plan calls light (`deep` false)
+LOOKUP_DEADLINE_SEC = 25.0
+# each place's search tools; the opening tools need a reference a search returned, so they are always offered
+PLACE_TOOLS: dict[LookIn, tuple[str, ...]] = {
+    LookIn.mail: ("search_communications",),
+    LookIn.documents: ("search_documents",),
+    LookIn.records: ("query_database",),
+    LookIn.cases: ("search_cases",),
+    LookIn.calendar: ("check_calendar", "check_free_busy"),
+    LookIn.web: ("search_web",),
+}
 MAX_HITS = 10
 SNIPPET_CHARS = 600
 TOOL_SHARE = 0.6  # of the deadline: later lookups are refused, so the model still has time to answer
@@ -27,6 +39,12 @@ OUT_OF_TIME = "I ran out of time before I could answer that."
 
 RESEARCH_RULES = (
     "\nTOOLS:\n"
+    "- START NARROW. If <page_facts> or <conversation> already holds the answer (the open mail, case or draft),\n"
+    "  answer from it with no lookup. Otherwise make one lookup in the place the question is about:\n"
+    "  a mail, message or what someone wrote: search_communications; a lease, contract or file: search_documents;\n"
+    "  counts, lists, rent or who someone is: query_database; cases: search_cases; visits and availability:\n"
+    "  check_calendar; a law, rule or market price: search_web. Look in a second place only when the first does not\n"
+    "  answer what was asked.\n"
     "- You may look things up with read-only tools: query_database (units, leases, rent ledger, arrears,\n"
     "  profitability, maintenance spend, vendor rates, people across all roles, cases across all 6 categories,\n"
     "  tasks, visits, waits, documents, due diligence (dd_reviews), approvals, and send metrics),\n"
@@ -107,6 +125,8 @@ class SuperAgentDeps:
     calls: int = 0
     stopped: bool = False  # the owner was answered: a run still going makes no more lookups
     on_step: Callable[[str], None] | None = None
+    look_in: tuple[LookIn, ...] = ()  # where the plan says to start
+    max_calls: int = MAX_TOOL_CALLS
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def record_step(self, step: str) -> None:
@@ -118,10 +138,17 @@ class SuperAgentDeps:
     def take_call(self) -> bool:
         """One more lookup, if the count and the time allow it (tools of one model response run in parallel)."""
         with self._lock:
-            if self.stopped or self.calls >= MAX_TOOL_CALLS or time.monotonic() >= self.tools_until:
+            if self.stopped or self.calls >= self.max_calls or time.monotonic() >= self.tools_until:
                 return False
             self.calls += 1
             return True
+
+    def offers(self, tool: str) -> bool:
+        """The chosen places' searches at first; every search once one lookup has been made, so a wrong first choice
+        costs a lookup and never the answer."""
+        if not self.look_in or self.calls > 0:
+            return True
+        return any(tool in PLACE_TOOLS[place] for place in self.look_in)
 
     def stop(self) -> None:
         with self._lock:

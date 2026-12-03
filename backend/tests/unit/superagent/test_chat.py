@@ -107,7 +107,7 @@ def test_the_chat_answer_states_its_reasoning_level(monkeypatch: pytest.MonkeyPa
     model = FunctionModel(reply, profile=ModelProfile(supports_thinking=True))  # others drop the setting
     monkeypatch.setattr(chat, "build_model", lambda _settings, _name: model)
     assert chat.chat_answer(MagicMock(), _settings(), uuid4(), "s", [], "Hi") == "ok"
-    assert seen["thinking"] == "medium"
+    assert seen["thinking"] == "low"
 
 
 def test_the_chat_answer_records_its_cost(monkeypatch: pytest.MonkeyPatch, recorded: list[Any]) -> None:

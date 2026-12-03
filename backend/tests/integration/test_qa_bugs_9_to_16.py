@@ -89,14 +89,9 @@ def test_bug_09_a_follow_up_that_carries_the_conversation_id_stays_in_that_chat_
         assert second["conversation_id"] == third["conversation_id"] == conv_id
 
         detail = client.get(f"/api/agent/conversations/{conv_id}").json()
-        assert [(t["sender"], t["text"][:6]) for t in detail["turns"]] == [
-            ("user", "hello"),
-            ("assistant", "Hi, I'"),
-            ("user", "thanks"),
-            ("assistant", "You're"),
-            ("user", "hello"),
-            ("assistant", "Hi, I'"),
-        ]
+        turns = detail["turns"]
+        assert [t["sender"] for t in turns] == ["user", "assistant"] * 3
+        assert [t["text"] for t in turns[::2]] == ["hello", "thanks", "hello"]
         with Session(migrated_engine) as s:
             chats = s.scalar(
                 select(func.count()).select_from(AgentConversation).where(AgentConversation.company_id == company_id)

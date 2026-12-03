@@ -1,0 +1,272 @@
+"""The Super Agent's `calendar` step (concierge/v14): look visits up, or propose one for the owner to approve.
+
+The planner says which, and who and where as the owner named them. Names are found in the company's own rows; what is
+not found is said and nothing is booked. Every id and invitee comes from those rows, never from the model.
+"""
+
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+from sqlalchemy import Engine, select
+from sqlalchemy.orm import Session
+
+from app.api.agent.calendar_match import open_case_on, people_matching, units_matching
+from app.api.agent.cards import ActionButtonData, PreviewCardData
+from app.api.agent.verify import MAX_SUGGESTED, close_matches, shown_name, which_one
+from app.channels.calendar import CalendarUnavailableError, get_calendar_client
+from app.contracts import Channel, PlanStep
+from app.core.localtime import to_local
+from app.db.enums import PersonKind
+from app.db.models import Case, ChannelIdentity, Person, Unit
+from app.db.models.calendar import CalendarEventRow
+from app.llm.agents.calendar import TimeNotStatedError, propose_calendar_event
+
+OWN_TIME = "self"  # the plan's `person` for a block of the owner's own time
+LOOK_OR_BOOK = "Should I show your visits, or book one? If booking, tell me who, where, the day and the time."
+WHO_AND_WHEN = "Who is this meeting or visit with (and which property if applicable), plus the day and time?"
+NOT_ON_FILE = "I don't have “{name}” in your records, so I booked nothing. Tell me the name as it is on file."
+
+Resolved = tuple[str | None, PreviewCardData | None, list[ActionButtonData], list[str]]
+
+
+def resolve_calendar(step: PlanStep, engine: Engine, company_id: UUID) -> Resolved:
+    if step.calendar_action is None:
+        return LOOK_OR_BOOK, None, [], ["Awaiting appointment details"]
+    with Session(engine) as session:
+        if step.calendar_action == "show":
+            return _upcoming(session, company_id)
+        return _propose(session, company_id, step)
+
+
+def _missing(name: str, known: list[str]) -> Resolved:
+    shown = shown_name(name)
+    answer = NOT_ON_FILE.format(name=shown) + close_matches(shown, known, "en")
+    return answer, None, [], ["Name not found in your records"]
+
+
+def _addresses(session: Session, company_id: UUID) -> list[str]:
+    units = session.scalars(select(Unit).where(Unit.company_id == company_id, Unit.valid_to.is_(None))).all()
+    return [u.address or u.label for u in units if u.address or u.label]
+
+
+def _names(session: Session, company_id: UUID) -> list[str]:
+    people = session.scalars(select(Person).where(Person.company_id == company_id, Person.valid_to.is_(None))).all()
+    return [p.display_name for p in people if p.display_name and p.kind != PersonKind.other]
+
+
+def _propose(session: Session, company_id: UUID, step: PlanStep) -> Resolved:
+    own_time = step.person == OWN_TIME
+    named_person = None if own_time else step.person
+    units = units_matching(session, company_id, step.place) if step.place else []
+    if step.place and len(units) != 1:
+        if units:
+            return _ambiguous([u.address or u.label for u in units])
+        return _missing(step.place, _addresses(session, company_id))
+    people = people_matching(session, company_id, named_person) if named_person else []
+    if named_person and len(people) != 1:
+        if people:
+            return _ambiguous([p.display_name for p in people])
+        return _missing(named_person, _names(session, company_id))
+    if not units and not people and not own_time:
+        return WHO_AND_WHEN, None, [], ["Awaiting appointment details"]
+    return _book(session, company_id, step.text or "", units[0] if units else None, people[0] if people else None)
+
+
+def _ambiguous(labels: list[str]) -> Resolved:
+    return which_one(labels[:MAX_SUGGESTED], "en"), None, [], ["Several records match that name"]
+
+
+def _book(
+    session: Session, company_id: UUID, request: str, target_unit: Unit | None, matched_c: Person | None
+) -> Resolved:
+    target_case: Case | None = open_case_on(session, company_id, target_unit) if target_unit else None
+    is_block = matched_c is None and target_unit is None
+    addr = (target_unit.address or target_unit.label) if target_unit else "HR Real Estate / General"
+    name = shown_name(matched_c.display_name) if matched_c else "Internal / Focus Block"
+    attendee_label = f"{name} ({shown_name(matched_c.trade).capitalize()})" if matched_c and matched_c.trade else name
+    contractor_name = attendee_label
+
+    contractor_email: str | None = None
+    if matched_c:
+        c_ident = session.scalars(
+            select(ChannelIdentity)
+            .where(
+                ChannelIdentity.company_id == company_id,
+                ChannelIdentity.person_id == matched_c.id,
+                ChannelIdentity.channel == Channel.gmail,
+                ChannelIdentity.valid_to.is_(None),
+            )
+            .limit(1)
+        ).first()
+        if c_ident and c_ident.identity:
+            contractor_email = str(c_ident.identity).strip()
+
+    event_type = (
+        "contractor_repair"
+        if (matched_c and matched_c.kind == PersonKind.contractor)
+        else ("focus_block" if is_block and matched_c is None else "meeting")
+    )
+
+    try:
+        proposal = propose_calendar_event(
+            message_text=request,
+            property_address=addr,
+            calendar_client=get_calendar_client(),
+            contractor_name=contractor_name,
+            contractor_email=contractor_email,
+            lockbox_pin=getattr(target_unit, "lockbox_code", None),
+        )
+    except TimeNotStatedError:
+        return (
+            "Which day and time should the visit be? I do not guess a meeting time.",
+            None,
+            [],
+            ["Awaiting appointment time"],
+        )
+    except CalendarUnavailableError as exc:
+        return (
+            f"I cannot check your availability or book. {exc}",
+            None,
+            [],
+            ["Google Calendar unavailable"],
+        )
+
+    # Persist proposed event in DB
+    evt_row = CalendarEventRow(
+        company_id=company_id,
+        case_id=target_case.id if target_case else None,
+        unit_id=target_unit.id if target_unit else None,
+        title=proposal.title,
+        description=proposal.notes,
+        start_time=proposal.start_time,
+        end_time=proposal.end_time,
+        location=addr,
+        status="proposed",
+        event_type=event_type,
+        attendees=[{"email": contractor_email, "displayName": contractor_name}] if contractor_email else [],
+        lockbox_code=proposal.lockbox_code,
+    )
+    session.add(evt_row)
+    session.commit()
+
+    start_str = to_local(proposal.start_time).strftime("%A, %b %d at %H:%M")
+    end_str = to_local(proposal.end_time).strftime("%H:%M")
+    time_window_str = f"{start_str} – {end_str}"
+
+    access_line = (
+        f"• **Lockbox Access**: #{proposal.lockbox_code}\n\n"
+        if proposal.lockbox_code
+        else "• **Access**: Tenant present / direct access\n\n"
+    )
+    lockbox_line = (
+        f"Lockbox: #{proposal.lockbox_code}\n" if proposal.lockbox_code else "Lockbox: None (Tenant access)\n"
+    )
+
+    invite = f"Invite to: {contractor_email}" if contractor_email else "No invitation is sent to anyone"
+    status_note = f"collision: {proposal.conflict_reason}" if proposal.has_conflict else "no calendar conflicts"
+    ans = (
+        f"I have checked your schedule and prepared an appointment for **{contractor_name}** at **{addr}** "
+        f"on **{time_window_str}**.\n\n"
+        f"• **Status**: Proposed ({status_note})\n"
+        f"{access_line}"
+        f"• {invite}\n\n"
+        f"Tap **Approve & Add to Google Calendar** below to sync."
+    )
+
+    preview_card = PreviewCardData(
+        type="calendar_item",
+        badgeLabel="GOOGLE CALENDAR",
+        unitLabel=addr,
+        title=f"{contractor_name.split()[0]} Visit · {addr}",
+        subtitle=time_window_str,
+        body=f"Contractor: {contractor_name}\n{invite}\nTime: {time_window_str}\n{lockbox_line}Notes: {proposal.notes}",
+        dueDate=time_window_str,
+        contractor=contractor_name,
+        status="proposed",
+        actionId=str(evt_row.id),
+        caseId=str(target_case.id) if target_case else None,
+        targetUrl=f"/calendar?event={evt_row.id}",
+    )
+
+    actions = [
+        ActionButtonData(
+            label="Approve & Add to Google Calendar",
+            actionType="approve_calendar",
+            payload=f"/api/calendar/events/{evt_row.id}/approve",
+            isPrimary=True,
+        ),
+        ActionButtonData(
+            label="View Calendar",
+            actionType="navigate",
+            payload="/calendar",
+            isPrimary=False,
+        ),
+    ]
+    conflict_summary = (
+        f"Collision detected: {proposal.conflict_reason}"
+        if proposal.has_conflict
+        else "Checked calendar for busy slots (0 conflicts detected)"
+    )
+    steps = [
+        "Parsed appointment timing and contractor details",
+        conflict_summary,
+        "Generated 1-click scheduling card",
+    ]
+    return ans, preview_card, actions, steps
+
+
+def _upcoming(session: Session, company_id: UUID) -> Resolved:
+    events = session.scalars(
+        select(CalendarEventRow)
+        .where(CalendarEventRow.company_id == company_id, CalendarEventRow.status != "cancelled")
+        .order_by(CalendarEventRow.start_time.asc())
+    ).all()
+
+    event_lines: list[str] = []
+    for e in events[:5]:
+        date_lbl = to_local(e.start_time).strftime("%a %b %d · %H:%M")
+        loc = shown_name(e.location or "") or "no location set"  # an invite's words are whoever sent it
+        st_badge = f"[{e.status.upper()}]"
+        event_lines.append(f"• **{shown_name(e.title)}** ({st_badge})\n  {date_lbl} at {loc}")
+
+    live_count = 0
+    calendar_problem = ""
+    try:
+        client = get_calendar_client()
+        win_start = datetime.now(UTC)
+        win_end = win_start + timedelta(days=14)
+        for ev in client.list_events(win_start, win_end)[:8]:
+            live_count += 1
+            date_lbl = to_local(ev.start_time).strftime("%a %b %d · %H:%M")
+            loc = shown_name(ev.location or "") or "no location set"
+            event_lines.append(f"• **{shown_name(ev.title)}** ([GOOGLE CALENDAR])\n  {date_lbl} at {loc}")
+    except CalendarUnavailableError as exc:
+        calendar_problem = str(exc)
+
+    if event_lines:
+        sched_text = "\n".join(event_lines[:10])
+        ans = f"Here are your upcoming scheduled visits and appointments:\n\n{sched_text}"
+    else:
+        ans = (
+            "I found no appointments in EstateOS."
+            if calendar_problem
+            else "You have no upcoming appointments booked on your calendar."
+        )
+    if calendar_problem:
+        ans += f"\n\nI could not read Google Calendar. {calendar_problem}"
+
+    actions = [
+        ActionButtonData(
+            label="Open Calendar",
+            actionType="navigate",
+            payload="/calendar",
+            isPrimary=True,
+        )
+    ]
+    steps = [
+        "Queried scheduled property visits and Google Calendar",
+        f"Retrieved {len(events)} DB appointments; Google Calendar could not be read"
+        if calendar_problem
+        else f"Retrieved {len(events)} DB and {live_count} Google Calendar appointments",
+    ]
+    return ans, None, actions, steps

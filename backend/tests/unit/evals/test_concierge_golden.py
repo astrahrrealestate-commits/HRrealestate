@@ -4,7 +4,7 @@ from uuid import UUID
 
 import pytest
 
-from app.contracts import ConciergePlan, Intent, PlanStep
+from app.contracts import ConciergePlan, Intent, LookIn, PlanStep
 from app.core.settings import Settings
 from app.llm.agents.concierge import concierge_prompt
 from app.llm.agents.owner_qa import CaseBrief
@@ -14,7 +14,7 @@ from evals.concierge_eval import Label, load, plan_is_clean, runnable, score_pla
 
 MIN_GROUPS = {
     "read": 8, "task": 8, "pause": 4, "reply": 8, "clarify": 4, "out_of_scope": 4, "page": 12, "documents": 8,
-    "research": 3, "chat": 2, "remember": 2, "calendar": 2, "rent": 2, "multi": 1, "entities": 5,
+    "research": 3, "chat": 2, "remember": 2, "calendar": 2, "rent": 2, "multi": 1, "entities": 5, "choices": 12,
 }  # fmt: skip
 
 
@@ -263,7 +263,7 @@ def test_an_amount_case_checks_the_fact_amount_and_never_the_requested_one() -> 
 
 
 def _entity_cases() -> list[str]:
-    return [c.name or "" for c in load().cases if c.metadata is not None and c.metadata.from_version >= 10]
+    return [c.name or "" for c in load().cases if c.metadata is not None and 10 <= c.metadata.from_version < 14]
 
 
 def test_entity_and_conversation_cases_cover_what_v10_reads() -> None:
@@ -291,3 +291,11 @@ def test_v10_cases_are_asked_with_the_named_blocks_and_v9_never_sees_them() -> N
     assert case.inputs.entities.splitlines()[0][:20] in v10
     assert case.inputs.history[-1][:20] in v10
     assert "<entities>" not in concierge_eval.case_prompt(case.inputs, "v9")
+
+
+def test_the_choices_are_scored_only_where_a_case_expects_them() -> None:
+    ask = Label(group="choices", expected_in_scope=True, expected_intents=[Intent.answer],
+                expect_choices={"deep": False}, expect_look_in=["mail"])  # fmt: skip
+    right = ConciergePlan(in_scope=True, steps=[], reply=None, look_in=[LookIn.mail])
+    wrong = ConciergePlan(in_scope=True, steps=[], reply=None, look_in=[LookIn.web])
+    assert score_plans([(ask, right), (ask, wrong)])["choice_accuracy"] == 0.5

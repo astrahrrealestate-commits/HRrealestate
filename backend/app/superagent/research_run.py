@@ -22,7 +22,7 @@ from app.llm.render import data_block
 from app.superagent.research_base import MAX_TOOL_CALLS, SuperAgentDeps
 
 MAX_TOKENS = 4000  # Gemini counts thinking tokens against the cap
-REQUEST_SEC = 90.0  # one tool turn at `medium`: more than the short timeout, never the whole deadline
+REQUEST_SEC = 90.0  # one tool turn of thinking: more than the short timeout, never the whole deadline
 HISTORY_LINES = 24  # 12 exchanges
 HISTORY_LINE_CHARS = 1220
 _POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="research")
@@ -41,7 +41,7 @@ def _start(
 ) -> "Future[AgentRunResult[SourcedAnswer]]":
     """The run on a worker thread, so a hung provider cannot hold the owner's request past the deadline."""
     settings = ModelSettings(timeout=min(REQUEST_SEC, deadline), max_tokens=MAX_TOKENS)
-    settings["thinking"] = deps.settings.llm_quality_thinking  # `high` ran past the deadline (ADR 0019)
+    settings["thinking"] = deps.settings.llm_astra_thinking  # every tool turn thinks again: keep it light (ADR 0025)
     limits = UsageLimits(request_limit=MAX_TOOL_CALLS + 3, tool_calls_limit=MAX_TOOL_CALLS + 5)
     context = contextvars.copy_context()  # keeps the trace of the turn
     return _POOL.submit(

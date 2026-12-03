@@ -18,6 +18,7 @@ from concurrent.futures import TimeoutError as DeadlineError
 from uuid import UUID
 
 from pydantic_ai import Agent, RunContext
+from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.usage import RunUsage
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
@@ -32,6 +33,7 @@ from app.llm.calls import run_cost
 from app.llm.embeddings import TextEmbedder
 from app.llm.render import data_block
 from app.llm.runtime import build_model, describe_model_error
+from app.pipeline.concierge_base import ANY_SCOPE, ResearchScope
 from app.superagent.chat import new_call, record_call
 from app.superagent.lookups import calendar_events as _calendar_events
 from app.superagent.lookups import calendar_free_busy as _calendar_free_busy
@@ -52,6 +54,8 @@ from app.superagent.open_tools import (
 )
 from app.superagent.research_base import (
     AGENT_NAME,
+    LOOKUP_CALLS,
+    LOOKUP_DEADLINE_SEC,
     LOOKUP_FAILED,
     MAX_TOOL_CALLS,
     NO_MORE_LOOKUPS,
@@ -124,8 +128,12 @@ def _build_agent(settings: Settings, system_prompt: str) -> Agent[SuperAgentDeps
     return agent
 
 
+async def _offered(ctx: RunContext[SuperAgentDeps], tool: ToolDefinition) -> ToolDefinition | None:
+    return tool if ctx.deps.offers(tool.name) else None
+
+
 def _add_search_tools(agent: Agent[SuperAgentDeps, SourcedAnswer]) -> None:
-    @agent.tool
+    @agent.tool(prepare=_offered)
     def query_database(ctx: RunContext[SuperAgentDeps], question: str) -> str:
         """Ask a factual or analytical question about units, leases, rent ledger, profitability, vendor rates,
         people, cases, tasks, visits, waits, documents, approvals, or send stats in plain language."""
@@ -137,7 +145,7 @@ def _add_search_tools(agent: Agent[SuperAgentDeps, SourcedAnswer]) -> None:
         ref = ctx.deps.sources.add("data", f"query {len(ctx.deps.steps)}", step)
         return _as_data(f"[{ref}] {text}")
 
-    @agent.tool
+    @agent.tool(prepare=_offered)
     def search_communications(
         ctx: RunContext[SuperAgentDeps],
         query: str = "",
@@ -160,7 +168,7 @@ def _add_search_tools(agent: Agent[SuperAgentDeps, SourcedAnswer]) -> None:
         ctx.deps.record_step(f"Searched messages ({_plural(hits, 'match', 'matches')})")
         return _as_data(text)
 
-    @agent.tool
+    @agent.tool(prepare=_offered)
     def search_cases(
         ctx: RunContext[SuperAgentDeps],
         query: str = "",
@@ -179,7 +187,7 @@ def _add_search_tools(agent: Agent[SuperAgentDeps, SourcedAnswer]) -> None:
         ctx.deps.record_step(f"Searched cases ({_plural(hits, 'match', 'matches')})")
         return _as_data(text)
 
-    @agent.tool
+    @agent.tool(prepare=_offered)
     def search_web(ctx: RunContext[SuperAgentDeps], query: str, topic: str = "general") -> str:
         """Search public Dutch web pages for what our own data cannot answer.
         Optional topic presets trusted sources: 'legal', 'finance', 'market', 'maintenance', or 'general'."""
@@ -194,7 +202,7 @@ def _add_search_tools(agent: Agent[SuperAgentDeps, SourcedAnswer]) -> None:
         ctx.deps.record_step(f"Searched the web ({_plural(pages, 'page', 'pages')}{url_note})")
         return _as_data(text)
 
-    @agent.tool
+    @agent.tool(prepare=_offered)
     def check_calendar(ctx: RunContext[SuperAgentDeps], days_ahead: int = 14) -> str:
         """Check upcoming scheduled visits, meetings, and pending calendar invites from Google Calendar and EstateOS."""
         if not ctx.deps.take_call():
@@ -203,7 +211,7 @@ def _add_search_tools(agent: Agent[SuperAgentDeps, SourcedAnswer]) -> None:
         ctx.deps.record_step(f"Checked calendar ({_plural(count, 'item', 'items')})")
         return _as_data(text)
 
-    @agent.tool
+    @agent.tool(prepare=_offered)
     def check_free_busy(ctx: RunContext[SuperAgentDeps], start_iso: str, end_iso: str) -> str:
         """Check whether a specific ISO datetime window (e.g. '2026-12-01T14:00:00+01:00') is free or busy."""
         if not ctx.deps.take_call():
@@ -212,7 +220,7 @@ def _add_search_tools(agent: Agent[SuperAgentDeps, SourcedAnswer]) -> None:
         ctx.deps.record_step("Checked calendar availability")
         return _as_data(text)
 
-    @agent.tool
+    @agent.tool(prepare=_offered)
     def search_documents(ctx: RunContext[SuperAgentDeps], query: str) -> str:
         """Search stored leases, contracts and files for words or topics."""
         if not ctx.deps.take_call():
@@ -286,6 +294,7 @@ def run_research(
     *,
     embedder: TextEmbedder | None,
     on_step: Callable[[str], None] | None = None,
+    scope: ResearchScope = ANY_SCOPE,
 ) -> ResearchResult | None:
     if settings.llm_model == "fake":
         return None
@@ -293,9 +302,11 @@ def run_research(
         check_budget(engine, settings, company_id, CONCIERGE_PURPOSE)
     except BudgetExceededError:
         return None
-    deps = SuperAgentDeps(engine, settings, company_id, embedder, on_step=on_step)
+    deps = SuperAgentDeps(engine, settings, company_id, embedder, on_step=on_step, look_in=scope.look_in)
     row = new_call(settings, company_id, AGENT_NAME, system_prompt, query)
     started, deadline = time.perf_counter(), settings.super_agent_deadline_sec
+    if not scope.deep:
+        deps.max_calls, deadline = LOOKUP_CALLS, min(deadline, LOOKUP_DEADLINE_SEC)
     run = None
     try:
         prompt = system_prompt + _conversation(history) + _prepare(deps, query, deadline)

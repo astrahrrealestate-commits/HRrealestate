@@ -168,8 +168,8 @@ module "ecs" {
     # google-genai 3.x defaults to API v1, which rejects instructions/tools; the code pins v1beta too.
     { name = "GOOGLE_GENAI_API_VERSION", value = "v1beta" },
     { name = "LLM_TIMEOUT_SEC", value = "30" },
-    # Astra stops looking things up at 60% of this and answers from what it found; the browser waits 300 s.
-    { name = "SUPER_AGENT_DEADLINE_SEC", value = "270" },
+    # Astra stops looking things up at 60% of this and answers from what it found; one turn is capped in code (ADR 0025).
+    { name = "SUPER_AGENT_DEADLINE_SEC", value = "75" },
     # Tried in order when the primary errors or sends no first token within LLM_FIRST_TOKEN_TIMEOUT_SEC (30 s);
     # they think at most LLM_FALLBACK_THINKING (low). Prod allows google-gla:* models only (startup.py).
     { name = "LLM_FALLBACK_MODELS", value = "google-gla:gemini-3.5-flash,google-gla:gemini-3.5-flash-lite" },

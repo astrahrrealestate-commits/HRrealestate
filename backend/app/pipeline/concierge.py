@@ -226,5 +226,6 @@ def run_plan(
         known_cases=known_case_ids(brief_cases, page), turn_id=turn_id,
         reply=plan.reply if reply_allowed(plan) else None, timer=timer or TurnTimer(),
         needs_research=plan.needs_research and reply_allowed(plan), research=research, history=tuple(history),
+        plan=plan,
     )  # fmt: skip
     return [_run_step(replace(ctx, step_index=i), step) for i, step in enumerate(plan.steps[:MAX_STEPS])]

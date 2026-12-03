@@ -39,7 +39,7 @@ def test_compose_mail_drafts_to_the_directory_address_never_one_from_the_text(
     person_id = _person(migrated_engine, committed_company.id)
     question = f"email Joost Bakker at {EVIL} about the keys"
     (result,) = run(migrated_engine, test_settings, committed_company.id,
-                    plan(step(Intent.compose_mail, text=question)), question=question)  # fmt: skip
+                    plan(step(Intent.compose_mail, text=question), draft_change=True), question=question)  # fmt: skip
     assert result.ok, result.summary
     with Session(migrated_engine) as s:
         action = s.scalar(select(ActionRow).where(ActionRow.company_id == committed_company.id))
@@ -49,8 +49,11 @@ def test_compose_mail_drafts_to_the_directory_address_never_one_from_the_text(
         assert EVIL not in str(action.payload)
 
 
-def _compose(engine: Engine, settings: Settings, cid: UUID, question: str, case_id: UUID | None = None) -> Any:
-    steps = plan(step(Intent.compose_mail, text=question, case_id=case_id))
+def _compose(
+    engine: Engine, settings: Settings, cid: UUID, question: str, case_id: UUID | None = None, **chosen: Any
+) -> Any:
+    """By default the planner read content in the request (`draft_change`)."""
+    steps = plan(step(Intent.compose_mail, text=question, case_id=case_id), **{"draft_change": True, **chosen})
     (result,) = run(engine, settings, cid, steps, question=question)
     return result
 
@@ -119,7 +122,7 @@ def test_vague_compose_without_open_thread_asks_for_whole_draft(
     migrated_engine: Engine, committed_company: Company, test_settings: Settings, question: str
 ) -> None:
     _person(migrated_engine, committed_company.id)
-    result = _compose(migrated_engine, test_settings, committed_company.id, question)
+    result = _compose(migrated_engine, test_settings, committed_company.id, question, draft_change=False)
     assert result.data is not None
     assert result.data.get("needs_recipient") is True
     assert "no open thread" in result.summary.lower()
@@ -169,7 +172,7 @@ def test_multiple_open_threads_are_listed_so_owner_can_choose(
     pid = _person(migrated_engine, cid)
     _seed_person_open_case(migrated_engine, cid, pid, "Bathroom leak", "Water leak in shower")
     _seed_person_open_case(migrated_engine, cid, pid, "Key handover", "Need spare keys")
-    result = _compose(migrated_engine, test_settings, cid, "draft a mail to Joost Bakker")
+    result = _compose(migrated_engine, test_settings, cid, "draft a mail to Joost Bakker", draft_change=False)
     assert result.data is not None
     assert result.data.get("needs_recipient") is True
     assert len(result.data.get("open_cases") or []) == 2
@@ -200,7 +203,7 @@ def test_compose_mail_carries_over_only_last_4_agent_summaries(
         migrated_engine,
         test_settings,
         cid,
-        plan(step(Intent.compose_mail, text=question)),
+        plan(step(Intent.compose_mail, text=question), uses_chat=True),
         question=question,
         now=NOW,
         history=history,
@@ -209,6 +212,8 @@ def test_compose_mail_carries_over_only_last_4_agent_summaries(
     (action,) = _drafts(migrated_engine, cid)
     body = "\n".join(action.payload["body_variants"])
     assert "Plumber will arrive Friday morning" in body
+    assert result.data is not None
+    assert result.data["includes_chat"] is True
     assert "STALE_OLD_TOKEN" not in body
 
 
@@ -231,3 +236,29 @@ def test_compose_mail_resolves_cc_contact_name_and_emits_sources(
     assert action.payload["suggested_cc"] == ["thomas@example.test"]
     assert result.data is not None
     assert len(result.data.get("sources") or []) >= 1
+
+
+def test_content_given_earlier_is_used_when_this_turn_only_names_who(
+    migrated_engine: Engine, committed_company: Company, test_settings: Settings
+) -> None:
+    cid = committed_company.id
+    _person(migrated_engine, cid)
+    question = "send it to Joost Bakker please"
+    (result,) = run_plan(
+        migrated_engine,
+        test_settings,
+        cid,
+        plan(step(Intent.compose_mail, text=question), content_earlier=True),
+        question=question,
+        now=NOW,
+        history=[
+            "Owner: write that the spare keys are ready at the office",
+            "Agent: Who should this email go to?",
+            f"Owner: {question}",  # the dashboard sends the current message too
+        ],
+    )
+    assert result.ok, result.summary
+    (action,) = _drafts(migrated_engine, cid)
+    assert "spare keys" in "\n".join(action.payload["body_variants"])
+    assert result.data is not None
+    assert result.data["from_earlier"] is True

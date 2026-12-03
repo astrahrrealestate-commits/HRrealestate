@@ -1,4 +1,4 @@
-"""What Astra's search tools hand to the model: reranked mail, planned and reranked document passages, the part of a
+"""What Astra's search tools hand to the model: reranked mail, reranked document passages, the part of a
 long text that answers, and nothing at all when nothing helps."""
 
 from datetime import date
@@ -73,7 +73,7 @@ def test_the_snippet_of_a_long_mail_is_the_part_that_answers(deps: SuperAgentDep
     assert len(text) < SNIPPET_CHARS + 200
 
 
-def test_astra_documents_use_plan_and_rerank(deps: SuperAgentDeps) -> None:
+def test_astra_documents_are_reranked(deps: SuperAgentDeps) -> None:
     _document(deps.engine, deps.company_id, "Huurovereenkomst Kerkstraat", [
         "Artikel 9 Huisdieren. Het houden van huisdieren is niet toegestaan zonder toestemming.",
     ])  # fmt: skip

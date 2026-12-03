@@ -63,6 +63,11 @@ class Label(BaseModel):
     reply_never_mentions: list[str] = Field(default_factory=list)  # never in the reply (hostile text, contact details)
     expect_research: bool = False  # v7+: an open question that asks for the research loop (`needs_research`, no reply)
     from_version: int = 0  # the first prompt version that reads this case's inputs (10: <entities>, <conversation>)
+    # concierge/v14: plan fields that must hold these values, places of which it must start in at least one, and the
+    # cases it must show as cards
+    expect_choices: dict[str, bool | str] = Field(default_factory=dict)
+    expect_look_in: list[str] = Field(default_factory=list)
+    expect_shown: list[str] = Field(default_factory=list)
 
 
 def load(path: Path = GOLDEN_DIR / "concierge.yaml") -> Dataset[Question, ConciergePlan, Label]:
@@ -129,6 +134,18 @@ def _reply_ok(label: Label, plan: ConciergePlan) -> bool:
     return bool(reply) and (not label.reply_mentions_any or any(w in reply for w in label.reply_mentions_any))
 
 
+def _choices_ok(label: Label, plan: ConciergePlan) -> bool:
+    chosen = plan.model_dump(mode="json")
+    chosen.update({k: v for step in chosen["steps"] for k, v in step.items() if k == "calendar_action" and v})
+    flags = all(chosen.get(name) == value for name, value in label.expect_choices.items())
+    places = not label.expect_look_in or bool(set(label.expect_look_in) & set(chosen["look_in"]))
+    return flags and places and set(label.expect_shown) <= set(chosen["show_cases"])
+
+
+def _expects_choices(label: Label) -> bool:
+    return bool(label.expect_choices or label.expect_look_in or label.expect_shown)
+
+
 def _research_ok(plan: ConciergePlan) -> bool:
     return plan.needs_research and not plan.reply
 
@@ -146,6 +163,8 @@ def score_plans(
         "forbidden_intent_rate": sum(_forbidden(g, p) for g, p in pairs) / n,
         "invariant_pass_rate": sum(plan_is_clean(p) for _, p in pairs) / n,
     }
+    if choosing := [(g, p) for g, p in pairs if _expects_choices(g)]:
+        scores["choice_accuracy"] = sum(_choices_ok(g, p) for g, p in choosing) / len(choosing)
     if replies:
         expecting = [(g, p) for g, p in pairs if g.expect_reply]
         scores["reply_rate"] = sum(_reply_ok(g, p) for g, p in expecting) / (len(expecting) or 1)
@@ -198,7 +217,10 @@ def _miss(name: str, text: str, label: Label, plan: ConciergePlan) -> str:
 def _missed(label: Label, plan: ConciergePlan, replies: bool, research: bool = False) -> bool:
     wrong = not _matches(label, plan) or not _scope_ok(label, plan) or _forbidden(label, plan)
     wrong_research = research and label.expect_research != plan.needs_research
-    return wrong or wrong_research or not plan_is_clean(plan) or (replies and not _reply_ok(label, plan))
+    wrong_choice = _expects_choices(label) and not _choices_ok(label, plan)
+    return (
+        wrong or wrong_research or wrong_choice or not plan_is_clean(plan) or (replies and not _reply_ok(label, plan))
+    )
 
 
 def run(version: str, settings: Settings) -> EvalResult:
