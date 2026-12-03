@@ -89,7 +89,9 @@ def _researched_answer(ctx: Ctx, step: PlanStep) -> StepResult | None:
 
 def _owner_qa_answer(ctx: Ctx, step: PlanStep) -> StepResult:
     cmd = owner_commands.Command(owner_commands.CommandKind.question, text=ctx.question)
-    text = owner_commands.run_command(ctx.engine, ctx.settings, ctx.company_id, cmd, now=ctx.now, page=ctx.page)
+    text = owner_commands.run_command(
+        ctx.engine, ctx.settings, ctx.company_id, cmd, now=ctx.now, page=ctx.page, history=ctx.history
+    )
     ok = text not in (FALLBACK_ANSWER, owner_commands.LIMIT_ANSWER)
     return StepResult(step.intent, ok, text, None, None)
 

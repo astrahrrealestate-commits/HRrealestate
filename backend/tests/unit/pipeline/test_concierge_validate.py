@@ -1,6 +1,6 @@
 """Concierge executor without Postgres: dispatch table, scope gate, argument checks, fail-soft, transient errors."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -253,7 +253,14 @@ def test_answer_runs_owner_qa_once_per_plan(
     calls: list[tuple[str | None, PagePrompt]] = []
 
     def fake_run(
-        _e: Engine, _s: Settings, _c: UUID, cmd: owner_commands.Command, *, now: datetime, page: PagePrompt = NO_PAGE
+        _e: Engine,
+        _s: Settings,
+        _c: UUID,
+        cmd: owner_commands.Command,
+        *,
+        now: datetime,
+        page: PagePrompt = NO_PAGE,
+        history: Sequence[str] = (),
     ) -> str:
         calls.append((cmd.text, page))
         return "Two cases are open."
@@ -271,7 +278,14 @@ def test_answer_passes_the_turn_page_to_owner_qa(
     seen: list[PagePrompt] = []
 
     def fake_run(
-        _e: Engine, _s: Settings, _c: UUID, _cmd: owner_commands.Command, *, now: datetime, page: PagePrompt = NO_PAGE
+        _e: Engine,
+        _s: Settings,
+        _c: UUID,
+        _cmd: owner_commands.Command,
+        *,
+        now: datetime,
+        page: PagePrompt = NO_PAGE,
+        history: Sequence[str] = (),
     ) -> str:
         seen.append(page)
         return "The draft looks fine."
@@ -348,7 +362,14 @@ def _no_owner_qa(monkeypatch: pytest.MonkeyPatch) -> list[str | None]:
     calls: list[str | None] = []
 
     def fake_run(
-        _e: Engine, _s: Settings, _c: UUID, cmd: owner_commands.Command, *, now: datetime, page: PagePrompt = NO_PAGE
+        _e: Engine,
+        _s: Settings,
+        _c: UUID,
+        cmd: owner_commands.Command,
+        *,
+        now: datetime,
+        page: PagePrompt = NO_PAGE,
+        history: Sequence[str] = (),
     ) -> str:
         calls.append(cmd.text)
         return "owner_qa answer"
@@ -417,3 +438,19 @@ def test_a_reply_beside_a_non_read_step_is_never_shown(
     )
     assert [r.summary for r in results] == ["Reply drafted for approval.", "owner_qa answer"]
     assert calls == ["reply to him"]
+
+
+def test_answer_hands_the_chat_so_far_to_owner_qa(
+    monkeypatch: pytest.MonkeyPatch, engine: Engine, settings: Settings
+) -> None:
+    seen: list[Sequence[str]] = []
+
+    def fake_run(*_a: object, history: Sequence[str] = (), **_k: object) -> str:
+        seen.append(history)
+        return "Jan pays 980 euro."
+
+    monkeypatch.setattr(owner_commands, "run_command", fake_run)
+    chat = ("Owner: what does Jan pay?", "Agent: Jan pays 980 euro.", "Owner: and the deposit?")
+    ctx = Ctx(engine=engine, settings=settings, company_id=COMPANY, now=NOW, question="and the deposit?", history=chat)
+    concierge_reads.answer(ctx, step(Intent.answer))
+    assert seen == [chat]

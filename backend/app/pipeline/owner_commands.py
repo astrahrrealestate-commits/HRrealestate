@@ -4,6 +4,7 @@ pause | resume | tasks | done <#ref> | snooze <#ref> <30m|4h|2d|1w> | waiting | 
 """
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
@@ -189,7 +190,13 @@ def _waiting(session: Session, company: Company) -> str:
 
 
 def _question(
-    engine: Engine, settings: Settings, company_id: UUID, question: str, now: datetime, page: PagePrompt
+    engine: Engine,
+    settings: Settings,
+    company_id: UUID,
+    question: str,
+    now: datetime,
+    page: PagePrompt,
+    history: Sequence[str] = (),
 ) -> str:
     """owner_qa over the open cases and tasks; on a dashboard page also its facts and snapshot (prompt v3)."""
     with Session(engine) as session:
@@ -208,10 +215,17 @@ def _question(
         briefs = [CaseBrief(c.id, case_label(session, c), c.state.value, c.urgency.value, c.summary) for c in cases]
         tasks = [t.title for t in work_repo.open_tasks(session, company_id, now=now)]
     prompt = owner_qa_prompt(
-        question, briefs, tasks, page_facts_text=page.facts, snapshot=page.snapshot, filters=page.filters
-    )
+        question, briefs, tasks, page_facts_text=page.facts, snapshot=page.snapshot, filters=page.filters,
+        history=history, current=question,
+    )  # fmt: skip
     try:
-        result = run_agent(engine, settings, owner_qa_spec(page), prompt, CallContext(company_id, OWNER_QA_PURPOSE))
+        result = run_agent(
+            engine,
+            settings,
+            owner_qa_spec(page, history=bool(history)),
+            prompt,
+            CallContext(company_id, OWNER_QA_PURPOSE),
+        )
     except BudgetExceededError:
         return LIMIT_ANSWER
     except AgentFailedError:
@@ -250,13 +264,20 @@ def _apply(session: Session, company: Company, cmd: Command, now: datetime) -> s
 
 
 def run_command(
-    engine: Engine, settings: Settings, company_id: UUID, cmd: Command, *, now: datetime, page: PagePrompt = NO_PAGE
+    engine: Engine,
+    settings: Settings,
+    company_id: UUID,
+    cmd: Command,
+    *,
+    now: datetime,
+    page: PagePrompt = NO_PAGE,
+    history: Sequence[str] = (),
 ) -> str:
     """Execute one owner command and return the reply text (English). `page` (dashboard turns only: the stored page
     facts and snapshot) reaches the question prompt; screening applies to the owner's own text only."""
     if cmd.kind is CommandKind.question:
         rejected = screen_question(cmd.text or "")
-        return rejected or _question(engine, settings, company_id, cmd.text or "", now, page)
+        return rejected or _question(engine, settings, company_id, cmd.text or "", now, page, history)
     with Session(engine) as session, session.begin():
         company = session.get(Company, company_id)
         if company is None:

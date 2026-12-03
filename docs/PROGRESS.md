@@ -791,3 +791,8 @@ Open:
   same intents and the booking question right; `3.5-flash-lite` got the booking question wrong. `CONCIERGE_MODEL` set to
   `google-gla:gemini-3.5-flash` in stage and prod terraform. **Not applied live**: the task definitions still need it
 - Not measured: the full golden set (a 125-case run on `3.8-flash` produced no result in 12 minutes and was stopped)
+- Chat context lost on follow-ups: the planner wrote its own answer in only about half of the cases, and every other
+  answer went to `owner_qa`, which never saw the chat. It now gets the last 6 turns (owner_qa `v6`/`v7`, an escaped
+  `<history>` block, the message being answered not repeated). Real model, two tenants, "and what does he pay?": without
+  history both tenants listed, with history only the one discussed. `show_quotes` follows as `concierge/v16`
+  (`quote_cards` builder is committed, not wired)

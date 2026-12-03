@@ -42,6 +42,12 @@ def _unchanged(output: OwnerAnswer, _loaded: LoadedPrompt) -> OwnerAnswer:
 OWNER_QA = AgentSpec(
     name="owner_qa", prompt=PromptRef(name="owner_qa", version="v5"), output_type=OwnerAnswer, finalize=_unchanged
 )
+OWNER_QA_HISTORY = AgentSpec(  # v6: v5 plus the chat so far
+    name="owner_qa", prompt=PromptRef(name="owner_qa", version="v6"), output_type=OwnerAnswer, finalize=_unchanged
+)
+OWNER_QA_PAGE_HISTORY = AgentSpec(  # v7: v4 plus the chat so far
+    name="owner_qa", prompt=PromptRef(name="owner_qa", version="v7"), output_type=OwnerAnswer, finalize=_unchanged
+)
 OWNER_QA_PAGE = AgentSpec(  # v4: page rules + match Harjot's message language
     name="owner_qa", prompt=PromptRef(name="owner_qa", version="v4"), output_type=OwnerAnswer, finalize=_unchanged
 )
@@ -57,8 +63,11 @@ _PAGE_CASE_LINES = re.compile(
 )
 
 
-def owner_qa_spec(page: PagePrompt) -> AgentSpec[OwnerAnswer]:
-    """v4 when a page is present, else v5 (v2 plus the language rule: WhatsApp/Chat and page-less turns)."""
+def owner_qa_spec(page: PagePrompt, *, history: bool = False) -> AgentSpec[OwnerAnswer]:
+    """v4 when a page is present, else v5 (v2 plus the language rule: WhatsApp/Chat and page-less turns). A turn that
+    carries the chat so far uses the same prompt plus the rule that explains `<history>` (v7, v6)."""
+    if history:
+        return OWNER_QA_PAGE_HISTORY if page.present else OWNER_QA_HISTORY
     return OWNER_QA_PAGE if page.present else OWNER_QA
 
 
@@ -70,16 +79,32 @@ def owner_qa_prompt(
     page_facts_text: str = "",
     snapshot: str = "",
     filters: str = "",
+    history: Sequence[str] = (),
+    current: str = "",
 ) -> str:
-    """Data, then the page blocks (only when non-empty), then the question. Without a page it is byte-identical to the
-    v2-era prompt."""
+    """Data, then the page blocks and the chat so far (only when non-empty), then the question. Without either it is
+    byte-identical to the v2-era prompt. `current` is the message being answered: the dashboard also sends it as the
+    last history line, where it is dropped."""
     lines = [
         f"case: {c.case_id} | {c.label} | {c.state} | {c.urgency}\n  {' '.join(c.summary.split())[:400]}" for c in cases
     ]
     tasks = [f"task: {t}" for t in open_tasks]
     data = "\n".join([*lines, *tasks]) or "no open cases or tasks"
     page = page_blocks(page_facts_text, snapshot, filters)
-    return "\n".join([data_block("data", data), *page, data_block("message", question)])
+    chat = _chat_block(history, current or question)
+    return "\n".join([data_block("data", data), *page, *chat, data_block("message", question)])
+
+
+HISTORY_LINES = 6
+HISTORY_LINE_CHARS = 600
+
+
+def _chat_block(history: Sequence[str], current: str) -> list[str]:
+    """The newest few earlier turns, each clipped; the message being answered is not an earlier turn."""
+    said = " ".join(current.split())
+    lines = [" ".join(raw.split()) for raw in history]
+    lines = [line[:HISTORY_LINE_CHARS] for line in lines if line and line.partition(":")[2].strip() != said]
+    return [data_block("history", "\n".join(lines[-HISTORY_LINES:]))] if lines else []
 
 
 def page_case_ids(page_facts_text: str) -> set[UUID]:
