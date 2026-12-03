@@ -1,7 +1,9 @@
 """One Super Agent turn has one time budget (ADR 0025).
 
 The planner, the research loop and the fallbacks used to carry their own timeouts, so a bad turn added them up to
-several minutes and a silent request outlived the load balancer (HTTP 504). The research loop and the chat fallback
+several minutes and a silent request outlived the load balancer (HTTP 504). ADR 0028 sized the budgets to the real
+model (a draft alone takes up to ~100 s) and raised every layer around them; `tests/unit/test_gateway_timeouts.py`
+fails when one drifts. The research loop and the chat fallback
 now get only what is left of the turn, and a turn runs the research loop at most once. Not under the budget: the
 planner, drafting, and a plain call's fallback models (its timeout is per model attempt).
 """
@@ -12,8 +14,8 @@ from dataclasses import dataclass, field
 
 from app.core.settings import Settings
 
-STREAM_TURN_SEC = 90.0  # `/ask/stream`: a status frame every 2 s keeps the connection open
-DIRECT_TURN_SEC = 55.0  # `/ask` sends nothing until it is done: stay under a 60 s load balancer or proxy
+STREAM_TURN_SEC = 270.0  # `/ask/stream`: a status frame every 2 s keeps the connection open
+DIRECT_TURN_SEC = 240.0  # `/ask` sends nothing until it is done: stay well under the load balancer idle timeout (400 s)
 ANSWER_MARGIN_SEC = 3.0  # cards, storage and the reply itself
 MIN_RESEARCH_SEC = 15.0  # less than this cannot both look something up and answer
 MIN_CALL_SEC = 8.0  # less than this is not worth starting one more model call

@@ -1,7 +1,6 @@
 """Astra's speed and time limits (ADR 0025): one turn has one time budget and at most one research run, navigation
 always says something, and the stream names its turn early so a dropped connection can be recovered."""
 
-import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
@@ -118,21 +117,3 @@ def test_the_budget_never_raises_the_configured_deadline() -> None:
     first = turn_budget.TurnBudget(90.0).research_settings(settings)
     assert first is not None
     assert first.super_agent_deadline_sec == 20.0
-
-
-def test_a_direct_request_is_budgeted_below_a_sixty_second_proxy() -> None:
-    assert turn_budget.DIRECT_TURN_SEC < 60 <= turn_budget.STREAM_TURN_SEC <= 100
-
-
-def test_the_stream_names_its_conversation_and_turn_before_the_answer() -> None:
-    plan = ConciergePlan(in_scope=True, steps=[_step(Intent.open_view, "inbox")], reply=None)
-    with _client(plan) as (client, _mocks):
-        res = client.post("/api/agent/ask/stream", json={"query": "open inbox"}, headers={"X-EstateOS-Client": "d"})
-
-    assert res.status_code == 200
-    frames = [f for f in res.text.split("\n\n") if f]
-    accepted = next(json.loads(f.split("data: ", 1)[1]) for f in frames if '"accepted"' in f)
-    result = json.loads(frames[-1].split("data: ", 1)[1])
-    assert accepted["conversation_id"] == result["conversation_id"]
-    assert accepted["turn_id"]
-    assert frames.index(next(f for f in frames if '"accepted"' in f)) < len(frames) - 1

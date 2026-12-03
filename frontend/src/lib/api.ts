@@ -1213,7 +1213,7 @@ function combineAbortSignals(external?: AbortSignal, timeoutMs: number = 300000)
   };
 }
 
-const ASK_TIMEOUT_MS = 300000;
+const ASK_TIMEOUT_MS = 330000;
 
 export async function askAgent(
   query: string,
@@ -1247,7 +1247,7 @@ export async function askAgent(
     },
   });
 
-  // The server budgets a turn at 90 s (ADR 0025), but drafting runs under its own timeouts: this only guards against
+  // The server budgets a turn at 270 s (ADR 0028), but drafting runs under its own timeouts: this only guards against
   // a connection that never ends.
   const combined = combineAbortSignals(signal, ASK_TIMEOUT_MS);
   let accepted: AcceptedTurn | null = null;

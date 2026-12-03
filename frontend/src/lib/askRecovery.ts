@@ -18,7 +18,7 @@ export interface RecoveryOptions {
 }
 
 export const RECOVERY_INTERVAL_MS = 3000;
-export const RECOVERY_WINDOW_MS = 90000;
+export const RECOVERY_WINDOW_MS = 300000;
 
 /** The `accepted` status frame, when this is one. */
 export function acceptedTurn(status: Record<string, unknown>): AcceptedTurn | null {

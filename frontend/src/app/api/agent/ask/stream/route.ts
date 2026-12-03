@@ -1,5 +1,8 @@
 import { NextRequest } from "next/server";
 
+// A turn is budgeted at 270 s on the server (ADR 0028); the proxy must not end it first.
+export const maxDuration = 300;
+
 const BACKEND_URL =
   process.env.BACKEND_INTERNAL_URL ||
   process.env.NEXT_PUBLIC_BACKEND_URL ||

@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     concierge_model: str = ""
     # Astra's research must answer within this. A turn's own budget (`app.api.agent.turn_budget`, ADR 0025) cuts it
     # further to what the turn has left.
-    super_agent_deadline_sec: float = 75.0
+    super_agent_deadline_sec: float = 120.0
     # Quality tier (M13, app.llm.tiers): the proposer and Astra's research loop run on this model; empty = `llm_model`.
     llm_quality_model: str = ""
     llm_quality_timeout_sec: float = 180.0

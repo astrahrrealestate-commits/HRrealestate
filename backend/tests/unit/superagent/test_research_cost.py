@@ -89,8 +89,8 @@ def test_astra_thinks_lightly_by_default_and_can_be_raised() -> None:
         assert model_settings(_settings(llm_astra_thinking="medium"), spec)["thinking"] == "medium"
 
 
-def test_research_is_bounded_well_under_two_minutes_by_default() -> None:
-    assert _settings().super_agent_deadline_sec <= 75
+def test_research_is_bounded_to_two_minutes_by_default() -> None:
+    assert _settings().super_agent_deadline_sec <= 120
 
 
 def test_the_research_rules_say_to_look_in_one_place_first() -> None:

@@ -94,7 +94,7 @@ module "iam" {
 module "alb" {
   source = "../../modules/alb"
   # Non-streaming calls that run long. Astra asks stream (/api/agent/ask/stream sends a status event every 2 s).
-  idle_timeout = 150
+  idle_timeout = 400
 
   project_name          = var.project_name
   environment           = "stage"
@@ -162,7 +162,7 @@ module "ecs" {
     { name = "GOOGLE_GENAI_API_VERSION", value = "v1beta" },
     { name = "LLM_TIMEOUT_SEC", value = "30" },
     # Astra stops looking things up at 60% of this and answers from what it found; one turn is capped in code (ADR 0025).
-    { name = "SUPER_AGENT_DEADLINE_SEC", value = "75" },
+    { name = "SUPER_AGENT_DEADLINE_SEC", value = "120" },
     # Tried in order when the primary errors or sends no first token within LLM_FIRST_TOKEN_TIMEOUT_SEC (30 s);
     # they think at most LLM_FALLBACK_THINKING (low). Gemini keys only: the API refuses any other provider in prod.
     { name = "LLM_FALLBACK_MODELS", value = "google-gla:gemini-3.5-flash,google-gla:gemini-3.5-flash-lite" },

@@ -835,3 +835,12 @@ Open:
   an email to X that ..." and Astra asks again what the mail should say
 - Planner golden set v17 on gemini-3.5-flash: choice accuracy 1.00, intent sequence 0.82, 26 misses (v15 on 3.8-flash:
   22); the two v16 quote cases miss on this model
+
+
+### 2026-12-03 No gateway timeouts ([ADR 0028](adr/0028-no-gateway-timeouts.md))
+- Done in code: turn budgets 240 s direct and 270 s streamed; research run 120 s; Vercel stream proxy `maxDuration`
+  300 s; browser limit 330 s and recovery window 300 s; ALB `idle_timeout` 400 s (module default, prod, stage);
+  uvicorn keep-alive 420 s; `tests/unit/test_gateway_timeouts.py` fails when a layer drifts
+- Open: `terraform apply` for prod and stage (ALB and the task definition's `SUPER_AGENT_DEADLINE_SEC`) is not done; the
+  draft writer is outside the budget (47 to 90 s); confirm the Vercel plan allows `maxDuration` 300
+\n

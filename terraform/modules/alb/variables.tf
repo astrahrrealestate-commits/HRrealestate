@@ -78,7 +78,7 @@ variable "tags" {
 }
 
 variable "idle_timeout" {
-  description = "Seconds a connection may sit idle. A Super Agent turn is budgeted at 90 s streamed and 55 s direct (ADR 0025), so this stays above both."
+  description = "Seconds a connection may sit idle (an ALB accepts up to 4000). A Super Agent turn is budgeted at 240 s direct and 270 s streamed (ADR 0028), so this stays well above both. The server keeps idle connections longer (uvicorn --timeout-keep-alive)."
   type        = number
-  default     = 60
+  default     = 400
 }
