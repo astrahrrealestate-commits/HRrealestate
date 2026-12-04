@@ -19,6 +19,9 @@ export const ADMIN_PATH = "/admin";
 
 const SECTION_ROUTES: ReadonlyArray<readonly [string, SectionKey]> = [
   ["/inbox", "inbox"],
+  ["/sent", "inbox"],
+  ["/drafts", "inbox"],
+  ["/spam", "inbox"],
   ["/chats", "inbox"],
   ["/properties", "properties"],
   ["/tenants", "tenants"],
