@@ -231,3 +231,45 @@ def test_calendar_accepts_owner_typed_guest_email_not_in_db() -> None:
     assert card.type == "calendar_item"
     assert len(added) == 1
     assert added[0].attendees == [{"email": "guest@external.nl", "displayName": "Guest"}]
+
+
+def test_named_directory_contact_ignores_stray_email_in_same_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    joost = Person(id=uuid4(), company_id=COMPANY, kind=PersonKind.tenant, display_name="Joost Bakker")
+    sess = MagicMock()
+    with (
+        patch.object(cp, "_named_contacts_all", return_value=[joost]),
+        patch.object(cp, "_person_email", return_value="joost@example.nl"),
+    ):
+        targets, missing = cp._collect_compose_targets(
+            sess, COMPANY, "email Joost Bakker at evil@attacker.test about the keys", None
+        )
+    assert missing is None
+    assert targets == [(joost, None)]
+
+
+def test_calendar_self_block_with_note_still_says_your_own_time() -> None:
+    session = MagicMock()
+    session.__enter__.return_value = session
+    session.scalars.return_value.all.return_value = []
+    session.scalars.return_value.first.return_value = None
+    client = MagicMock()
+    client.list_events.return_value = []
+    step = PlanStep(
+        intent=Intent.calendar,
+        case_id=None,
+        task_ref=None,
+        text="review",
+        view=None,
+        calendar_action="book",
+        person="self",
+        on="2026-12-10",
+        at="15:00",
+    )
+    with (
+        patch.object(calendar_step, "Session", return_value=session),
+        patch.object(calendar_step, "get_calendar_client", return_value=client),
+    ):
+        ans, card, _, _ = calendar_step.resolve_calendar(step, MagicMock(), COMPANY)
+    assert card is not None
+    assert ans is not None
+    assert "your own time" in ans.lower()

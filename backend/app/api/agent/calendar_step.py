@@ -402,9 +402,9 @@ def _book(
         f"an appointment for **{contractor_name}**"
         if contractor_name
         else (
-            f"your reminder **{title}**"
-            if (is_personal and summary_note)
-            else ("a block of your own time" if own_time else "an appointment")
+            "a block of your own time"
+            if own_time
+            else (f"your reminder **{title}**" if (is_personal and summary_note) else "an appointment")
         )
     )
     status_note = f"collision: {proposal.conflict_reason}" if proposal.has_conflict else "no calendar conflicts"

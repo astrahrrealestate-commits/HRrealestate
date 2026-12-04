@@ -272,7 +272,7 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
     with Session(ctx.engine) as session:
         message_id = _latest_inbound(session, ctx, step.case_id)
         cc_addrs, bcc_addrs, _, copy_issue, copy_opts = _resolve_copy_details(
-            session, ctx.company_id, ctx.question or ""
+            session, ctx.company_id, ctx.question or "", only_known_emails=True
         )
         if copy_issue and not _SKIP_COPY_RE.search(ctx.question or ""):
             return _ask(step, copy_issue, clarify_options=copy_opts)
@@ -1084,7 +1084,7 @@ def _collect_compose_targets(
         if addr.lower() not in seen_addrs:
             seen_addrs.add(addr.lower())
             targets.append((p, None))
-    for addr in typed_emails:
+    for addr in typed_emails if (not people or len(typed_emails) >= 2) else ():
         if addr.lower() not in seen_addrs:
             seen_addrs.add(addr.lower())
             targets.append((None, addr))
