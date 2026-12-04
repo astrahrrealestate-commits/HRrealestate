@@ -12,6 +12,7 @@ import {
 } from "@/lib/api";
 import { formatClock } from "@/lib/clock";
 import { createGate } from "@/lib/singleFlight";
+import { INITIAL_LIVE_STATUS, reduceLiveStatus, type LiveAgentStatus } from "@/lib/askStatus";
 import type { AnswerSource } from "@/lib/sources";
 
 export interface AssistantAction {
@@ -91,6 +92,7 @@ interface SuperAgentContextType {
   isTyping: boolean;
   liveStage: string;
   liveSteps: string[];
+  liveStatus: LiveAgentStatus;
   sendQuery: (queryText: string, pageContextLabel: string) => Promise<boolean>;
 }
 
@@ -140,6 +142,7 @@ export function SuperAgentProvider({ children }: { children: React.ReactNode }) 
   const [isTyping, setIsTyping] = useState<boolean>(false);
   const [liveStage, setLiveStage] = useState<string>("thinking");
   const [liveSteps, setLiveSteps] = useState<string[]>([]);
+  const [liveStatus, setLiveStatus] = useState<LiveAgentStatus>(INITIAL_LIVE_STATUS);
   const isInitialized = useRef<boolean>(false);
 
   const sendGateRef = useRef(createGate());
@@ -186,6 +189,7 @@ export function SuperAgentProvider({ children }: { children: React.ReactNode }) 
     setIsTyping(false);
     setLiveStage("thinking");
     setLiveSteps([]);
+    setLiveStatus(INITIAL_LIVE_STATUS);
     sendGateRef.current.leave();
   }, []);
 
@@ -312,9 +316,10 @@ export function SuperAgentProvider({ children }: { children: React.ReactNode }) 
       setMessages(updatedMessages);
       setLiveStage("thinking");
       setLiveSteps([]);
+      setLiveStatus({ label: "Analyzing request...", etaSeconds: null, updatedAtMs: null });
       setIsTyping(true);
 
-      const recentHistory = updatedMessages
+      const recentHistory = messagesRef.current
         .slice(-6)
         .map((m) => `${m.sender === "user" ? "Owner" : "Agent"}: ${m.text}`);
 
@@ -326,9 +331,10 @@ export function SuperAgentProvider({ children }: { children: React.ReactNode }) 
           currentConvIdRef.current,
           (status) => {
             if (controller.signal.aborted || chatEpochRef.current !== epoch) return;
-            if (status.stage && status.stage !== "step") {
+            if (status.stage && status.stage !== "step" && status.stage !== "heartbeat") {
               setLiveStage(status.stage);
             }
+            setLiveStatus((prev) => reduceLiveStatus(prev, status));
             if (status.step) {
               setLiveSteps((prev) => (prev.includes(status.step!) ? prev : [...prev, status.step!]));
             }
@@ -404,6 +410,7 @@ export function SuperAgentProvider({ children }: { children: React.ReactNode }) 
         if (activeAbortRef.current === controller) {
           activeAbortRef.current = null;
           setIsTyping(false);
+          setLiveStatus(INITIAL_LIVE_STATUS);
           sendGateRef.current.leave();
         }
       }
@@ -523,6 +530,7 @@ export function SuperAgentProvider({ children }: { children: React.ReactNode }) 
         isTyping,
         liveStage,
         liveSteps,
+        liveStatus,
         sendQuery,
       }}
     >
@@ -568,6 +576,7 @@ export function useSuperAgent() {
       isTyping: false,
       liveStage: "thinking",
       liveSteps: [],
+      liveStatus: INITIAL_LIVE_STATUS,
       sendQuery: async () => false,
     };
   }

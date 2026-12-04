@@ -19,6 +19,7 @@ import { RECENT_AUTONOMOUS_LOGS } from "@/data/mockData";
 import { StalledItem } from "@/components/today/UnresponsiveRadarCard";
 import { getContactDisplayName, getSnippet, getUnifiedThreadId } from "@/lib/selectors";
 import { acceptedTurn, recoverAnswer, type AcceptedTurn } from "./askRecovery";
+import type { AskStatusPayload } from "./askStatus";
 
 
 // ---------------------------------------------------------------------------
@@ -1271,7 +1272,7 @@ export async function askAgent(
   context?: string,
   history?: string[],
   conversationId?: string | null,
-  onStatus?: (status: { stage?: string; step?: string }) => void,
+  onStatus?: (status: AskStatusPayload) => void,
   pageItem?: AskAgentPageItem | null,
   signal?: AbortSignal
 ): Promise<AskAgentResponse> {
@@ -1346,10 +1347,10 @@ export async function askAgent(
           if (!dataLine) continue;
           if (eventType === "status") {
             try {
-              const status = JSON.parse(dataLine) as Record<string, string>;
+              const status = JSON.parse(dataLine) as Record<string, unknown>;
               const named = acceptedTurn(status);
               if (named) accepted = named;
-              else onStatus?.(status);
+              else onStatus?.(status as AskStatusPayload);
             } catch {
               // ignore malformed heartbeat
             }
