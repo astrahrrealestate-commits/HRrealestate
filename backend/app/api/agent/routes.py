@@ -193,7 +193,7 @@ def _conversation_history(
     exchanges = read_turns.earlier_exchanges(session, company_id, conversation_id, before, MAX_HISTORY_TURNS)
     valid = [
         item
-        for item in (exchanges if isinstance(exchanges, Sequence) and not isinstance(exchanges, (str, bytes)) else ())
+        for item in (exchanges if isinstance(exchanges, (list, tuple)) else ())
         if isinstance(item, tuple) and len(item) == 3 and isinstance(item[0], str) and isinstance(item[2], TurnStatus)
     ]
     db_lines = history_lines(valid)
