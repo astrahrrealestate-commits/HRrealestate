@@ -8,7 +8,8 @@ steps: slow reads together, a step that uses an earlier one after it. A handler 
 step, except transient infrastructure errors, which propagate so the calling DBOS step retries.
 """
 
-from collections.abc import Collection, Sequence
+import contextlib
+from collections.abc import Callable, Collection, Sequence
 from datetime import datetime
 from uuid import UUID
 
@@ -180,7 +181,14 @@ def validate_plan(
     return [s for s in plan.steps[:MAX_STEPS] if check_step(session, company_id, s, known_cases) is None]
 
 
+def _emit_step_event(ctx: Ctx, kind: str, step: PlanStep) -> None:
+    if ctx.on_step is not None:
+        with contextlib.suppress(Exception):
+            ctx.on_step(f"{kind}:{step.intent.value}")
+
+
 def _run_step(ctx: Ctx, step: PlanStep) -> StepResult:
+    _emit_step_event(ctx, "start", step)
     try:
         with Session(ctx.engine) as session:
             problem = check_step(session, ctx.company_id, step, ctx.known_cases)
@@ -196,6 +204,8 @@ def _run_step(ctx: Ctx, step: PlanStep) -> StepResult:
             "concierge.step_failed", company_id=str(ctx.company_id), intent=step.intent.value, error=type(exc).__name__
         )
         return failed(step, STEP_FAILED)
+    finally:
+        _emit_step_event(ctx, "done", step)
 
 
 def run_plan(
@@ -211,6 +221,7 @@ def run_plan(
     turn_id: UUID | None = None,
     timer: TurnTimer | None = None,
     research: Researcher | None = None,
+    on_step: Callable[[str], None] | None = None,
     history: Sequence[str] = (),
 ) -> list[StepResult]:
     """`brief_cases` are the case ids of the planner's brief; with the page's case ids they are the only ones a step
@@ -227,7 +238,7 @@ def run_plan(
         engine=engine, settings=settings, company_id=company_id, now=now, question=question, page=page,
         known_cases=known_case_ids(brief_cases, page), turn_id=turn_id,
         reply=plan.reply if reply_allowed(plan) else None, timer=timer or TurnTimer(),
-        needs_research=plan.needs_research and reply_allowed(plan), research=research, history=tuple(history),
-        plan=plan,
+        needs_research=plan.needs_research and reply_allowed(plan), research=research, on_step=on_step,
+        history=tuple(history), plan=plan,
     )  # fmt: skip
     return concierge_chain.run(ctx, plan.steps[:MAX_STEPS], _run_step)

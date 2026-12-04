@@ -374,7 +374,8 @@ def test_executor_enforces_postgres_read_only_and_timeout():
     assert "set_config('app.company_id'" in executed_sqls[0]
     assert "SET LOCAL TRANSACTION READ ONLY" in executed_sqls[1]
     assert "SET LOCAL statement_timeout = '4000'" in executed_sqls[2]
-    assert "v_unit_profitability" in executed_sqls[3]
+    assert "SET LOCAL ROLE estateos_readonly" in executed_sqls[3]
+    assert "v_unit_profitability" in executed_sqls[4]
 
 
 def test_sanitize_rows_formats_financial_labels_and_hides_ids():

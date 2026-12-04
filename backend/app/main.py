@@ -26,6 +26,7 @@ from app.core.settings import Settings, get_settings
 from app.core.startup import assert_production_safe
 from app.core.telemetry import init_telemetry
 from app.db.session import make_engine
+from app.llm.runtime import instrument_agents
 from app.storage.ports import ObjectStorage
 from app.translation.ct2 import Ct2Translator
 from app.translation.ports import Translator
@@ -68,6 +69,7 @@ def create_app(
     configure_logging(settings.env)
 
     init_telemetry(settings)  # before routes are built: Sentry patches FastAPI request handlers at init
+    instrument_agents(settings)  # LLM spans → Langfuse for API-hosted Super Agent runs
 
     owns_engine = engine is None
 

@@ -47,11 +47,12 @@ def execute_readonly_query(
                 {"cid": str(company_id)},
             )
 
-            # 2. Enforce DB-level read-only transaction and statement timeout on PostgreSQL
+            # 2. Enforce DB-level read-only transaction, timeout, and unprivileged role on PostgreSQL
             dialect_name = getattr(getattr(engine, "dialect", None), "name", None)
             if dialect_name == "postgresql":
                 session.execute(text("SET LOCAL TRANSACTION READ ONLY;"))
                 session.execute(text("SET LOCAL statement_timeout = '4000';"))
+                session.execute(text("SET LOCAL ROLE estateos_readonly;"))
 
             # 3. Execute the pre-validated query
             cursor = session.execute(text(wrapped_sql))

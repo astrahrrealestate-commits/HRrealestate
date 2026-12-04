@@ -26,8 +26,10 @@ MAX_HISTORY_TURNS = 12
 MAX_OWNER_CHARS = 1200
 MAX_ANSWER_CHARS = 1200
 PROMPT_REF = CONCIERGE.prompt.key
-EMPTY_PLAN = "I am not sure what to do with that. Try rephrasing it, or send `help` for the commands."
-APOLOGY = "Sorry, something went wrong with that message. Please try again in a moment."
+EMPTY_PLAN = (
+    "I'm not quite sure how to help with that yet — try rephrasing it slightly, or send `help` to see quick commands."
+)
+APOLOGY = "Sorry, something slipped while handling that message. Please try again in a moment."
 
 
 class Fallback(StrEnum):

@@ -266,7 +266,7 @@ def propose_sql(
         return None
     user_prompt = f"User Question: {question}"
     if history:
-        recent_turns = "\n".join(history[-4:])
+        recent_turns = "\n".join(history[-8:])
         user_prompt = f"Recent Chat Context:\n{recent_turns}\n\n{user_prompt}"
 
     if _AGGREGATE_HINT_RE.search(question):

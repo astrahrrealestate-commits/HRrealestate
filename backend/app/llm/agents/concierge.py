@@ -15,9 +15,11 @@ from app.llm.render import data_block
 # rules, v9 the Astra persona, no placeholder `calendar` steps, database-vs-document routing and directory lookups,
 # v14 the plan's choices (where to look, how deep, what to show, draft and calendar flags) that replaced code's keyword
 # checks; v15 steps that build on each other, names on case steps, calendar search and moves (ADR 0027); v16
-# `show_quotes`; v17 a weekday that is today but already past means next week; earlier versions stay published and
-# loadable (evals: version=vN).
-PROMPT_VERSION = "v17"
+# `show_quotes`; v17 a weekday that is today but already past means next week; v18 clarify-first on bare/ambiguous
+# actions, explicit IBAN/unknown-external-email out-of-scope, stricter grounding; v19 explicit draft_change topics
+# and clean suggestion strings; v20 warm conversational colleague voice; earlier versions stay published and loadable
+# (evals: version=vN).
+PROMPT_VERSION = "v20"
 NAMED_BLOCKS = int(PROMPT_VERSION.removeprefix("v")) >= 10  # v10+ reads <entities> and <conversation>
 MAX_HISTORY = 24  # lines: `owner:` and `assistant:` for each of 12 turns
 MAX_HISTORY_LINE = 1220  # an `owner: ` prefix plus 1,200 characters
