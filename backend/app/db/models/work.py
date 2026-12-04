@@ -2,10 +2,11 @@
 
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import CheckConstraint, ForeignKey, Index, String, Text, false, text
+from sqlalchemy import CheckConstraint, ForeignKey, Index, Numeric, String, Text, false, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.settings import EMBEDDING_DIMENSIONS
@@ -43,6 +44,9 @@ class TaskRow(Base, CompanyScoped):
     snoozed_until: Mapped[datetime | None]
     done_at: Mapped[datetime | None]
     source: Mapped[str] = mapped_column(String(32))  # approval | reminder | escalation | owner
+    recurrence: Mapped[str] = mapped_column(String(16), default="none", server_default="none")
+    amount_eur: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    category: Mapped[str] = mapped_column(String(32), default="general", server_default="general")
 
 
 class WaitRow(Base, CompanyScoped):

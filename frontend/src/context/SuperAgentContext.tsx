@@ -206,7 +206,6 @@ export function SuperAgentProvider({ children }: { children: React.ReactNode }) 
     setCurrentConversationId(null);
     setConversationTitle("New Chat");
     setMessages([DEFAULT_INITIAL_MESSAGE]);
-    setIsHistoryOpen(false);
   }, [abortActiveTurn, setCurrentConversationId]);
 
   const selectConversation = useCallback(
@@ -250,7 +249,6 @@ export function SuperAgentProvider({ children }: { children: React.ReactNode }) 
       } finally {
         if (chatEpochRef.current === loadEpoch) {
           setIsLoadingConversation(false);
-          setIsHistoryOpen(false);
         }
       }
     },

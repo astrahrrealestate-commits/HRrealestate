@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { TopCommandBar } from "@/components/layout/TopCommandBar";
 import { MobileTabBar } from "@/components/layout/MobileTabBar";
 import { Button } from "@/components/ui/Button";
-import { Search, ShieldCheck, Trash2, UserPlus } from "lucide-react";
+import { Search, ShieldCheck, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/context/AuthContext";
 import { ProfileBuilder } from "@/components/admin/ProfileBuilder";
@@ -94,7 +94,7 @@ function AdminContent() {
         <TopCommandBar pageTitle="Team & access" hideSearch={true} />
 
         <div className="flex-1 flex flex-row overflow-hidden min-h-0 w-full relative">
-          <div className="flex-1 m-0 md:mr-[10px] md:mb-[10px] bg-white md:rounded-[14px] border border-[#27272a] shadow-[0_2px_8px_rgba(0,0,0,0.2)] flex flex-col overflow-hidden relative">
+          <div className="flex-1 m-0 md:mr-[10px] md:mb-[10px] bg-[var(--pane)] md:rounded-[14px] border border-[#162B45] shadow-[0_2px_8px_rgba(0,0,0,0.2)] flex flex-col overflow-hidden relative transition-colors">
             <main className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 lg:p-8 space-y-6 max-w-6xl w-full mx-auto pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-12">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--line)] pb-5">
                 <div>
@@ -107,16 +107,6 @@ function AdminContent() {
                       : t("admin.subtitle", "Choose who can sign in and which sections each person sees.")}
                   </p>
                 </div>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => setBuilder({ open: true, profile: null })}
-                  disabled={!profiles}
-                  className="text-xs gap-1.5"
-                >
-                  <UserPlus className="w-3.5 h-3.5" />
-                  <span>{t("admin.add_profile", "New profile")}</span>
-                </Button>
               </div>
 
               <div className="relative sm:w-72">

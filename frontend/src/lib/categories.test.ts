@@ -1,14 +1,22 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { CategoryDeskData, CategorySummaryItem } from "@/lib/api";
+import type { CategoryDeskData, CategorySummaryItem, DashboardReminder, RentLedgerItem } from "@/lib/api";
 import {
   extractPeriodYears,
   formatPeriodLabel,
+  normalizeCategoryTab,
   pickInitialCategory,
-  tabDisplay, fallbackCategorySummaries } from "@/lib/categories";
+  tabDisplay,
+  fallbackCategorySummaries,
+} from "@/lib/categories";
 import { CategoryTabs } from "@/components/today/CategoryTabs";
 import { CategoryDeskView } from "@/components/today/CategoryDesk";
+import { RemindersCard } from "@/components/today/RemindersCard";
+import { BrixxAttentionCard } from "@/components/today/BrixxAttentionCard";
+import { CalendarApprovalsCard } from "@/components/today/CalendarApprovalsCard";
+import { UpcomingBillingsCard } from "@/components/today/UpcomingBillingsCard";
+import { EmergencyStrip } from "@/components/today/EmergencyStrip";
 import { DraftCommitments } from "@/components/inbox/DraftCommitments";
 import { UnresponsiveRadarCard } from "@/components/today/UnresponsiveRadarCard";
 import { Composer } from "@/components/inbox/Composer";
@@ -24,8 +32,10 @@ const SUMMARIES: CategorySummaryItem[] = [
 ];
 
 describe("Today Category Desk", () => {
-  it("selects the category with the most urgent actions on first load", () => {
+  it("selects the category with the most urgent actions and normalizes legacy 'all'", () => {
     expect(pickInitialCategory(SUMMARIES)).toBe("finance");
+    expect(normalizeCategoryTab("all", SUMMARIES)).toBe("finance");
+    expect(normalizeCategoryTab("maintenance", SUMMARIES)).toBe("maintenance");
   });
 
   it("keeps an empty category's tab without a count", () => {
@@ -33,11 +43,15 @@ describe("Today Category Desk", () => {
     expect(tabDisplay(SUMMARIES[0])).toEqual({ label: "Maintenance", count: 4, hasUrgent: true });
 
     const html = renderToStaticMarkup(
-      React.createElement(CategoryTabs, {
-        summaries: SUMMARIES,
-        activeCategory: "finance",
-        onSelect: () => {},
-      })
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(CategoryTabs, {
+          summaries: SUMMARIES,
+          activeCategory: "finance",
+          onSelect: () => {},
+        })
+      )
     );
     expect(html).toContain('data-category="business"');
     expect(html).not.toContain(">Business</span><span");
@@ -79,13 +93,17 @@ describe("Today Category Desk", () => {
     };
 
     const html = renderToStaticMarkup(
-      React.createElement(CategoryDeskView, {
-        summaries: SUMMARIES,
-        activeCategory: "finance",
-        desk,
-        onSelectCategory: () => {},
-        onAskAstra: () => {},
-      })
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(CategoryDeskView, {
+          summaries: SUMMARIES,
+          activeCategory: "finance",
+          desk,
+          onSelectCategory: () => {},
+          onAskAstra: () => {},
+        })
+      )
     );
 
     const firstIdx = html.indexOf("Counter Bouwbedrijf X quote");
@@ -98,7 +116,7 @@ describe("Today Category Desk", () => {
     expect(html).toContain("Ask Astra");
   });
 
-  it("renders All tab (BRIXX & Calendar only), urgency filters, and Waiting split sections", () => {
+  it("renders urgency filters and Waiting split sections without BRIXX tab", () => {
     const desk: CategoryDeskData = {
       brief: "1 reply ready to approve.",
       actions: [
@@ -166,20 +184,22 @@ describe("Today Category Desk", () => {
     };
 
     const html = renderToStaticMarkup(
-      React.createElement(CategoryDeskView, {
-        summaries: SUMMARIES,
-        activeCategory: "finance",
-        desk,
-        urgencyFilter: "all",
-        onSelectUrgency: () => {},
-        onSelectCategory: () => {},
-        onAskAstra: () => {},
-        onChaseFollowup: () => {},
-        allContent: React.createElement("div", null, "BRIXX & Calendar Only"),
-        allCount: 3,
-      })
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(CategoryDeskView, {
+          summaries: SUMMARIES,
+          activeCategory: "finance",
+          desk,
+          urgencyFilter: "all",
+          onSelectUrgency: () => {},
+          onSelectCategory: () => {},
+          onAskAstra: () => {},
+          onChaseFollowup: () => {},
+        })
+      )
     );
-    expect(html).toContain('data-category="all"');
+    expect(html).not.toContain('data-category="all"');
     expect(html).toContain("Emergency");
     expect(html).toContain("Urgent");
     expect(html).toContain("Commitments &amp; Chasing Radar");
@@ -189,19 +209,6 @@ describe("Today Category Desk", () => {
     expect(html).toContain("Draft chaser");
     expect(html).toContain("Send signed contract");
     expect(html).toContain("Contractor to send quote Friday");
-
-    const allHtml = renderToStaticMarkup(
-      React.createElement(CategoryDeskView, {
-        summaries: SUMMARIES,
-        activeCategory: "all",
-        desk,
-        onSelectCategory: () => {},
-        allContent: React.createElement("div", null, "BRIXX & Calendar Only"),
-        allCount: 3,
-      })
-    );
-    expect(allHtml).toContain("BRIXX &amp; Calendar Only");
-    expect(allHtml).not.toContain("Jansen Gerechtsdeurwaarders");
   });
 
   it("renders period selector, total radar counts, and period formatting helpers", () => {
@@ -235,17 +242,21 @@ describe("Today Category Desk", () => {
       waiting_for_other_total: 0,
     };
     const html = renderToStaticMarkup(
-      React.createElement(CategoryDeskView, {
-        summaries: SUMMARIES,
-        activeCategory: "maintenance",
-        desk,
-        periodFilter: "all",
-        onSelectPeriod: () => {},
-        onSelectSort: () => {},
-        onSelectUrgency: () => {},
-        onLoadMoreRadar: () => {},
-        onSelectCategory: () => {},
-      })
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(CategoryDeskView, {
+          summaries: SUMMARIES,
+          activeCategory: "maintenance",
+          desk,
+          periodFilter: "all",
+          onSelectPeriod: () => {},
+          onSelectSort: () => {},
+          onSelectUrgency: () => {},
+          onLoadMoreRadar: () => {},
+          onSelectCategory: () => {},
+        })
+      )
     );
     expect(html).toContain("Urgent + Latest");
     expect(html).toContain("Emergency");
@@ -255,6 +266,118 @@ describe("Today Category Desk", () => {
     expect(html).toContain("Year 2026");
     expect(html).toContain("1 of 4");
     expect(html).toContain("Load more commitments &amp; waits");
+  });
+
+  it("renders RemindersCard (monthly AWS/Gemini bills), BRIXX, Calendar, UpcomingRent, and EmergencyStrip", () => {
+    const reminders: DashboardReminder[] = [
+      {
+        id: "rem-1",
+        title: "Pay AWS bill",
+        due_date: "2026-12-05",
+        amount_eur: 142.5,
+        recurrence: "monthly",
+        category: "bill",
+        priority: "p2",
+        overdue: false,
+        due_today: true,
+      },
+    ];
+    const remHtml = renderToStaticMarkup(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(RemindersCard, {
+          items: reminders,
+          known: true,
+          onAdd: async () => null,
+          onComplete: async () => null,
+          onSnooze: async () => true,
+          onDelete: async () => true,
+        })
+      )
+    );
+    expect(remHtml).toContain("Reminders &amp; Monthly Bills");
+    expect(remHtml).toContain("Pay AWS bill");
+    expect(remHtml).toContain("Monthly");
+    expect(remHtml).toContain("1 due");
+
+    const brixxHtml = renderToStaticMarkup(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(BrixxAttentionCard, {
+          items: [
+            {
+              id: "t-1",
+              kind: "ticket",
+              title: "Boiler leak",
+              detail: "BRIXX #12",
+              unitLabel: "Singel 1",
+              partyName: "Jan",
+              urgent: true,
+              ageDays: 3,
+              href: "/maintenance",
+              source: "brixx",
+            },
+          ],
+          total: 1,
+          urgentTotal: 1,
+          onlyUrgent: false,
+        })
+      )
+    );
+    expect(brixxHtml).toContain("Maintenance tickets");
+    expect(brixxHtml).toContain("Boiler leak");
+
+    const billingItem: RentLedgerItem = {
+      id: "b-1",
+      invoiceNumber: "INV-2026-1201",
+      tenantId: "ten-1",
+      tenantName: "Bram Jansen",
+      unitId: "u-1",
+      unitLabel: "Herengracht 4-A",
+      leaseId: "l-1",
+      billingMonth: "2026-12",
+      contractRentEur: 1850,
+      amountPaidEur: 0,
+      dueDate: "01-12-2026",
+      status: "pending",
+      overdueDays: 0,
+      paymentMethod: "SEPA Direct Debit",
+    };
+    const upcomingHtml = renderToStaticMarkup(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(UpcomingBillingsCard, {
+          items: [billingItem],
+          totalEur: 1850,
+          totalCount: 1,
+          known: true,
+          dataAvailable: true,
+        })
+      )
+    );
+    expect(upcomingHtml).toContain("Upcoming Rent Due");
+    expect(upcomingHtml).toContain("Bram Jansen");
+
+    const calHtml = renderToStaticMarkup(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(CalendarApprovalsCard, { initialEvents: [] })
+      )
+    );
+    expect(calHtml).toContain("All visits approved and synced");
+
+    const stripHtml = renderToStaticMarkup(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(EmergencyStrip, { emergencyCount: 1, href: "/maintenance" })
+      )
+    );
+    expect(stripHtml).toContain('data-testid="emergency-strip"');
   });
 });
 
@@ -315,13 +438,17 @@ describe("Unresponsive radar offline behavior", () => {
 describe("category desk load failure", () => {
   it("says it could not load instead of claiming nothing is waiting", () => {
     const html = renderToStaticMarkup(
-      React.createElement(CategoryDeskView, {
-        summaries: fallbackCategorySummaries(),
-        activeCategory: "finance",
-        desk: null,
-        failed: true,
-        onSelectCategory: () => {},
-      })
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(CategoryDeskView, {
+          summaries: fallbackCategorySummaries(),
+          activeCategory: "finance",
+          desk: null,
+          failed: true,
+          onSelectCategory: () => {},
+        })
+      )
     );
     expect(html).toContain("Could not load");
     expect(html).not.toContain("Nothing waiting");

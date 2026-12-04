@@ -19,6 +19,7 @@ interface InboxThreadListProps {
   onSelectThread: (threadId: string) => void;
   onDone?: (threadId: string) => void;
   onSnooze?: (threadId: string) => void;
+  onMarkUnread?: (threadId: string) => void;
   className?: string;
   /** When true, pin urgent threads to their own top section regardless of date. */
   groupByUrgency?: boolean;
@@ -55,6 +56,7 @@ export function InboxThreadList({
   onSelectThread,
   onDone,
   onSnooze,
+  onMarkUnread,
   className,
   hasMore = false,
   isLoadingMore = false,
@@ -187,6 +189,7 @@ export function InboxThreadList({
                 lastAt: t.receivedAt,
                 urgent: isUrgent(t),
                 count: t.messages?.length || 1,
+                hasAttachment: Boolean(t.attachments?.length || t.messages?.some((m) => m.attachments?.length)),
                 isRead: t.isRead,
                 roleLabel: t.recipientRoleDetail,
                 category: t.category,
@@ -203,6 +206,7 @@ export function InboxThreadList({
                   onSelect={() => onSelectThread(t.id)}
                   onDone={onDone ? () => onDone(t.id) : undefined}
                   onSnooze={onSnooze ? () => onSnooze(t.id) : undefined}
+                  onMarkUnread={onMarkUnread ? () => onMarkUnread(t.id) : undefined}
                 />
               );
             })}

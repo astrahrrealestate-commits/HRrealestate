@@ -14,7 +14,14 @@ export interface Translations {
 
 export const DICTIONARY: Translations = {
   ...ALL_DICTIONARY,
-  // Navigation & Workspace
+  // Navigation & Workspace (extras synced from commonTranslations)
+  "nav.emails": { en: "Emails", nl: "E-mails" },
+  "nav.inbox": { en: "Inbox", nl: "Postvak IN" },
+  "nav.sent": { en: "Sent", nl: "Verzonden" },
+  "nav.drafts": { en: "Drafts", nl: "Concepten" },
+  "nav.spam": { en: "Spam", nl: "Spam" },
+  "nav.chats": { en: "WhatsApp", nl: "WhatsApp" },
+  "nav.properties_management": { en: "Properties & Management", nl: "Panden & Beheer" },
   "nav.workspace": { en: "WORKSPACE", nl: "WERKPLEK" },
   "nav.dashboard": { en: "Dashboard", nl: "Overzicht" },
   "nav.today_badge": { en: "Today", nl: "Vandaag" },
@@ -305,8 +312,12 @@ export const DICTIONARY: Translations = {
     nl: "Ik beheer uw wachtrij, portfolio en financiën. Vraag me om een item toe te lichten, een document te zoeken, huurachterstanden te controleren of te bepalen wat als eerste moet gebeuren.",
   },
   "agent.ask_placeholder": {
-    en: "Ask Astra across portfolio, maintenance, arrears...",
-    nl: "Vraag Astra over portfolio, onderhoud, achterstanden...",
+    en: "Ask Astra",
+    nl: "Vraag Astra",
+  },
+  "agent.ai_disclaimer": {
+    en: "Astra is AI and can make mistakes",
+    nl: "Astra is AI en kan fouten maken",
   },
   "agent.listening_en": { en: "Listening (English)...", nl: "Luisteren (Engels)..." },
   "agent.listening_nl": { en: "Listening (Dutch)...", nl: "Luisteren (Nederlands)..." },

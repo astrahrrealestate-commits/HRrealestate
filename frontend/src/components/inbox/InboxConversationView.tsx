@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/Button";
 import { UrgentLabel } from "@/components/ui/UrgentLabel";
 import { formatCategoryLabel } from "@/components/ui/ThreadRow";
 import { AiInsight } from "@/components/inbox/AiInsight";
+import { MessageRecipients } from "@/components/inbox/MessageRecipients";
 import { Composer } from "@/components/inbox/Composer";
 import { isUrgent } from "@/lib/selectors";
 import { format } from "date-fns";
@@ -1016,22 +1017,22 @@ export function InboxConversationView({
                       </div>
                     </div>
 
-                    <div className="pl-9 text-[11.5px] text-[var(--ink-3)] flex flex-wrap gap-x-4 gap-y-0.5">
-                      {msg.to && msg.to.length > 0 && (
-                        <span className="truncate max-w-full">
-                          <strong className="font-medium text-[var(--ink-2)]">To:</strong> {msg.to.join(", ")}
-                        </span>
-                      )}
-                      {msg.cc && msg.cc.length > 0 && (
-                        <span className="truncate max-w-full">
-                          <strong className="font-medium text-[var(--ink-2)]">Cc:</strong> {msg.cc.join(", ")}
-                        </span>
-                      )}
-                      {msg.subject && (index === 0 || (prevMsg?.subject && msg.subject !== prevMsg.subject)) && (
-                        <span className="truncate max-w-full">
-                          <strong className="font-medium text-[var(--ink-2)]">Subject:</strong> {msg.subject}
-                        </span>
-                      )}
+                    <div className="pl-9">
+                      <MessageRecipients
+                        from={
+                          msg.senderContact && msg.senderContact !== msg.senderName
+                            ? `${isOwner ? "Harjot Singh" : msg.senderName} <${msg.senderContact}>`
+                            : isOwner ? "Harjot Singh" : msg.senderName
+                        }
+                        to={msg.to}
+                        cc={msg.cc}
+                        date={`${currentDayLabel} · ${displayTime}`}
+                        subject={
+                          msg.subject && (index === 0 || (prevMsg?.subject && msg.subject !== prevMsg.subject))
+                            ? msg.subject
+                            : undefined
+                        }
+                      />
                     </div>
                   </div>
 

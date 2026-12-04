@@ -14,6 +14,11 @@ export interface SendConfirmModalProps {
   initialCc?: string[];
   initialBcc?: string[];
   replyAllCc?: string[];
+  /**
+   * Recipients already chosen and checked elsewhere (the inbox reply box). The dialog then shows them read-only and
+   * sends exactly these, so what he confirms is what he saw.
+   */
+  lockedRecipients?: SendRecipients;
   isOpen: boolean;
   channel: string;
   recipient?: string;
@@ -37,6 +42,7 @@ export function SendConfirmModal({
   initialCc,
   initialBcc,
   replyAllCc,
+  lockedRecipients,
   subject,
   body,
   attachmentCount = 0,
@@ -79,10 +85,14 @@ export function SendConfirmModal({
   const isGmail = channel.toLowerCase() === "gmail" || channel.toLowerCase() === "email";
   const channelLabel = isGmail ? "Email (Gmail)" : "WhatsApp";
 
-  const showFields = isGmail && editableRecipient;
+  const showFields = isGmail && editableRecipient && !lockedRecipients;
 
   const handleDispatch = (cb?: (recipients?: SendRecipients) => void) => {
     if (!cb) return;
+    if (lockedRecipients) {
+      cb(lockedRecipients);
+      return;
+    }
     if (!showFields) {
       cb();
       return;
@@ -148,7 +158,7 @@ export function SendConfirmModal({
               >
                 {channelLabel}
               </span>
-              {recipient && !showFields && (
+              {recipient && !showFields && !lockedRecipients && (
                 <span className="text-[var(--ink-2)] truncate max-w-[230px]" title={recipient}>
                   To: <strong className="text-[var(--ink)] font-medium">{recipient}</strong>
                 </span>
@@ -187,6 +197,25 @@ export function SendConfirmModal({
               );
             })()}
           </div>
+
+          {lockedRecipients && (
+            <dl className="rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2.5 space-y-1 text-[11.5px]">
+              {(
+                [
+                  ["To", [lockedRecipients.to ?? lockedRecipients.shownTo ?? ""]],
+                  ["Cc", lockedRecipients.cc],
+                  ["Bcc", lockedRecipients.bcc],
+                ] as const
+              )
+                .filter(([, list]) => list.some(Boolean))
+                .map(([label, list]) => (
+                  <div key={label} className="flex gap-2 min-w-0">
+                    <dt className="w-7 shrink-0 font-medium text-[var(--ink-3)]">{label}</dt>
+                    <dd className="min-w-0 break-words text-[var(--ink)]">{list.join(", ")}</dd>
+                  </div>
+                ))}
+            </dl>
+          )}
 
           {showFields && (
             <div className="space-y-2 rounded-lg border border-[var(--line)] bg-[var(--bg)] p-2.5">

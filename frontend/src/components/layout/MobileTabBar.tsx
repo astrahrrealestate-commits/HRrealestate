@@ -8,6 +8,8 @@ import {
   Home,
   Inbox,
   Send,
+  FileEdit,
+  ShieldAlert,
   MessageCircle,
   Wrench,
   Building2,
@@ -15,8 +17,6 @@ import {
   Users,
   Contact,
   Coins,
-  BarChart3,
-  FileSpreadsheet,
   BookOpen,
   Settings,
   ShieldCheck,
@@ -25,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { isHrefActive } from "@/lib/navigation";
 import { needsYouCount, ThreadCountTarget } from "@/lib/selectors";
 import { useLanguage } from "@/context/LanguageContext";
 import { useAuth } from "@/context/AuthContext";
@@ -72,7 +73,7 @@ export function MobileTabBar({ pendingCount, threads, className }: MobileTabBarP
   const mainTabs = [
     { label: t("nav.dashboard") || "Today", section: "dashboard", href: "/", icon: Home },
     {
-      label: t("nav.messages") || "Inbox",
+      label: t("nav.inbox") || "Inbox",
       section: "inbox",
       href: "/inbox",
       icon: Inbox,
@@ -82,18 +83,27 @@ export function MobileTabBar({ pendingCount, threads, className }: MobileTabBarP
     { label: t("nav.properties") || "Properties", section: "properties", href: "/properties", icon: Building2 },
   ].filter((tab) => canAccess(tab.section));
 
-  const moreItems = [
+  const emailMoreItems = [
     { label: t("nav.sent") || "Sent", section: "inbox", href: "/sent", icon: Send },
-    { label: t("nav.chats") || "Chats", section: "inbox", href: "/chats", icon: MessageCircle },
-    { label: t("nav.tenants") || "Tenants", section: "tenants", href: "/tenants", icon: Users },
-    { label: t("nav.contacts") || "Contacts", section: "contacts", href: "/contacts", icon: Contact },
-    { label: "Money", section: "money", href: "/money", icon: Coins },
-    { label: t("nav.reports") || "Reports", section: "reports", href: "/reports", icon: FileSpreadsheet },
-    { label: t("nav.knowledge_base") || "Knowledge Base", section: "reports", href: "/knowledge", icon: BookOpen },
-    ...(user?.isAdmin ? [{ label: "Team & access", section: "admin", href: "/admin", icon: ShieldCheck }] : []),
+    { label: t("nav.drafts") || "Drafts", section: "inbox", href: "/drafts", icon: FileEdit },
+    { label: t("nav.spam") || "Spam", section: "inbox", href: "/spam", icon: ShieldAlert },
+    { label: t("nav.chats") || "WhatsApp", section: "inbox", href: "/chats", icon: MessageCircle },
   ].filter((item) => canAccess(item.section));
 
-  const isMoreActive = moreItems.some((item) => pathname.startsWith(item.href));
+  const managementMoreItems = [
+    { label: t("nav.tenants") || "Tenants", section: "tenants", href: "/tenants", icon: Users },
+    { label: t("nav.contacts") || "Contacts", section: "contacts", href: "/contacts", icon: Contact },
+    { label: t("nav.money") || "Money", section: "money", href: "/money", icon: Coins },
+  ].filter((item) => canAccess(item.section));
+
+  const utilityMoreItems = [
+    { label: t("nav.knowledge_base") || "Knowledge Base", section: "reports", href: "/knowledge", icon: BookOpen },
+    { label: t("nav.settings") || "Settings", section: "settings", href: "/settings", icon: Settings },
+    ...(user?.isAdmin ? [{ label: t("admin.title", "Team & access"), section: "admin", href: "/admin", icon: ShieldCheck }] : []),
+  ].filter((item) => canAccess(item.section));
+
+  const allMoreItems = [...emailMoreItems, ...managementMoreItems, ...utilityMoreItems];
+  const isMoreActive = allMoreItems.some((item) => isHrefActive(pathname, item.href));
 
   return (
     <>
@@ -175,45 +185,64 @@ export function MobileTabBar({ pendingCount, threads, className }: MobileTabBarP
               </button>
             </div>
 
-            {/* Grid of items */}
-            <div className="grid grid-cols-2 gap-2">
+            {/* Grouped Navigation Sections */}
+            <div className="space-y-3 max-h-[55dvh] overflow-y-auto pr-0.5">
               <button
                 type="button"
                 onClick={() => {
                   setIsMoreOpen(false);
                   setIsConnectionsOpen(true);
                 }}
-                className="flex items-center gap-3 p-3 rounded-[var(--radius-ctl)] border border-[var(--line)] bg-[var(--pane)] text-[var(--ink-2)] hover:bg-[var(--selected)] transition-colors text-left cursor-pointer col-span-2"
+                className="w-full flex items-center gap-3 p-3 rounded-[var(--radius-ctl)] border border-[var(--line)] bg-[var(--pane)] text-[var(--ink-2)] hover:bg-[var(--selected)] transition-colors text-left cursor-pointer"
               >
                 <LayoutGrid className="w-4 h-4 text-emerald-600" strokeWidth={1.75} />
                 <div className="flex items-center justify-between flex-1">
-                  <span className="text-[13px] font-medium text-[var(--ink)]">Connections</span>
+                  <span className="text-[13px] font-medium text-[var(--ink)]">
+                    {t("nav.connections", "Connections")}
+                  </span>
                   <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                    Active
+                    {t("Active", "Active")}
                   </span>
                 </div>
               </button>
-              {moreItems.map((item) => {
-                const isActive = pathname.startsWith(item.href);
-                const Icon = item.icon;
 
-                return (
-                  <Link
-                    key={item.label}
-                    href={item.href}
-                    onClick={() => setIsMoreOpen(false)}
-                    className={cn(
-                      "flex items-center gap-3 p-3 rounded-[var(--radius-ctl)] border border-[var(--line)] transition-colors",
-                      isActive
-                        ? "bg-[var(--selected)] text-[var(--ink)] font-semibold border-[var(--ink)]"
-                        : "bg-[var(--pane)] text-[var(--ink-2)] hover:bg-[var(--selected)]"
-                    )}
-                  >
-                    <Icon className="w-4 h-4 text-[var(--ink)]" strokeWidth={1.75} />
-                    <span className="text-[13px]">{item.label}</span>
-                  </Link>
-                );
-              })}
+              {[
+                { title: t("nav.emails", "Emails") + " & " + t("nav.chats", "WhatsApp"), items: emailMoreItems },
+                { title: t("nav.properties_management", "Properties & Management"), items: managementMoreItems },
+                { title: t("nav.utilities", "Workspace"), items: utilityMoreItems },
+              ]
+                .filter((group) => group.items.length > 0)
+                .map((group) => (
+                  <div key={group.title} className="space-y-1.5">
+                    <div className="px-1 text-[10.5px] font-bold uppercase tracking-wider text-[var(--ink-3)]">
+                      {group.title}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {group.items.map((item) => {
+                        const isActive = isHrefActive(pathname, item.href);
+                        const Icon = item.icon;
+
+                        return (
+                          <Link
+                            key={item.href}
+                            href={item.href}
+                            onClick={() => setIsMoreOpen(false)}
+                            aria-current={isActive ? "page" : undefined}
+                            className={cn(
+                              "flex items-center gap-2.5 p-3 rounded-[var(--radius-ctl)] border border-[var(--line)] transition-colors",
+                              isActive
+                                ? "bg-[var(--selected)] text-[var(--ink)] font-semibold border-[var(--ink)]"
+                                : "bg-[var(--pane)] text-[var(--ink-2)] hover:bg-[var(--selected)]",
+                            )}
+                          >
+                            <Icon className="w-4 h-4 text-[var(--ink)] shrink-0" strokeWidth={1.75} />
+                            <span className="text-[13px] truncate">{item.label}</span>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
             </div>
 
             {/* Account & Sign Out */}

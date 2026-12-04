@@ -1,8 +1,8 @@
-import { SHOWN_CATEGORIES, categoryLabel, type BusinessCategory } from "@/lib/categoryLabels";
+import { SHOWN_CATEGORIES, categoryLabel, isBusinessCategory, type BusinessCategory } from "@/lib/categoryLabels";
 import type { CategorySummaryItem } from "@/lib/api";
 
-export { SHOWN_CATEGORIES, categoryLabel, type BusinessCategory };
-export type DashboardTab = "all" | BusinessCategory;
+export { SHOWN_CATEGORIES, categoryLabel, isBusinessCategory, type BusinessCategory };
+export type DashboardTab = BusinessCategory;
 export type UrgencyFilter = "all" | "emergency" | "high" | "low";
 
 const MONTH_NAMES = [
@@ -67,6 +67,16 @@ export function pickInitialCategory(summaries: readonly CategorySummaryItem[]): 
     }
   }
   return best.category;
+}
+
+/**
+ * Normalizes a cached category tab value: legacy "all" or unknown values fall back to the highest-priority category.
+ */
+export function normalizeCategoryTab(
+  value: unknown,
+  summaries: readonly CategorySummaryItem[] = fallbackCategorySummaries()
+): BusinessCategory {
+  return isBusinessCategory(value) ? value : pickInitialCategory(summaries);
 }
 
 /**

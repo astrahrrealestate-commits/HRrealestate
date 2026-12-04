@@ -16,16 +16,21 @@ import { useCachedState } from "@/hooks/useCachedState";
 export interface IncomingInvitesSectionProps {
   initialInvites?: IncomingInvite[];
   onAnswered?: (title: string, response: InviteResponse) => void;
+  onStateChange?: (count: number, known: boolean) => void;
 }
 
 /** Calendar invites sent straight to the owner by a known contact or about one of our properties. */
-export function IncomingInvitesSection({ initialInvites, onAnswered }: IncomingInvitesSectionProps) {
+export function IncomingInvitesSection({ initialInvites, onAnswered, onStateChange }: IncomingInvitesSectionProps) {
   const { t } = useLanguage();
   const [invites, setInvites] = useCachedState<IncomingInvite[]>("today.invites", initialInvites ?? []);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // An RSVP answers the invite as it is now: locked until this visit has fetched it.
   const [fresh, setFresh] = useState(Boolean(initialInvites));
+
+  useEffect(() => {
+    onStateChange?.(invites.length, fresh);
+  }, [invites.length, fresh, onStateChange]);
 
   useEffect(() => {
     if (initialInvites) return;

@@ -150,6 +150,8 @@ def create_app(
 
     api.include_router(dashboard.categories_router)
 
+    api.include_router(dashboard.reminders_router)
+
     api.include_router(dashboard.router)
 
     api.include_router(inbox.router)
