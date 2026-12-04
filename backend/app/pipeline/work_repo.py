@@ -4,7 +4,9 @@ Each open wait has one pending `wait.due` timer per chase step (`wait:{id}:{chas
 schedules twice. Every function takes `company_id` and flushes; the caller commits.
 """
 
-from datetime import datetime
+import calendar
+from datetime import datetime, timedelta
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import String, cast, or_, select, update
@@ -36,6 +38,9 @@ def create_task(
     action_id: UUID | None = None,
     due_at: datetime | None = None,
     priority: TaskPriority = TaskPriority.p2,
+    recurrence: str = "none",
+    amount_eur: Decimal | None = None,
+    category: str = "general",
 ) -> UUID:
     values = {
         "company_id": company_id,
@@ -46,6 +51,9 @@ def create_task(
         "source": source,
         "due_at": due_at,
         "priority": priority,
+        "recurrence": recurrence,
+        "amount_eur": amount_eur,
+        "category": category[:32],
     }
     if action_id is None:
         task = TaskRow(**values)
@@ -159,6 +167,49 @@ def snooze_task(session: Session, company_id: UUID, task_id: UUID, *, until: dat
     task = _task(session, company_id, task_id)
     task.status, task.snoozed_until = TaskStatus.snoozed, until
     session.flush()
+
+
+def cancel_task(session: Session, company_id: UUID, task_id: UUID, *, at: datetime) -> None:
+    task = _task(session, company_id, task_id)
+    task.status, task.done_at = TaskStatus.cancelled, at
+    session.flush()
+
+
+def advance_due_date(due_at: datetime | None, recurrence: str, *, now: datetime) -> datetime | None:
+    """Computes the next due timestamp for a recurring reminder, clamping month-end dates cleanly."""
+    base = due_at or now
+    if recurrence == "weekly":
+        return base + timedelta(days=7)
+    if recurrence == "monthly":
+        year = base.year + (base.month // 12)
+        month = (base.month % 12) + 1
+        last_day = calendar.monthrange(year, month)[1]
+        return base.replace(year=year, month=month, day=min(base.day, last_day))
+    return None
+
+
+def complete_reminder(session: Session, company_id: UUID, task_id: UUID, *, at: datetime) -> TaskRow | None:
+    """Marks a reminder done and, when recurring (`monthly` or `weekly`), schedules the next cycle."""
+    task = _task(session, company_id, task_id)
+    task.status, task.done_at = TaskStatus.done, at
+    next_task: TaskRow | None = None
+    if task.recurrence in ("monthly", "weekly"):
+        next_due = advance_due_date(task.due_at, task.recurrence, now=at)
+        next_task = TaskRow(
+            company_id=company_id,
+            case_id=task.case_id,
+            title=task.title,
+            assignee=task.assignee,
+            source=task.source,
+            due_at=next_due,
+            priority=task.priority,
+            recurrence=task.recurrence,
+            amount_eur=task.amount_eur,
+            category=task.category,
+        )
+        session.add(next_task)
+    session.flush()
+    return next_task
 
 
 def get_wait(session: Session, company_id: UUID, wait_id: UUID) -> WaitRow:

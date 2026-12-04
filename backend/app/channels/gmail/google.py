@@ -6,7 +6,14 @@ from typing import Any
 from googleapiclient.errors import HttpError
 
 from app.channels.gmail.models import GmailMessage, parse_api_message
-from app.channels.gmail.ports import HistoryExpiredError, HistoryPage, WatchResult
+from app.channels.gmail.ports import (
+    DraftListPage,
+    HistoryExpiredError,
+    HistoryPage,
+    MailboxDraft,
+    MessageListPage,
+    WatchResult,
+)
 from app.core.errors import EstateOSError, NotFoundError, UnsafeConfigurationError
 
 READ_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
@@ -37,9 +44,10 @@ def _typed(exc: HttpError, what: str) -> GmailApiError:
 
 
 class GoogleMailbox:
-    def __init__(self, service: Any, address: str) -> None:
+    def __init__(self, service: Any, address: str, *, can_modify: bool = True) -> None:
         self._users = service.users()
         self.address = address.lower()
+        self._can_modify = can_modify
 
     def verify_address(self) -> None:
         """The credentials must belong to this mailbox: `userId="me"` would otherwise read someone else's mail."""
@@ -115,6 +123,85 @@ class GoogleMailbox:
             token = response.get("nextPageToken")
             if not token:
                 return ids
+
+    def set_can_modify(self, allowed: bool) -> None:
+        self._can_modify = allowed
+
+    def can_modify_labels(self) -> bool:
+        return self._can_modify
+
+    def list_spam(
+        self, q: str | None = None, max_results: int = 50, page_token: str | None = None
+    ) -> MessageListPage:
+        kwargs: dict[str, Any] = {
+            "userId": "me",
+            "labelIds": ["SPAM"],
+            "includeSpamTrash": True,
+            "maxResults": max_results,
+        }
+        if q and q.strip():
+            kwargs["q"] = q.strip()
+        if page_token:
+            kwargs["pageToken"] = page_token
+        try:
+            response = self._users.messages().list(**kwargs).execute(num_retries=NUM_RETRIES)
+        except HttpError as exc:
+            raise _typed(exc, "messages.list(SPAM)") from exc
+        ids = [str(m["id"]) for m in response.get("messages", []) if m.get("id")]
+        next_token = response.get("nextPageToken")
+        return MessageListPage(message_ids=ids, next_page_token=str(next_token) if next_token else None)
+
+    def unmark_spam(self, message_id: str) -> None:
+        if not self._can_modify:
+            raise GmailApiError("mailbox credentials are read-only", status=403, retryable=False)
+        try:
+            (
+                self._users.messages()
+                .modify(userId="me", id=message_id, body={"removeLabelIds": ["SPAM"], "addLabelIds": ["INBOX"]})
+                .execute(num_retries=NUM_RETRIES)
+            )
+        except HttpError as exc:
+            if _status(exc) == 404:
+                raise NotFoundError(f"gmail message {message_id}") from exc
+            raise _typed(exc, "messages.modify(unmark_spam)") from exc
+
+    def trash_spam(self, message_id: str) -> None:
+        if not self._can_modify:
+            raise GmailApiError("mailbox credentials are read-only", status=403, retryable=False)
+        try:
+            self._users.messages().trash(userId="me", id=message_id).execute(num_retries=NUM_RETRIES)
+        except HttpError as exc:
+            if _status(exc) == 404:
+                raise NotFoundError(f"gmail message {message_id}") from exc
+            raise _typed(exc, "messages.trash") from exc
+
+    def list_drafts(self, max_results: int = 50, page_token: str | None = None) -> DraftListPage:
+        kwargs: dict[str, Any] = {"userId": "me", "maxResults": max_results}
+        if page_token:
+            kwargs["pageToken"] = page_token
+        try:
+            listed = self._users.drafts().list(**kwargs).execute(num_retries=NUM_RETRIES)
+        except HttpError as exc:
+            raise _typed(exc, "drafts.list") from exc
+        drafts: list[MailboxDraft] = []
+        for entry in listed.get("drafts", []):
+            draft_id = entry.get("id")
+            if not draft_id:
+                continue
+            try:
+                full = self._users.drafts().get(userId="me", id=draft_id, format="raw").execute(num_retries=NUM_RETRIES)
+                msg_raw = full.get("message")
+                if not isinstance(msg_raw, dict) or not msg_raw.get("raw"):
+                    continue
+                drafts.append(MailboxDraft(id=str(draft_id), message=parse_api_message(msg_raw)))
+            except HttpError as exc:
+                if _status(exc) == 404:
+                    continue
+                raise _typed(exc, "drafts.get") from exc
+            except ValueError:
+                continue
+        next_token = listed.get("nextPageToken")
+        return DraftListPage(drafts=drafts, next_page_token=str(next_token) if next_token else None)
 
 
 def _append_new(ids: list[str], message_id: str | None) -> None:

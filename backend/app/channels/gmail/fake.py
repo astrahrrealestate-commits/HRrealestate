@@ -16,7 +16,14 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from app.channels.gmail.models import GmailMessage, parse_api_message
-from app.channels.gmail.ports import HistoryExpiredError, HistoryPage, WatchResult
+from app.channels.gmail.ports import (
+    DraftListPage,
+    HistoryExpiredError,
+    HistoryPage,
+    MailboxDraft,
+    MessageListPage,
+    WatchResult,
+)
 from app.core.errors import NotFoundError
 
 
@@ -203,3 +210,59 @@ class FakeMailbox:
     def message_ids_since(self, after: datetime) -> list[str]:
         cutoff = int(after.timestamp() * 1000)
         return [r["id"] for r in self._store.records() if int(r["internalDate"]) >= cutoff]
+
+    def can_modify_labels(self) -> bool:
+        return True
+
+    def list_spam(
+        self, q: str | None = None, max_results: int = 50, page_token: str | None = None
+    ) -> MessageListPage:
+        from app.channels.gmail.mime import parse_email
+
+        needle = (q or "").strip().lower()
+        spam = [r for r in self._store.records() if "SPAM" in r.get("labelIds", [])]
+        spam.sort(key=lambda r: (int(r.get("internalDate") or 0), int(r.get("historyId") or 0)), reverse=True)
+        if needle:
+            matched: list[dict[str, Any]] = []
+            for r in spam:
+                parsed = parse_email(parse_api_message(r).raw)
+                haystack = " ".join(
+                    [
+                        parsed.subject or "",
+                        parsed.from_addr or "",
+                        parsed.from_name or "",
+                        *parsed.to,
+                        parsed.text or "",
+                    ]
+                ).lower()
+                if needle in haystack:
+                    matched.append(r)
+            spam = matched
+        offset = int(page_token) if page_token and page_token.isdigit() else 0
+        page = spam[offset : offset + max_results]
+        more = offset + max_results < len(spam)
+        return MessageListPage(
+            message_ids=[str(r["id"]) for r in page],
+            next_page_token=str(offset + max_results) if more else None,
+        )
+
+    def unmark_spam(self, message_id: str) -> None:
+        self.move_to_inbox(message_id)
+
+    def trash_spam(self, message_id: str) -> None:
+        def mutate(record: dict[str, Any], _history: int) -> None:
+            labels = [label for label in record.get("labelIds", []) if label not in ("SPAM", "INBOX")]
+            if "TRASH" not in labels:
+                labels.append("TRASH")
+            record["labelIds"] = labels
+
+        self._store.update(message_id, mutate)
+
+    def list_drafts(self, max_results: int = 50, page_token: str | None = None) -> DraftListPage:
+        drafts_raw = [r for r in self._store.records() if "DRAFT" in r.get("labelIds", [])]
+        drafts_raw.sort(key=lambda r: (int(r.get("internalDate") or 0), int(r.get("historyId") or 0)), reverse=True)
+        offset = int(page_token) if page_token and page_token.isdigit() else 0
+        page = drafts_raw[offset : offset + max_results]
+        more = offset + max_results < len(drafts_raw)
+        items = [MailboxDraft(id=f"draft-{r['id']}", message=parse_api_message(r)) for r in page]
+        return DraftListPage(drafts=items, next_page_token=str(offset + max_results) if more else None)

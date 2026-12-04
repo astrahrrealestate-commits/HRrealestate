@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from app.channels.gmail.models import GmailMessage
 from app.core.errors import EstateOSError
@@ -34,6 +34,24 @@ class PushNotice:
     extra: dict[str, str] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class MessageListPage:
+    message_ids: list[str]
+    next_page_token: str | None = None
+
+
+@dataclass(frozen=True)
+class MailboxDraft:
+    id: str
+    message: GmailMessage
+
+
+@dataclass(frozen=True)
+class DraftListPage:
+    drafts: list[MailboxDraft]
+    next_page_token: str | None = None
+
+
 class GmailMailbox(Protocol):
     def history_since(self, start_history_id: int, page_token: str | None = None) -> HistoryPage: ...
 
@@ -44,3 +62,20 @@ class GmailMailbox(Protocol):
     def current_history_id(self) -> int: ...
 
     def message_ids_since(self, after: datetime) -> list[str]: ...
+
+
+@runtime_checkable
+class GmailFolderMailbox(GmailMailbox, Protocol):
+    """Extended mailbox operations for Spam and Gmail Drafts inspection/triage."""
+
+    def can_modify_labels(self) -> bool: ...
+
+    def list_spam(
+        self, q: str | None = None, max_results: int = 50, page_token: str | None = None
+    ) -> MessageListPage: ...
+
+    def unmark_spam(self, message_id: str) -> None: ...
+
+    def trash_spam(self, message_id: str) -> None: ...
+
+    def list_drafts(self, max_results: int = 50, page_token: str | None = None) -> DraftListPage: ...

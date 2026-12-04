@@ -7,6 +7,7 @@ tenant inquiries, and autonomous background execution logs for the EstateOS Toda
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
@@ -22,11 +23,13 @@ from app.api.v1.access import require_section
 from app.api.v1.auth import Principal, require_session
 from app.context.rent_view import arrears_totals
 from app.contracts import CaseState
+from app.contracts.finance import Verdict
 from app.core.ids import case_ref
 from app.core.rent_data import RENT_DATA_AVAILABLE
-from app.db.enums import SendStatus
+from app.db.enums import PersonKind, SendStatus
 from app.db.models import ActionRow, Approval, Case, Lease, Person, Send, TenantRentPayment, Unit, WaitRow
 from app.directory.brixx.sync import BRIXX_TZ
+from app.finance import repo_read
 
 router = APIRouter(
     prefix="/api/dashboard",
@@ -40,14 +43,31 @@ router = APIRouter(
 # ---------------------------------------------------------------------------
 
 
+class QuoteMarketSummary(BaseModel):
+    """Summary of contractor quotes benchmarked against market prices."""
+
+    reviewedCount: int = 0
+    aboveMarketCount: int = 0
+    potentialSavingsEur: float = 0.0
+
+
 class PulseMetricsResponse(BaseModel):
-    """Executive pulse metrics for the 3 dashboard pillars and portfolio summary."""
+    """Executive pulse metrics for dashboard KPIs and portfolio summary."""
 
     needsYouCount: int = Field(description="Total action items pending owner decision")
     emergencyCount: int = Field(description="Active emergency incidents requiring immediate dispatch")
-    openRentTotalEur: float = Field(description="Rent invoiced up to this month and not yet paid")
-    overdueRentEur: float = Field(description="Everything still owed on overdue invoices, all months")
-    overdueTenantsCount: int = Field(description="Tenants with at least one overdue invoice, any month")
+    openRentTotalEur: float | None = Field(
+        default=None,
+        description="Rent invoiced up to this month and not yet paid (null when profile lacks money access)",
+    )
+    overdueRentEur: float | None = Field(
+        default=None,
+        description="Everything still owed on overdue invoices, all months (null when profile lacks money access)",
+    )
+    overdueTenantsCount: int | None = Field(
+        default=None,
+        description="Tenants with at least one overdue invoice, any month (null when profile lacks money access)",
+    )
     rentDataAvailable: bool = Field(
         default=False,
         description="False until rent data is mirrored from BRIXX: the rent figures are then 0, not known",
@@ -57,6 +77,30 @@ class PulseMetricsResponse(BaseModel):
     occupiedUnits: int = Field(description="Currently leased/occupied units")
     autonomousActionsWeek: int = Field(description="Autonomous actions completed by EstateOS this week")
     hoursSavedWeek: float = Field(description="Estimated management hours saved this week")
+    totalTenantsCount: int | None = Field(
+        default=None,
+        description="Total tenants in directory (null when profile lacks tenants and properties access)",
+    )
+    expiringLeases90dCount: int | None = Field(
+        default=None,
+        description="BRIXX leases ending within 90 days (null when profile lacks tenants and properties access)",
+    )
+    upcomingBillingsEur: float | None = Field(
+        default=None,
+        description="Pending or partial rent billings due on or after today (null when profile lacks money access)",
+    )
+    upcomingBillingsCount: int | None = Field(
+        default=None,
+        description="Count of upcoming pending/partial rent invoices (null when profile lacks money access)",
+    )
+    nextBillingDueDate: str | None = Field(
+        default=None,
+        description="Earliest due date (YYYY-MM-DD) among upcoming billings (null when none or unauthorized)",
+    )
+    quoteMarketSummary: QuoteMarketSummary | None = Field(
+        default=None,
+        description="Market benchmark verdict rollup for contractor quotes (null when profile lacks money access)",
+    )
     syncedAt: str = Field(description="ISO timestamp of data synchronization")
 
 
@@ -141,6 +185,60 @@ def _party_name(party: Person | None, principal: Principal) -> str:
 
 
 OPEN_CASE_STATES = (CaseState.open, CaseState.waiting_on_owner, CaseState.waiting_on_third_party)
+_ABOVE_MARKET_VERDICTS = frozenset({Verdict.above_market, Verdict.well_above_market, Verdict.above_agreed})
+
+
+def _tenant_and_lease_counts(session: Session, company_id: UUID, today: date) -> tuple[int, int]:
+    """Counts directory tenants (matching `/api/tenants`) and BRIXX leases ending within 90 days."""
+    tenant_count = session.scalar(
+        select(func.count(Person.id)).where(
+            Person.company_id == company_id,
+            Person.kind == PersonKind.tenant,
+            Person.display_name.is_not(None),
+            Person.display_name != "",
+            Person.display_name.not_like("%@%"),
+        )
+    )
+    expiring_leases = session.scalar(
+        select(func.count(Lease.id)).where(
+            Lease.company_id == company_id,
+            Lease.brixx_ref.is_not(None),
+            Lease.valid_to.is_not(None),
+            Lease.valid_to >= today,
+            Lease.valid_to <= today + timedelta(days=90),
+        )
+    )
+    return int(tenant_count or 0), int(expiring_leases or 0)
+
+
+def _upcoming_billings_summary(session: Session, company_id: UUID, today: date) -> tuple[float, int, str | None]:
+    """Sums pending/partial rent invoices not yet past due and finds the earliest due date."""
+    unpaid_expr = TenantRentPayment.contract_rent_cents - TenantRentPayment.amount_paid_cents
+    total_cents, count, next_due = session.execute(
+        select(
+            func.coalesce(func.sum(unpaid_expr), 0),
+            func.count(TenantRentPayment.id),
+            func.min(TenantRentPayment.due_date),
+        ).where(
+            TenantRentPayment.company_id == company_id,
+            TenantRentPayment.status.in_(("pending", "partial")),
+            TenantRentPayment.due_date >= today,
+        )
+    ).one()
+    return round(int(total_cents or 0) / 100.0, 2), int(count or 0), next_due.isoformat() if next_due else None
+
+
+def _quote_market_summary(session: Session, company_id: UUID) -> QuoteMarketSummary:
+    """Aggregates latest contractor quote market-price verdicts for the company."""
+    rows = repo_read.list_quotes(session, company_id, limit=50)
+    reviewed = [r.latest for r in rows if r.latest is not None]
+    above = [rev for rev in reviewed if rev.verdict in _ABOVE_MARKET_VERDICTS]
+    savings = sum(float(rev.overcharge_total) for rev in above if rev.overcharge_total > 0)
+    return QuoteMarketSummary(
+        reviewedCount=len(reviewed),
+        aboveMarketCount=len(above),
+        potentialSavingsEur=round(savings, 2),
+    )
 
 
 @router.get(
@@ -190,24 +288,49 @@ def get_pulse_metrics(
             )
         )
 
-        # One definition of overdue and open rent for every screen (app.context.rent_view): all months, not the latest
-        arrears = arrears_totals(session, cid, _today())
-        has_ledger = session.scalar(select(exists().where(TenantRentPayment.company_id == cid)))
-        rent_available = RENT_DATA_AVAILABLE or bool(has_ledger)
+        # One definition of overdue and open rent for every screen (app.context.rent_view): all months, not the latest.
+        # Profiles without money/tenants/properties access never receive gated figures (ADR 0012).
+        if principal.access.can("tenants") or principal.access.can("properties"):
+            total_tenants, expiring_leases = _tenant_and_lease_counts(session, cid, today)
+        else:
+            total_tenants, expiring_leases = None, None
+
+        if principal.access.can("money"):
+            arrears = arrears_totals(session, cid, today)
+            has_ledger = session.scalar(select(exists().where(TenantRentPayment.company_id == cid)))
+            rent_available = RENT_DATA_AVAILABLE or bool(has_ledger)
+            open_rent: float | None = round(arrears.open_cents / 100.0, 2)
+            overdue_rent: float | None = round(arrears.owed_cents / 100.0, 2)
+            overdue_tenants: int | None = arrears.tenants
+            upcoming_eur, upcoming_count, next_due = _upcoming_billings_summary(session, cid, today)
+            quote_market: QuoteMarketSummary | None = _quote_market_summary(session, cid)
+        else:
+            rent_available = False
+            open_rent = None
+            overdue_rent = None
+            overdue_tenants = None
+            upcoming_eur, upcoming_count, next_due = None, None, None
+            quote_market = None
 
     total, leased = total_units or 0, occupied or 0
     return PulseMetricsResponse(
         needsYouCount=pending or 0,
         emergencyCount=emergencies or 0,
-        openRentTotalEur=round(arrears.open_cents / 100.0, 2),
-        overdueRentEur=round(arrears.owed_cents / 100.0, 2),
-        overdueTenantsCount=arrears.tenants,
+        openRentTotalEur=open_rent,
+        overdueRentEur=overdue_rent,
+        overdueTenantsCount=overdue_tenants,
         rentDataAvailable=rent_available,
         occupancyPercentage=round(leased / total * 100, 1) if total else 0.0,
         totalUnits=total,
         occupiedUnits=leased,
         autonomousActionsWeek=sent_week or 0,
         hoursSavedWeek=0.0,
+        totalTenantsCount=total_tenants,
+        expiringLeases90dCount=expiring_leases,
+        upcomingBillingsEur=upcoming_eur,
+        upcomingBillingsCount=upcoming_count,
+        nextBillingDueDate=next_due,
+        quoteMarketSummary=quote_market,
         syncedAt=now.isoformat(),
     )
 
