@@ -306,6 +306,43 @@ def _safe_query_button(label: str, payload: str, *, primary: bool) -> ActionButt
     return ActionButtonData(label=clean_label, actionType="query", payload=clean_payload, isPrimary=primary)
 
 
+def ask_option_buttons(options: Sequence[str], *, primary_first: bool = True) -> list[ActionButtonData]:
+    """Clickable triage or choice buttons declared explicitly in `ConciergePlan.ask_options`."""
+    buttons: list[ActionButtonData] = []
+    seen: set[str] = set()
+    for raw in options[:4]:
+        opt = " ".join(str(raw).split()).strip()
+        if not opt or opt.lower() in seen:
+            continue
+        seen.add(opt.lower())
+        if btn := _safe_query_button(opt, opt, primary=(primary_first and not buttons)):
+            buttons.append(btn)
+    return buttons
+
+
+def thread_link_buttons(
+    cases: Sequence[CaseBrief], *, exclude_ids: frozenset[UUID] = frozenset()
+) -> list[ActionButtonData]:
+    """Direct clickable buttons opening each verified thread (`/inbox?thread=case-...` or `/maintenance?ticket=...`)."""
+    buttons: list[ActionButtonData] = []
+    seen_paths: set[str] = set()
+    for brief in cases:
+        if brief.case_id in exclude_ids:
+            continue
+        cid = str(brief.case_id)
+        maintenance = is_maintenance(brief)
+        path = f"/maintenance?ticket={cid}" if maintenance else f"/inbox?thread=case-{cid}"
+        if path in seen_paths:
+            continue
+        seen_paths.add(path)
+        parts = [p.strip() for p in (brief.label or "").split("·") if p.strip()]
+        who = shown_name(parts[0]) if parts else ("Ticket" if maintenance else "Thread")
+        prefix = f"Ticket #{short_case_ref(cid)}" if maintenance else f"Thread #{short_case_ref(cid)}"
+        label = f"{prefix}: {who}"[:46].strip()
+        buttons.append(ActionButtonData(label=label, actionType="navigate", payload=path, isPrimary=False))
+    return buttons
+
+
 def clarification_buttons(
     question: str,
     results: Sequence[StepResult],
@@ -319,8 +356,12 @@ def clarification_buttons(
         return []
 
     buttons: list[ActionButtonData] = []
-    # 1. Multi-option `compose_mail` ask-backs (existing open thread vs start a fresh email)
+    # 1. Explicit clarify_options or `compose_mail` open-cases ask-backs
     for res in results:
+        if isinstance(res.data, dict) and isinstance(res.data.get("clarify_options"), list):
+            opts = [str(o).strip() for o in res.data["clarify_options"] if str(o).strip()]
+            if opts:
+                return ask_option_buttons(opts[:4], primary_first=True)
         if res.intent is Intent.compose_mail and isinstance(res.data, dict) and res.data.get("open_cases"):
             open_cases = res.data["open_cases"]
             person_name = shown_name(str(res.data.get("person_name") or ""))

@@ -28,7 +28,15 @@ def money(amount: str, currency: str = "EUR") -> dict[str, str]:
 
 def extracted(lines: list[dict[str, Any]], *, total: dict[str, str] | None = None, vat: bool | None = None) -> Any:
     return ExtractedQuote.model_validate(
-        {"lines": lines, "total": total, "quote_date": None, "work_date": None, "vat_included": vat, "is_quote": True}
+        {
+            "lines": lines,
+            "total": total,
+            "quote_date": None,
+            "work_date": None,
+            "vat_included": vat,
+            "is_quote": True,
+            "review_notes": [],
+        }
     )
 
 

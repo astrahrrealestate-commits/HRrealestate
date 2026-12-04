@@ -6,15 +6,18 @@ Nothing here takes a recipient from the plan; the sender resolves it from the DB
 
 import re
 from datetime import date, datetime, timedelta
+from typing import Any
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.contracts import CaseState, PlanStep
+from app.contracts import CaseState, Intent, PlanStep
 from app.db.enums import WaitStatus
 from app.db.models import WaitRow
 from app.pipeline import case_repo, chasing, followups, read_work, timers, work_repo
+from app.pipeline.batch_outcome import BatchCounts, BatchItem, CheckpointParse, build_batch_data, filter_candidate_dicts
 from app.pipeline.concierge_base import NEED_DETAIL, Ctx, StepResult, failed, log_change
 from app.pipeline.concierge_sanitize import sanitize
 from app.pipeline.draft_guidance import READY
@@ -117,9 +120,154 @@ def _chased(step: PlanStep, approval_id: UUID, wait_id: UUID, summary: str) -> S
     return StepResult(step.intent, True, summary, data, "approvals")
 
 
+def _run_chase_candidates(
+    ctx: Ctx,
+    intent: Intent,
+    candidates: list[dict[str, Any]],
+    already_waiting: int,
+    *,
+    limit: int | None = None,
+) -> StepResult:
+    cap = min(limit, 12) if limit is not None else 12
+    to_run = candidates[:cap]
+    remaining = max(0, len(candidates) - len(to_run))
+    items: list[BatchItem] = []
+    skipped_ineligible = 0
+
+    for cand in to_run:
+        cid = UUID(str(cand["case_id"]))
+        wid = UUID(str(cand["wait_id"]))
+        step_no = int(cand["step_no"])
+        is_esc = bool(cand.get("is_escalated"))
+        if is_esc:
+            aid = followups.ensure_case_chaser_draft(ctx.engine, ctx.settings, ctx.company_id, cid, now=ctx.now)
+        else:
+            aid = followups.handle_wait_due(
+                ctx.engine, ctx.settings, ctx.company_id, wid, step=step_no, now=ctx.now, force=True
+            )
+            _retire_timer(ctx, wid, step_no)
+        if aid is not None:
+            items.append(
+                BatchItem(
+                    id=str(cid),
+                    label=str(cand["label"]),
+                    first_line=str(cand.get("about") or "Follow-up chaser prepared"),
+                    view_url=f"/inbox?thread=case-{cid}",
+                    approval_id=str(aid),
+                )
+            )
+        else:
+            skipped_ineligible += 1
+
+    if not items:
+        return StepResult(
+            intent,
+            True,
+            f"No chasers created ({already_waiting} already pending approval).",
+            build_batch_data(
+                [], BatchCounts(len(candidates) + already_waiting, 0, already_waiting, skipped_ineligible)
+            ),
+            "approvals",
+        )
+
+    lines = [
+        f"Prepared **{len(items)}** follow-up chaser{'s' if len(items) != 1 else ''}"
+        + (f" · skipped **{already_waiting}** already pending" if already_waiting else "")
+        + "."
+    ]
+    for it in items:
+        lines.append(f"- **{it.label}** — {it.first_line}")
+
+    counts = BatchCounts(
+        matched=len(candidates) + already_waiting,
+        acted=len(items),
+        skipped_existing=already_waiting,
+        skipped_ineligible=skipped_ineligible,
+        remaining=remaining,
+    )
+    return StepResult(
+        intent,
+        True,
+        "\n".join(lines),
+        build_batch_data(
+            items,
+            counts,
+            approval_ids=[i.approval_id for i in items[:3] if i.approval_id],
+            view_all_url="/inbox?tab=needs_you",
+            view_all_label=f"Open all {len(items)} in Inbox",
+        ),
+        "approvals",
+    )
+
+
+def resume_bulk_chase(ctx: Ctx, saved: dict[str, Any], parsed: CheckpointParse) -> StepResult:
+    raw_cands = filter_candidate_dicts(list(saved.get("candidates") or []), parsed)
+    already_waiting = int(saved.get("already_waiting") or 0)
+    limit = 3 if parsed.action == "top3" else 12
+    return _run_chase_candidates(ctx, Intent.chase_now, raw_cands, already_waiting, limit=limit)
+
+
+def _chase_bulk(ctx: Ctx, step: PlanStep) -> StepResult:
+    only_overdue = any(w in (step.text or "").casefold() for w in ("overdue", "late", "expired", "achterstallig"))
+    with Session(ctx.engine) as session:
+        stmt = select(WaitRow).where(
+            WaitRow.company_id == ctx.company_id,
+            WaitRow.status.in_([WaitStatus.waiting, WaitStatus.escalated]),
+        )
+        if only_overdue:
+            stmt = stmt.where(WaitRow.expected_by <= ctx.now)
+        waits = list(session.scalars(stmt.order_by(WaitRow.expected_by.asc()).limit(50)))
+        candidates: list[dict[str, Any]] = []
+        already_waiting = 0
+        for w in waits:
+            if followups.pending_step_approval(session, w) is not None:
+                already_waiting += 1
+                continue
+            about = (w.about or "Waiting follow-up").strip()
+            candidates.append(
+                {
+                    "case_id": str(w.case_id),
+                    "wait_id": str(w.id),
+                    "step_no": _chase_step(w, ctx),
+                    "is_escalated": w.status is WaitStatus.escalated,
+                    "label": f"{about[:48]} (#{w.case_id.hex[-6:]})",
+                    "about": about[:80],
+                }
+            )
+
+    if len(candidates) <= 5:
+        return _run_chase_candidates(ctx, step.intent, candidates, already_waiting)
+
+    lines = [
+        f"I found **{len(candidates)}** waiting items to chase"
+        + (f" (skipped **{already_waiting}** already pending)" if already_waiting else "")
+        + ".",
+        "",
+        *[f"- **{c['label']}**" for c in candidates[:12]],
+        "",
+        "Tap **Confirm all** or **Chase top 3**, or say **Cancel**.",
+    ]
+    return StepResult(
+        step.intent,
+        True,
+        "\n".join(lines),
+        {
+            "pending_checkpoint": {
+                "kind": "chase_now",
+                "candidates": candidates,
+                "already_waiting": already_waiting,
+            },
+            "suggestions": [f"Confirm all {min(len(candidates), 12)}", "Chase top 3", "Cancel"],
+        },
+        None,
+    )
+
+
 def chase_now(ctx: Ctx, step: PlanStep) -> StepResult:
     """A chaser still waiting for the owner is returned as is: asking again never moves the ladder."""
     if step.case_id is None:
+        if (step.text or "").strip():
+            return _chase_bulk(ctx, step)
         return failed(step, NEED_DETAIL)
     with Session(ctx.engine) as session:
         wait = _open_wait(session, ctx, step.case_id)

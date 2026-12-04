@@ -75,7 +75,7 @@ def test_control_and_format_characters_go_and_blank_lines_drop() -> None:
 
 
 def test_reply_is_capped_in_characters_and_lines() -> None:
-    assert len(screen_reply("x" * 2000) or "") == MAX_REPLY
+    assert len(screen_reply("x" * (MAX_REPLY + 500)) or "") == MAX_REPLY
     many = "\n".join(f"line {i}" for i in range(50))
     assert (screen_reply(many) or "").count("\n") == MAX_REPLY_LINES - 1
 

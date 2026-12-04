@@ -133,8 +133,8 @@ def test_create_task_reuses_an_open_task_with_the_same_title(
 ) -> None:
     p = plan(step(Intent.create_task, text="Call  plumber"), step(Intent.create_task, text="Call plumber"))
     added, again = run(migrated_engine, test_settings, committed_company.id, p)
-    assert added.summary.startswith("Task added: Call plumber #")
-    assert again.summary.startswith("Already on your list: Call plumber #")
+    assert added.summary.startswith("Added to your Today Overview tasks: **Call plumber** (`#")
+    assert again.summary.startswith("Already in your Today Overview tasks: **Call plumber** (`#")
     assert again.data == added.data
     assert _owner_titles(migrated_engine, committed_company.id) == ["Call plumber"]
 

@@ -70,6 +70,14 @@ def _trim_shown(value: object) -> object:
     return value[:3] if isinstance(value, list) else value
 
 
+def _trim_ask_options(value: object) -> object:
+    return [str(v)[:60] for v in value[:4]] if isinstance(value, list) else value
+
+
+def _trim_list_cases(value: object) -> object:
+    return value[:8] if isinstance(value, list) else value
+
+
 Name = Annotated[str, BeforeValidator(_trim_name), max_len(MAX_NAME)]
 
 
@@ -118,8 +126,10 @@ class PlanStep(Contract):
 
 
 MAX_PLAN_STEPS = 4
-MAX_REPLY = 1200
+MAX_REPLY = 4000
 MAX_SHOWN = 3
+MAX_ASK_OPTIONS = 4
+MAX_LIST_CASES = 8
 
 
 class ConciergePlan(Contract):
@@ -155,3 +165,9 @@ class ConciergePlan(Contract):
     new_mail: bool = Field(default_factory=bool)  # a new mail, not a reply to an open thread
     uses_chat: bool = Field(default_factory=bool)  # the mail's content is what was said in this chat
     show_quotes: bool = Field(default_factory=bool)  # he wants to see the latest contractor quotes as cards
+    ask_options: Annotated[list[str], BeforeValidator(_trim_ask_options)] = Field(
+        default_factory=list, max_length=MAX_ASK_OPTIONS
+    )  # short clickable pills when asking Harjot to pick a category or next path
+    list_cases: Annotated[list[UUID], BeforeValidator(_trim_list_cases)] = Field(
+        default_factory=list, max_length=MAX_LIST_CASES
+    )  # verified case ids to link directly as clickable thread/ticket buttons

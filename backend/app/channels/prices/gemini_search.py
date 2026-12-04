@@ -61,8 +61,13 @@ class GeminiSearchClient:
         try:
             page = self._fetcher.fetch(source.url, allowed_domains=self._domains)
         except PageFetchError as exc:
+            if source.snippet.strip():
+                log.info("prices.gemini_search.fallback_snippet", site=source.title[:80], reason=str(exc)[:120])
+                return SearchHit(url=source.url, title=source.title or source.url, text=source.snippet.strip())
             log.info("prices.gemini_search.source_dropped", site=source.title[:80], reason=str(exc)[:120])
             return None
         if not page.text.strip():
+            if source.snippet.strip():
+                return SearchHit(url=page.url, title=page.title or source.title, text=source.snippet.strip())
             return None
         return SearchHit(url=page.url, title=page.title or source.title, text=page.text)

@@ -4,6 +4,8 @@ The planner says which, and who and where as the owner named them. Names are fou
 not found is said and nothing is booked. Every id and invitee comes from those rows, never from the model.
 """
 
+import re
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -22,6 +24,7 @@ from app.db.enums import PersonKind
 from app.db.models import Case, ChannelIdentity, Person, Unit
 from app.db.models.calendar import CalendarEventRow
 from app.llm.agents.calendar import propose_calendar_event
+from app.pipeline.concierge_proposals import _extract_owner_emails
 from app.pipeline.concierge_sanitize import shown_name
 from app.pipeline.named_records import people_matching, people_of_trade, units_matching
 
@@ -38,13 +41,13 @@ ASK = {"day": WHICH_DAY, "time": WHAT_TIME, "both": WHICH_DAY_TIME, "passed": PA
 WHO_AND_WHEN = "Who should this visit be with (or which property), and what day and time works best?"
 NOT_ON_FILE = (
     "I couldn't find “{name}” in your contacts yet, so I booked nothing for now. "
-    "Could you share the name as it appears on file?"
+    "Could you share the name as it appears on file or type their email address directly?"
 )
 
 Resolved = tuple[str | None, PreviewCardData | None, list[ActionButtonData], list[str]]
 
 
-def resolve_calendar(step: PlanStep, engine: Engine, company_id: UUID) -> Resolved:
+def resolve_calendar(step: PlanStep, engine: Engine, company_id: UUID, *, owner_query: str = "") -> Resolved:
     if step.calendar_action is None:
         return (
             LOOK_OR_BOOK,
@@ -72,7 +75,7 @@ def resolve_calendar(step: PlanStep, engine: Engine, company_id: UUID) -> Resolv
             return calendar_find.search(session, company_id, step)
         if step.calendar_action == "reschedule":
             return calendar_find.reschedule(session, company_id, step)
-        return _propose(session, company_id, step)
+        return _propose(session, company_id, step, owner_query=owner_query)
 
 
 def _missing(name: str, known: list[str]) -> Resolved:
@@ -91,9 +94,10 @@ def _names(session: Session, company_id: UUID) -> list[str]:
     return [p.display_name for p in people if p.display_name and p.kind != PersonKind.other]
 
 
-def _propose(session: Session, company_id: UUID, step: PlanStep) -> Resolved:
+def _propose(session: Session, company_id: UUID, step: PlanStep, *, owner_query: str = "") -> Resolved:
     own_time = step.person == OWN_TIME
     named_person = None if own_time else step.person
+    typed_emails = [] if own_time else _extract_owner_emails(owner_query)
     units = units_matching(session, company_id, step.place) if step.place else []
     if step.place and len(units) != 1:
         if units:
@@ -103,8 +107,9 @@ def _propose(session: Session, company_id: UUID, step: PlanStep) -> Resolved:
     if named_person and len(people) != 1:
         if people:
             return _ambiguous([p.display_name for p in people], step.text)
-        return _missing(named_person, _names(session, company_id))
-    if step.trade and not people:  # "the plumber": the contacts whose recorded trade it is
+        if not typed_emails:
+            return _missing(named_person, _names(session, company_id))
+    if step.trade and not people and not typed_emails:  # "the plumber": the contacts whose recorded trade it is
         people = people_of_trade(session, company_id, step.trade)
         if len(people) != 1:
             return (
@@ -112,9 +117,18 @@ def _propose(session: Session, company_id: UUID, step: PlanStep) -> Resolved:
                 if people
                 else _missing(step.trade, _trades(session, company_id))
             )
-    if not units and not people and not own_time:
+    if not units and not people and not typed_emails and not own_time:
         return WHO_AND_WHEN, None, [], ["Awaiting appointment details"]
-    return _book(session, company_id, step, units[0] if units else None, people[0] if people else None)
+    guest_name = shown_name(named_person) if (named_person and not people and typed_emails) else None
+    return _book(
+        session,
+        company_id,
+        step,
+        units[0] if units else None,
+        people[0] if people else None,
+        guest_emails=typed_emails,
+        guest_name=guest_name,
+    )
 
 
 def _trades(session: Session, company_id: UUID) -> list[str]:
@@ -238,14 +252,25 @@ def invitee_label(name: str | None, trade: str | None) -> str:
 
 
 def _book(
-    session: Session, company_id: UUID, step: PlanStep, target_unit: Unit | None, matched_c: Person | None
+    session: Session,
+    company_id: UUID,
+    step: PlanStep,
+    target_unit: Unit | None,
+    matched_c: Person | None,
+    *,
+    guest_emails: Sequence[str] = (),
+    guest_name: str | None = None,
 ) -> Resolved:
     target_case: Case | None = open_case_on(session, company_id, target_unit) if target_unit else None
-    is_block = matched_c is None and target_unit is None
+    is_block = matched_c is None and target_unit is None and not guest_emails
     addr = (target_unit.address or target_unit.label) if target_unit else "HR Real Estate / General"
     own_time = step.person == OWN_TIME
     name = shown_name(matched_c.display_name) if matched_c else None
-    contractor_name = invitee_label(name, matched_c.trade) if matched_c else None
+    contractor_name = (
+        invitee_label(name, matched_c.trade)
+        if matched_c
+        else (guest_name or (guest_emails[0].split("@", 1)[0] if guest_emails else None))
+    )
     with_whom = f" with {contractor_name}" if contractor_name else (" for your own time" if own_time else "")
 
     contractor_email: str | None = None
@@ -263,10 +288,18 @@ def _book(
         if c_ident and c_ident.identity:
             contractor_email = str(c_ident.identity).strip()
 
+    all_emails: list[str] = []
+    seen_lower: set[str] = set()
+    for addr_item in [contractor_email, *guest_emails]:
+        if addr_item and addr_item.lower() not in seen_lower:
+            seen_lower.add(addr_item.lower())
+            all_emails.append(addr_item)
+    primary_email = all_emails[0] if all_emails else None
+
     event_type = (
         "contractor_repair"
         if (matched_c and matched_c.kind == PersonKind.contractor)
-        else ("focus_block" if is_block and matched_c is None else "meeting")
+        else ("focus_block" if is_block else "meeting")
     )
 
     window, missing = planned_window(step.on, step.at, step.until, datetime.now(UTC))
@@ -294,7 +327,7 @@ def _book(
             property_address=addr,
             calendar_client=get_calendar_client(),
             contractor_name=contractor_name,
-            contractor_email=contractor_email,
+            contractor_email=primary_email,
             lockbox_pin=getattr(target_unit, "lockbox_code", None),
         )
     except CalendarUnavailableError as exc:
@@ -305,21 +338,47 @@ def _book(
             ["Google Calendar unavailable"],
         )
 
-    title = proposal.title if contractor_name else (f"Own time · {addr}" if own_time else f"Visit · {addr}")
+    is_personal = own_time or (contractor_name is None and target_unit is None and not all_emails)
+    raw_note = " ".join((step.text or "").split()).strip()
+    clean_note = re.sub(
+        r"^(?:book\s+(?:a\s+)?calendar(?:\s+event)?\s*(?:for\s+me\s*)?|remind(?:\s+me)?\s*(?:that\s*)?|i\s+have\s+to\s+)",
+        "",
+        raw_note,
+        flags=re.I,
+    ).strip(" .:-")
+    summary_note = (clean_note[:160] or raw_note[:160] or proposal.notes or "").strip()
+
+    if contractor_name:
+        title = proposal.title
+    elif is_personal and summary_note:
+        title = summary_note[:72].rstrip(" .")
+    elif own_time:
+        title = f"Own time · {addr}"
+    else:
+        title = f"Visit · {addr}"
+
+    event_notes = summary_note if (is_personal and summary_note) else proposal.notes
+
     # Persist proposed event in DB
     evt_row = CalendarEventRow(
         company_id=company_id,
         case_id=target_case.id if target_case else None,
         unit_id=target_unit.id if target_unit else None,
         title=title,
-        description=proposal.notes,
+        description=event_notes,
         start_time=proposal.start_time,
         end_time=proposal.end_time,
         location=addr,
         status="proposed",
         event_type=event_type,
-        attendees=[{"email": contractor_email, "displayName": contractor_name}] if contractor_email else [],
-        lockbox_code=proposal.lockbox_code,
+        attendees=[
+            {
+                "email": addr_item,
+                "displayName": contractor_name if (idx == 0 and contractor_name) else addr_item.split("@", 1)[0],
+            }
+            for idx, addr_item in enumerate(all_emails)
+        ],
+        lockbox_code=None if is_personal else proposal.lockbox_code,
     )
     session.add(evt_row)
     session.commit()
@@ -328,38 +387,47 @@ def _book(
     end_str = to_local(proposal.end_time).strftime("%H:%M")
     time_window_str = f"{start_str} – {end_str}"
 
-    access_line = (
-        f"• **Lockbox Access**: #{proposal.lockbox_code}\n\n"
-        if proposal.lockbox_code
-        else "• **Access**: Tenant present / direct access\n\n"
-    )
-    lockbox_line = (
-        f"Lockbox: #{proposal.lockbox_code}\n" if proposal.lockbox_code else "Lockbox: None (Tenant access)\n"
-    )
+    if is_personal:
+        access_line = ""
+        lockbox_line = ""
+    elif proposal.lockbox_code:
+        access_line = f"• **Lockbox Access**: #{proposal.lockbox_code}\n\n"
+        lockbox_line = f"Lockbox: #{proposal.lockbox_code}\n"
+    else:
+        access_line = "• **Access**: Tenant present / direct access\n\n"
+        lockbox_line = "Lockbox: None (Tenant access)\n"
 
-    invite = f"Invite to: {contractor_email}" if contractor_email else "No invitation is sent to anyone"
+    invite = f"Invite to: {', '.join(all_emails)}" if all_emails else "No invitation is sent to anyone"
     what = (
         f"an appointment for **{contractor_name}**"
         if contractor_name
-        else ("a block of your own time" if own_time else "an appointment")
+        else (
+            f"your reminder **{title}**"
+            if (is_personal and summary_note)
+            else ("a block of your own time" if own_time else "an appointment")
+        )
     )
     status_note = f"collision: {proposal.conflict_reason}" if proposal.has_conflict else "no calendar conflicts"
+    note_bullet = f"• **Note**: {event_notes}\n" if (is_personal and event_notes) else ""
+    place_part = f" at **{addr}**" if not is_personal else ""
     ans = (
-        f"All set — I checked your calendar and prepared {what} at **{addr}** for **{time_window_str}**.\n\n"
+        f"All set — I checked your calendar and prepared {what}{place_part} for **{time_window_str}**.\n\n"
         f"• **Status**: Proposed ({status_note})\n"
+        f"{note_bullet}"
         f"{access_line}"
         f"• {invite}\n\n"
         f"Whenever you're ready, tap **Approve & Add to Google Calendar** below to add it."
     )
 
     who_line = f"Contractor: {contractor_name}\n" if contractor_name else ""
+    notes_line = f"Notes: {event_notes}\n" if (is_personal and event_notes) else ""
     preview_card = PreviewCardData(
         type="calendar_item",
         badgeLabel="GOOGLE CALENDAR",
-        unitLabel=addr,
+        unitLabel=title if is_personal else addr,
         title=f"{contractor_name.split()[0]} Visit · {addr}" if contractor_name else title,
         subtitle=time_window_str,
-        body=f"{who_line}{invite}\nTime: {time_window_str}\n{lockbox_line}Notes: {proposal.notes}",
+        body=f"{who_line}{invite}\nTime: {time_window_str}\n{lockbox_line}{notes_line or f'Notes: {proposal.notes}'}",
         dueDate=time_window_str,
         contractor=contractor_name,
         status="proposed",

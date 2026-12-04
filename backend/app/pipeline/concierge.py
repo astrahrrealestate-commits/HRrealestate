@@ -131,10 +131,15 @@ _HANDLERS: dict[Intent, Handler] = {
 
 def needs_detail(step: PlanStep) -> bool:
     """A required argument of the intent is missing (pure: no DB)."""
+    has_text = bool((step.text or "").strip())
+    if step.intent in (Intent.draft_reply, Intent.chase_now) and step.case_id is None and has_text:
+        return False
+    if step.intent is Intent.task_done and not step.task_ref and has_text:
+        return False
     return (
         (step.intent in _NEEDS_CASE and step.case_id is None)
         or (step.intent in _NEEDS_TASK and not step.task_ref)
-        or (step.intent in _NEEDS_TEXT and not (step.text or "").strip())
+        or (step.intent in _NEEDS_TEXT and not has_text)
         or (step.intent is Intent.open_view and step.view is None)
     )
 

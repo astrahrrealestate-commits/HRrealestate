@@ -101,9 +101,19 @@ def test_the_search_uses_google_search_and_sends_the_query_as_data(requests: lis
 
 
 @pytest.mark.usefixtures("requests")
-def test_gemini_search_drops_a_source_it_cannot_fetch() -> None:
+def test_gemini_search_falls_back_to_snippet_when_page_cannot_be_fetched() -> None:
     hits = _search("loodgieter prijs", _Fetcher(broken=[f"{REDIRECT}/two"]))
-    assert [h.url for h in hits] == ["https://www.klusprijzen.example/loodgieter"]
+    assert [h.url for h in hits] == [
+        "https://www.klusprijzen.example/loodgieter",
+        f"{REDIRECT}/two",
+    ]
+    assert hits[1].title == "loodgieter.example"
+    assert hits[1].text
+
+
+def test_gemini_search_drops_a_source_it_cannot_fetch_without_snippet() -> None:
+    client = GeminiSearchClient(_settings(), fetcher=_Fetcher(broken=[f"{REDIRECT}/two"]))
+    assert client._read(web_search.WebSource(url=f"{REDIRECT}/two", title="loodgieter.example", snippet="")) is None
 
 
 @pytest.mark.usefixtures("requests")

@@ -20,6 +20,7 @@ from app.db.models.ingestion import not_chat_only
 from app.llm.agents.briefing import fallback_briefing, render_text
 from app.llm.agents.owner_qa import FALLBACK_ANSWER
 from app.pipeline import briefing, case_repo, chasing, owner_commands, read_approvals, read_work, work_repo
+from app.pipeline.batch_outcome import BatchCounts, BatchItem, build_batch_data
 from app.pipeline.concierge_base import NEED_DETAIL, Ctx, ResearchScope, StepResult, choices, failed, log
 from app.pipeline.concierge_reply import screen_reply
 from app.pipeline.concierge_sanitize import normalise_query, safe_question, sanitize
@@ -400,7 +401,29 @@ def search_inbox(ctx: Ctx, step: PlanStep) -> StepResult:
             summary = f"{len(rows)} gevonden berichten:" if rows else "Geen berichten gevonden voor die zoekopdracht."
         else:
             summary = _format_thread_summary("message(s)", rows) if rows else "No messages match that search."
-        return StepResult(step.intent, True, summary, {"messages": rows}, "inbox")
+        batch_items = [
+            BatchItem(
+                id=str(r.get("case_id") or r.get("thread_key") or r.get("message_id")),
+                label=str(r.get("sender") or "Contact"),
+                first_line=str(r.get("snippet") or ""),
+                view_url=(
+                    f"/inbox?thread=case-{r['case_id']}" if r.get("case_id") else f"/inbox?thread={r.get('thread_key')}"
+                ),
+            )
+            for r in rows
+        ]
+        data: dict[str, Any] = {"messages": rows}
+        if batch_items:
+            data.update(
+                build_batch_data(
+                    batch_items,
+                    BatchCounts(matched=len(batch_items), acted=len(batch_items)),
+                    approval_ids=[],
+                    view_all_url="/inbox",
+                    view_all_label=f"Open all {len(batch_items)} in Inbox",
+                )
+            )
+        return StepResult(step.intent, True, summary, data, "inbox")
 
 
 def briefing_now(ctx: Ctx, step: PlanStep) -> StepResult:
@@ -479,7 +502,7 @@ def query_data(ctx: Ctx, step: PlanStep) -> StepResult:
         answer_language=detect_language(ctx.question),
     )
 
-    data = {
+    data: dict[str, Any] = {
         "sql": response.sql,
         "rows": response.rows,
         "columns": response.columns,
@@ -488,4 +511,29 @@ def query_data(ctx: Ctx, step: PlanStep) -> StepResult:
         "duration_ms": response.duration_ms,
         "question": query,
     }
+    q_items: list[BatchItem] = []
+    for raw_r in (response.rows or [])[:12]:
+        cid = raw_r.get("case_id")
+        if cid:
+            lbl = str(
+                raw_r.get("contact_name") or raw_r.get("unit_label") or raw_r.get("subject") or f"Case #{str(cid)[-6:]}"
+            )
+            q_items.append(
+                BatchItem(
+                    id=str(cid),
+                    label=lbl[:60],
+                    first_line=str(raw_r.get("summary") or raw_r.get("status") or "")[:80],
+                    view_url=f"/inbox?thread=case-{cid}",
+                )
+            )
+    if q_items:
+        data.update(
+            build_batch_data(
+                q_items,
+                BatchCounts(matched=int(response.row_count or len(q_items)), acted=len(q_items)),
+                approval_ids=[],
+                view_all_url="/inbox",
+                view_all_label=f"Open {len(q_items)} in Inbox",
+            )
+        )
     return StepResult(step.intent, response.ok, response.answer, data, None)

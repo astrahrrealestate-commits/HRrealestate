@@ -115,7 +115,8 @@ def render_case_lines(cases: Sequence[CaseBrief], detail: int = DETAIL_CASES, ma
     used = 0
     omitted = 0
     for i, c in enumerate(cases):
-        head = f"case: {c.case_id} | {c.label} | {c.state} | {c.urgency}"
+        reply_tag = " | awaiting_reply" if c.awaiting_reply else ""
+        head = f"case: {c.case_id} | {c.label} | {c.state} | {c.urgency}{reply_tag}"
         line = f"{head}\n  {' '.join(c.summary.split())[:SUMMARY_CHARS]}" if i < detail else head
         if lines and used + len(line) + 1 > max_chars - NOTE_RESERVE:
             omitted = len(cases) - i

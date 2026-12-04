@@ -167,7 +167,7 @@ def fake_quote_reader(prompt: str) -> dict[str, object]:
     refused = _NOT_QUOTE.search(text) and not _QUOTE_WORDS.search(text)
     if not priced or refused:
         return {"lines": [], "total": None, "quote_date": None, "work_date": None, "vat_included": None,
-                "is_quote": False}  # fmt: skip
+                "is_quote": False, "review_notes": []}  # fmt: skip
     doc_vat = _vat(text)
     totals = [ln for ln in priced if _TOTAL.search(ln) or _LUMP.search(ln)]
     items = [i for ln in priced if ln not in totals and (i := _item(ln, doc_vat)) is not None]
@@ -176,7 +176,7 @@ def fake_quote_reader(prompt: str) -> dict[str, object]:
     quote_date, work_date = _dates(text, date.fromisoformat(received.group(1)) if received else None)
     return {
         "lines": items[:MAX_QUOTE_LINES], "total": _money(*total) if total else None, "quote_date": quote_date,
-        "work_date": work_date, "vat_included": doc_vat, "is_quote": True,
+        "work_date": work_date, "vat_included": doc_vat, "is_quote": True, "review_notes": [],
     }  # fmt: skip
 
 
