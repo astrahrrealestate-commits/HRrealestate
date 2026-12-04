@@ -4,6 +4,7 @@ import { SuperAgentProvider } from "@/context/SuperAgentContext";
 import { SidebarProvider } from "@/context/SidebarContext";
 import { AuthProvider } from "@/context/AuthContext";
 import { LanguageProvider } from "@/context/LanguageContext";
+import { CommandPaletteProvider } from "@/context/CommandPaletteContext";
 import { CommandPalette } from "@/components/layout/CommandPalette";
 import { SectionGuard } from "@/components/layout/SectionGuard";
 import { AppFrame } from "@/components/layout/AppFrame";
@@ -35,11 +36,13 @@ export default function RootLayout({
           <AuthProvider>
             <SuperAgentProvider>
               <SidebarProvider>
-                <ApiHealthBanner />
-                <AppFrame>
-                  <SectionGuard>{children}</SectionGuard>
-                </AppFrame>
-                <CommandPalette />
+                <CommandPaletteProvider>
+                  <ApiHealthBanner />
+                  <AppFrame>
+                    <SectionGuard>{children}</SectionGuard>
+                  </AppFrame>
+                  <CommandPalette />
+                </CommandPaletteProvider>
               </SidebarProvider>
             </SuperAgentProvider>
           </AuthProvider>

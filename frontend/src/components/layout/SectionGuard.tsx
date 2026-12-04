@@ -44,7 +44,7 @@ export function SectionGuard({ children }: { children: React.ReactNode }) {
             href={SECTION_HOME[firstOpen]}
             className="inline-block text-xs font-semibold px-3 py-1.5 rounded-md border border-[var(--line)] bg-[var(--pane)] hover:bg-[var(--selected)]"
           >
-            Go to {firstOpen === "inbox" ? "messages" : firstOpen}
+            Go to {firstOpen === "inbox" ? "emails" : firstOpen}
           </Link>
         ) : (
           <p className="text-xs text-[var(--ink-3)]">Your profile has no sections yet.</p>
