@@ -16,7 +16,6 @@ import {
   ClipboardCheck,
   Eye,
   CalendarCheck2,
-  Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatClock, formatWeekdayDate, localDayNumber } from "@/lib/clock";
@@ -34,6 +33,7 @@ export interface CalendarApprovalsCardProps {
   initialEvents?: CalendarEvent[];
   onApproveSuccess?: (eventId: string, title: string) => void;
   onInviteAnswered?: (title: string, response: "accepted" | "declined" | "tentative") => void;
+  onCountsChange?: (counts: { pendingApprovals: number; pendingInvites: number; known: boolean }) => void;
   className?: string;
 }
 
@@ -68,6 +68,7 @@ export function CalendarApprovalsCard({
   initialEvents,
   onApproveSuccess,
   onInviteAnswered,
+  onCountsChange,
   className,
 }: CalendarApprovalsCardProps) {
   const { t } = useLanguage();
@@ -80,6 +81,7 @@ export function CalendarApprovalsCard({
   const [problem, setProblem] = useState<{ id: string; text: string } | null>(null);
   const [isExpanded, setIsExpanded] = useState<boolean>(false);
   const [filterMode, setFilterMode] = useState<"pending" | "all">("pending");
+  const [inviteState, setInviteState] = useState<{ count: number; known: boolean }>({ count: 0, known: false });
 
   useEffect(() => {
     if (initialEvents && initialEvents.length > 0) return;
@@ -107,6 +109,18 @@ export function CalendarApprovalsCard({
     () => events.filter((e) => e.status === "proposed"),
     [events]
   );
+
+  const handleInviteStateChange = React.useCallback((count: number, known: boolean) => {
+    setInviteState({ count, known });
+  }, []);
+
+  useEffect(() => {
+    onCountsChange?.({
+      pendingApprovals: pendingEvents.length,
+      pendingInvites: inviteState.count,
+      known: fresh || !isLoading || inviteState.known,
+    });
+  }, [pendingEvents.length, inviteState.count, inviteState.known, fresh, isLoading, onCountsChange]);
 
   const displayedEvents = useMemo(() => {
     const list = filterMode === "pending" ? pendingEvents : events;
@@ -239,27 +253,40 @@ export function CalendarApprovalsCard({
         </div>
       </div>
 
-      <IncomingInvitesSection onAnswered={onInviteAnswered} />
+      <IncomingInvitesSection onAnswered={onInviteAnswered} onStateChange={handleInviteStateChange} />
 
       {/* Content list */}
       {isLoading ? (
-        <div className="p-6 space-y-3">
+        <div className="p-4 space-y-2.5">
           {[1, 2].map((i) => (
             <div
               key={i}
-              className="h-20 bg-[var(--bg)]/40 rounded-lg animate-pulse border border-[var(--line)]"
+              className="h-16 bg-[var(--bg)]/50 rounded-lg animate-pulse border border-[var(--line)]"
             />
           ))}
         </div>
       ) : displayedEvents.length === 0 ? (
-        <div className="p-8 text-center bg-[var(--pane)] space-y-2">
-          <CalendarCheck2 className="w-7 h-7 text-emerald-600 dark:text-emerald-400 mx-auto stroke-[1.5]" />
-          <p className="text-sm font-semibold text-[var(--ink)]">
-            {t("All visits approved and synced")}
-          </p>
-          <p className="text-xs text-[var(--ink-3)] max-w-md mx-auto">
-            {t("No appointments or contractor visits currently require your sign-off.")}
-          </p>
+        <div className="px-4 py-4 flex items-center justify-between gap-3 bg-[var(--pane)]">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CalendarCheck2 className="w-4 h-4 text-[var(--ink-3)] shrink-0 stroke-[1.5]" />
+            <div className="min-w-0">
+              <p className="text-[13px] font-medium text-[var(--ink)] truncate">
+                {t("All visits approved and synced")}
+              </p>
+              <p className="text-[11.5px] text-[var(--ink-3)] truncate">
+                {t("No appointments or contractor visits currently require your sign-off.")}
+              </p>
+            </div>
+          </div>
+          {events.length > 0 && filterMode === "pending" && (
+            <button
+              type="button"
+              onClick={() => setFilterMode("all")}
+              className="text-xs font-medium text-[var(--ink-2)] hover:text-[var(--ink)] hover:underline whitespace-nowrap cursor-pointer shrink-0"
+            >
+              {t("All")} ({events.length})
+            </button>
+          )}
         </div>
       ) : (
         <div className="divide-y divide-[var(--line)]">

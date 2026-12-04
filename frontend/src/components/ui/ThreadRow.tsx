@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Check, Clock, MessageSquareText } from "lucide-react";
+import { Check, Clock, MailOpen, MessageSquareText, Paperclip } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/Avatar";
 import { formatListTime } from "@/lib/dateUtils";
@@ -26,6 +26,8 @@ export interface ThreadRowItem {
   waitStatus?: "waiting" | "chased" | "escalated" | "promise" | string;
   dueAt?: string | null;
   count?: number;
+  /** One of the messages carries a file. */
+  hasAttachment?: boolean;
   isRead?: boolean;
   roleLabel?: string;
   category?: string;
@@ -45,6 +47,8 @@ export interface ThreadRowProps {
   onSelect?: () => void;
   onDone?: (e: React.MouseEvent) => void;
   onSnooze?: (e: React.MouseEvent) => void;
+  /** Shown on hover for a read row, like Gmail. */
+  onMarkUnread?: (e: React.MouseEvent) => void;
   onAskAstra?: (e: React.MouseEvent) => void;
   onChase?: (e: React.MouseEvent) => void;
   actionLabel?: string;
@@ -58,7 +62,8 @@ export interface ThreadRowProps {
  * - Line 3: snippet in grey with optional "✦ Draft ready ·" (orange) or "You: " prefix
  * - Right under time: "Urgent" or "Xd waiting" in --accent-ink, plus count if > 1
  * - 8px orange dot at row start for unanswered/needs_you
- * - Selected state: bg-[var(--selected)] + 2px ink left bar
+ * - Selected state: a soft blue fill (no edge bar)
+ * - Hover (desktop): Done / Snooze / Mark unread take the place of the time, like Gmail
  */
 export function ThreadRow({
   t,
@@ -68,6 +73,7 @@ export function ThreadRow({
   onSelect,
   onDone,
   onSnooze,
+  onMarkUnread,
   onAskAstra,
   onChase,
   actionLabel,
@@ -85,6 +91,11 @@ export function ThreadRow({
   const chaseCount = t.chaseCount ?? 0;
   const chaseTag = chaseCount > 0 ? ` · Chase ${chaseCount}/${t.chaseLimit ?? 2}` : "";
   const isEscalated = t.waitStatus === "escalated";
+  const canMarkUnread = Boolean(onMarkUnread) && !isUnread;
+  const hasHoverActions = Boolean(onDone || onSnooze || canMarkUnread);
+  const messageCount = t.count ?? 1;
+  const hoverBtn =
+    "p-1 rounded text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--selected)] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]";
   const dueShort =
     t.dueAt && !isNaN(new Date(t.dueAt).getTime())
       ? new Date(t.dueAt).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })
@@ -175,7 +186,7 @@ export function ThreadRow({
         // Transparent, understated row styling: calm transparent surface with subtle soft highlight
         !selected && "bg-transparent hover:bg-black/[0.025] dark:hover:bg-white/[0.035]",
         checked && !selected && "bg-[#1a73e8]/[0.035]",
-        selected && "bg-[#1a73e8]/[0.06] text-[var(--ink)] shadow-[inset_2px_0_0_#1a73e8]",
+        selected && "bg-[#1a73e8]/[0.07] text-[var(--ink)]",
         className
       )}
     >
@@ -217,6 +228,9 @@ export function ThreadRow({
             )}
           >
             {t.contactName}
+            {messageCount > 1 && (
+              <span className="ml-1.5 text-[11.5px] font-normal text-[var(--ink-3)] tabular-nums">{messageCount}</span>
+            )}
           </span>
           {formattedTime ? (
             <time
@@ -271,10 +285,8 @@ export function ThreadRow({
         <div className="flex sm:hidden flex-wrap items-center gap-1.5 mt-1.5 text-xs">
           {urgencyAndWaitBadges}
           {askAstraButton}
-          {(t.count ?? 1) > 1 && (
-            <span className="text-[var(--ink-3)] text-[11px] tabular-nums ml-auto">
-              {t.count} msgs
-            </span>
+          {t.hasAttachment && (
+            <Paperclip className="w-3 h-3 text-[var(--ink-3)] ml-auto" aria-label="Has attachment" />
           )}
         </div>
       </div>
@@ -285,14 +297,64 @@ export function ThreadRow({
           <time
             suppressHydrationWarning
             className={cn(
-              "font-mono text-[12px]",
+              "font-mono text-[12px] inline-flex items-center gap-1",
+              hasHoverActions && "group-hover:hidden group-focus-within:hidden",
               isUnread ? "font-bold text-[var(--ink)]" : "font-medium text-[var(--ink-3)]"
             )}
             title={isoTime || formattedTime}
           >
+            {t.hasAttachment && <Paperclip className="w-3 h-3 text-[var(--ink-3)]" aria-label="Has attachment" />}
             {formattedTime}
           </time>
         ) : null}
+
+        {/* Quick hover actions (Section 5.2), in place of the time like Gmail */}
+        {hasHoverActions && (
+          <span className="hidden group-hover:inline-flex group-focus-within:inline-flex items-center gap-0.5 -mr-1 -mt-0.5">
+            {onDone && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDone(e);
+                }}
+                title="Mark as done (e)"
+                aria-label="Mark as done"
+                className={hoverBtn}
+              >
+                <Check className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {onSnooze && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSnooze(e);
+                }}
+                title="Snooze"
+                aria-label="Snooze"
+                className={hoverBtn}
+              >
+                <Clock className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {canMarkUnread && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onMarkUnread?.(e);
+                }}
+                title="Mark as unread"
+                aria-label="Mark as unread"
+                className={hoverBtn}
+              >
+                <MailOpen className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </span>
+        )}
 
         <div className="flex items-center gap-1.5">
           {urgencyAndWaitBadges}
@@ -305,46 +367,6 @@ export function ThreadRow({
 
           {askAstraButton}
 
-          {/* Quick hover actions: Done & Snooze (Section 5.2) */}
-          {(onDone || onSnooze) && (
-            <span className="hidden group-hover:inline-flex items-center gap-0.5 -mr-1">
-              {onDone && (
-                <span
-                  role="button"
-                  tabIndex={0}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDone(e);
-                  }}
-                  title="Mark as done"
-                  className="p-1 rounded text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--selected)] transition-colors cursor-pointer"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                </span>
-              )}
-              {onSnooze && (
-                <span
-                  role="button"
-                  tabIndex={0}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSnooze(e);
-                  }}
-                  title="Snooze"
-                  className="p-1 rounded text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--selected)] transition-colors cursor-pointer"
-                >
-                  <Clock className="w-3.5 h-3.5" />
-                </span>
-              )}
-            </span>
-          )}
-
-          {/* Thread message count if over 1 */}
-          {(t.count ?? 1) > 1 && (
-            <span className="text-[var(--ink-3)] text-xs tabular-nums">
-              {t.count}
-            </span>
-          )}
         </div>
       </span>
     </div>

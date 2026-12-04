@@ -1,0 +1,77 @@
+export const todayTranslations = {
+  "today.synced_at": { en: "Synced", nl: "Gesynchroniseerd" },
+  "today.daily_pulse": { en: "Daily pulse", nl: "Dagelijkse pulse" },
+  "today.weekly_recap": { en: "Weekly recap", nl: "Weekoverzicht" },
+  "today.hey": { en: "Hey", nl: "Hoi" },
+  "today.weekly_review": { en: "Weekly executive review", nl: "Wekelijks overzicht" },
+  "today.sent_this_week": { en: "sent this week", nl: "deze week verzonden" },
+  "today.breakdown": { en: "Breakdown", nl: "Details" },
+  "today.hide_breakdown": { en: "Hide breakdown", nl: "Verberg details" },
+  "today.morning_memo": { en: "Morning Executive Memo", nl: "Ochtendmemo" },
+  "today.weekly_memo": { en: "Weekly Executive Memo", nl: "Weekmemo" },
+  "today.counting": {
+    en: "counting what needs your call…",
+    nl: "tellen wat uw aandacht vraagt…",
+  },
+  "today.live_desk_prefix": {
+    en: "Here is your live portfolio desk:",
+    nl: "Dit is uw actuele portefeuilleoverzicht:",
+  },
+  "today.emails_need_reply": {
+    en: "emails need reply",
+    nl: "e-mails wachten op antwoord",
+  },
+  "today.is_urgent": { en: "is urgent", nl: "is urgent" },
+  "today.are_urgent": { en: "are urgent", nl: "zijn urgent" },
+  "today.reminders_due": { en: "reminders due", nl: "herinneringen vervallen" },
+  "today.reminder_due": { en: "reminder due", nl: "herinnering vervalt" },
+  "today.emergency_singular": {
+    en: "critical incident requires immediate action",
+    nl: "kritiek incident vereist directe actie",
+  },
+  "today.emergency_plural": {
+    en: "critical incidents require immediate action",
+    nl: "kritieke incidenten vereisen directe actie",
+  },
+  "today.review_now": { en: "Review now", nl: "Nu bekijken" },
+  "today.reminders_title": {
+    en: "Reminders & Monthly Bills",
+    nl: "Herinneringen & Maandelijkse Facturen",
+  },
+  "today.reminders_add": { en: "Add reminder", nl: "Toevoegen" },
+  "today.reminders_empty": {
+    en: "No active reminders. Add monthly bills like AWS or Gemini above.",
+    nl: "Geen actieve herinneringen. Voeg hierboven maandelijkse facturen zoals AWS of Gemini toe.",
+  },
+  "today.reminders_monthly": { en: "Monthly", nl: "Maandelijks" },
+  "today.reminders_weekly": { en: "Weekly", nl: "Wekelijks" },
+  "today.reminders_once": { en: "One-time", nl: "Eenmalig" },
+  "today.reminders_mark_done": { en: "Done", nl: "Voltooid" },
+  "today.reminders_snooze": { en: "Snooze 1d", nl: "Uitstellen 1d" },
+  "today.upcoming_title": { en: "Upcoming Rent Due", nl: "Aankomende Huurfacturen" },
+  "today.upcoming_empty": {
+    en: "All scheduled rent invoices for the current cycle are settled.",
+    nl: "Alle geplande huurfacturen voor de huidige periode zijn voldaan.",
+  },
+  "today.upcoming_view_ledger": { en: "View full ledger", nl: "Bekijk volledig grootboek" },
+  "today.kpi_rent_not_mirrored": {
+    en: "BRIXX rent ledger not yet mirrored",
+    nl: "BRIXX-huuradministratie nog niet gesynchroniseerd",
+  },
+  "today.kpi_due": { en: "due", nl: "vervalt" },
+  "today.brixx_title": { en: "From BRIXX", nl: "Uit BRIXX" },
+  "today.brixx_tickets": { en: "Maintenance tickets", nl: "Onderhoudsmeldingen" },
+  "today.brixx_leases": {
+    en: "Leases ending within 90 days",
+    nl: "Contracten eindigend binnen 90 dagen",
+  },
+  "today.brixx_rent": {
+    en: "Rent arrears (Exact Online)",
+    nl: "Huurachterstand (Exact Online)",
+  },
+  "today.brixx_empty": {
+    en: "No open BRIXX tickets, expiring leases, or overdue rent.",
+    nl: "Geen openstaande BRIXX-meldingen, aflopende contracten of achterstanden.",
+  },
+  "today.open_full_inbox": { en: "Open full Inbox", nl: "Open volledig Postvak" },
+};

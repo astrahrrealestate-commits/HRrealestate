@@ -12,7 +12,9 @@ import { FilterBar, FilterTab, FilterGroup, SortChoice } from "@/components/ui/F
 import { ResizeHandle, usePersistedPaneSize } from "@/components/ui/ResizableSplit";
 import { InboxThreadList } from "@/components/inbox/InboxThreadList";
 import { InboxConversationView } from "@/components/inbox/InboxConversationView";
-import { InboxComposeModal } from "@/components/inbox/InboxComposeModal";
+import { useCompose } from "@/context/ComposeContext";
+import { ShortcutHelp } from "@/components/inbox/ShortcutHelp";
+import { inboxShortcut, parseInboxSearch, REPLY_SHORTCUT_EVENT } from "@/lib/inboxSearch";
 import { formatClock } from "@/lib/clock";
 import { matchesFilters, matchesTab, isActivelySnoozed } from "@/lib/inboxFilters";
 import { facetCount, filterParams, urlFilterIds, type Facets } from "@/lib/inboxQuery";
@@ -100,18 +102,22 @@ function InboxContent() {
   const searchParam = searchParams?.get("search") || "";
   const tabParam = searchParams?.get("tab") || "";
   const urgencyParam = searchParams?.get("urgency") || "";
+  const categoryParam = searchParams?.get("category") || "";
 
   const [activeTab, setActiveTab] = useState<string>(() =>
     ["needs_you", "unread", "snoozed", "all", "done"].includes(tabParam) ? tabParam : "all"
   );
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedFilterIds, setSelectedFilterIds] = useState<string[]>(() => urlFilterIds(urgencyParam));
+  const [selectedFilterIds, setSelectedFilterIds] = useState<string[]>(() =>
+    urlFilterIds(urgencyParam, categoryParam)
+  );
   const [sortBy, setSortBy] = useState<string>("latest");
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
   const [toast, setToast] = useState<{ message: string; actionLabel?: string; onAction?: () => void } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
-  const [isComposeOpen, setIsComposeOpen] = useState<boolean>(false);
+  const { openCompose } = useCompose();
+  const [isShortcutHelpOpen, setIsShortcutHelpOpen] = useState(false);
   const [showThreadsDrawer, setShowThreadsDrawer] = useState<boolean>(false);
   const [isMobile, setIsMobile] = useState<boolean>(false);
   const [layoutMode, setLayoutMode] = useState<InboxLayoutMode>("vertical");
@@ -123,8 +129,10 @@ function InboxContent() {
   }, [tabParam]);
 
   useEffect(() => {
-    if (urgencyParam) setSelectedFilterIds(urlFilterIds(urgencyParam));
-  }, [urgencyParam]);
+    if (urgencyParam || categoryParam) {
+      setSelectedFilterIds(urlFilterIds(urgencyParam, categoryParam));
+    }
+  }, [urgencyParam, categoryParam]);
 
   const {
     size: listWidth,
@@ -266,7 +274,14 @@ function InboxContent() {
     return true;
   };
 
-  const filters = useMemo(() => filterParams(selectedFilterIds), [selectedFilterIds]);
+  // Gmail-style operators in the search box (from:tenants, in:gmail, is:unread …) become ticks and a tab.
+  const parsedSearch = useMemo(() => parseInboxSearch(searchQuery), [searchQuery]);
+  const effectiveFilterIds = useMemo(
+    () => (parsedSearch.filterIds.length ? [...new Set([...selectedFilterIds, ...parsedSearch.filterIds])] : selectedFilterIds),
+    [selectedFilterIds, parsedSearch.filterIds]
+  );
+  const effectiveTab = parsedSearch.tab ?? activeTab;
+  const filters = useMemo(() => filterParams(effectiveFilterIds), [effectiveFilterIds]);
 
   const apiSort = useMemo<"recent" | "oldest" | "priority">(() => {
     if (sortBy === "urgency") return "priority";
@@ -275,8 +290,8 @@ function InboxContent() {
   }, [sortBy]);
 
   const query = useMemo(
-    () => ({ ...filters, tab: activeTab, search: searchQuery, sort: apiSort }),
-    [filters, activeTab, searchQuery, apiSort]
+    () => ({ ...filters, tab: effectiveTab, search: parsedSearch.text, sort: apiSort }),
+    [filters, effectiveTab, parsedSearch.text, apiSort]
   );
   const queryKey = JSON.stringify(query);
   // The query on screen: an answer to any other one (a filter changed while it was in flight) is dropped.
@@ -690,8 +705,8 @@ function InboxContent() {
     // The server already filtered and searched; keep the currently open unread row visible until tab switch.
     const result = threads.filter(
       (t) =>
-        (matchesTab(t, activeTab) || (activeTab === "unread" && t.id === selectedThreadId)) &&
-        matchesFilters(t, selectedFilterIds)
+        (matchesTab(t, effectiveTab) || (effectiveTab === "unread" && t.id === selectedThreadId)) &&
+        matchesFilters(t, effectiveFilterIds)
     );
 
     const urgencyTier = (t: InboxThread) => {
@@ -711,31 +726,41 @@ function InboxContent() {
     });
 
     return result;
-  }, [threads, activeTab, selectedFilterIds, sortBy]);
+  }, [threads, effectiveTab, effectiveFilterIds, sortBy]);
 
-  // Keyboard navigation: j / k across filtered list, c for compose
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (["INPUT", "TEXTAREA"].includes((e.target as HTMLElement)?.tagName)) return;
-      if (e.key === "j" || e.key === "k") {
-        const currentIndex = filteredAndSortedThreads.findIndex((t) => t.id === selectedThreadId);
-        if (e.key === "j" && currentIndex < filteredAndSortedThreads.length - 1) {
-          e.preventDefault();
-          handleSelectThread(filteredAndSortedThreads[currentIndex + 1].id);
-        } else if (e.key === "k" && currentIndex > 0) {
-          e.preventDefault();
-          handleSelectThread(filteredAndSortedThreads[currentIndex - 1].id);
-        }
-      } else if (e.key === "c" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault();
-        setIsComposeOpen(true);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [filteredAndSortedThreads, selectedThreadId, handleSelectThread]);
 
   const activeThread = findMatchingThread(threads, selectedThreadId) || null;
+
+  // Gmail keyboard shortcuts (j/k, c, r, e, b, Shift+U, ?). The latest handler runs; the listener is added once.
+  const shortcutRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  useEffect(() => {
+    shortcutRef.current = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable)) return;
+      if (el?.closest?.("[role=dialog]") && e.key !== "Escape") return;
+      const action = inboxShortcut(e);
+      if (!action) return;
+      const list = filteredAndSortedThreads;
+      const at = list.findIndex((t) => t.id === selectedThreadId);
+      const id = activeThread?.id;
+      if (action === "next" && at < list.length - 1) handleSelectThread(list[at + 1].id);
+      else if (action === "prev" && at > 0) handleSelectThread(list[at - 1].id);
+      else if (action === "compose") openCompose();
+      else if (action === "done" && id) void handleMarkDone(id);
+      else if (action === "snooze" && id) void handleSnooze(id);
+      else if (action === "unread" && id) handleMarkUnread(id);
+      else if (action === "reply" && id) window.dispatchEvent(new Event(REPLY_SHORTCUT_EVENT));
+      else if (action === "help") setIsShortcutHelpOpen(true);
+      else if (action === "close" && isShortcutHelpOpen) setIsShortcutHelpOpen(false);
+      else return;
+      e.preventDefault();
+    };
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => shortcutRef.current(e);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const unreadOpenId = activeThread && activeThread.isRead === false && threadParam ? activeThread.id : "";
   const readOnOpenRef = useRef("");
   useEffect(() => {
@@ -819,7 +844,7 @@ function InboxContent() {
       <div className="flex items-center gap-1.5 shrink-0">
         <button
           type="button"
-          onClick={() => setIsComposeOpen(true)}
+          onClick={() => openCompose()}
           className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-[#0A1B2F] hover:bg-[#142c47] text-white text-[12px] font-semibold transition-all cursor-pointer shadow-2xs shrink-0"
           title="Compose new message (c)"
         >
@@ -909,7 +934,7 @@ function InboxContent() {
             sortOptions={sortOptions}
             sortBy={sortBy}
             onSortChange={setSortBy}
-            searchPlaceholder="Search threads (press /)..."
+            searchPlaceholder="Search, or try from:tenants is:unread  (/ to focus, ? for shortcuts)"
             headerStrip={inboxHeaderStrip}
           />
 
@@ -956,6 +981,7 @@ function InboxContent() {
               onSelectThread={handleSelectThread}
               onDone={handleMarkDone}
               onSnooze={handleSnooze}
+              onMarkUnread={handleMarkUnread}
               hasMore={hasMore}
               isLoadingMore={isLoadingMore}
               onLoadMore={handleLoadMore}
@@ -1023,11 +1049,7 @@ function InboxContent() {
         </div>
       </div>
 
-      <InboxComposeModal
-        isOpen={isComposeOpen}
-        onClose={() => setIsComposeOpen(false)}
-        onToast={showToast}
-      />
+      {isShortcutHelpOpen && <ShortcutHelp onClose={() => setIsShortcutHelpOpen(false)} />}
 
       {toast && (
         <div className="fixed bottom-6 right-6 z-50 bg-[#0A0A0A] text-[#FFFFFF] text-[13px] font-semibold px-4 py-2.5 rounded-[12px] shadow-lg flex items-center gap-2.5 animate-in fade-in slide-in-from-bottom-2 duration-150">

@@ -3,25 +3,24 @@
 import React from "react";
 import { cn } from "@/lib/utils";
 import type { CategorySummaryItem } from "@/lib/api";
-import { tabDisplay, type BusinessCategory, type DashboardTab } from "@/lib/categories";
+import { tabDisplay, type BusinessCategory } from "@/lib/categories";
+import { useLanguage } from "@/context/LanguageContext";
+import { categoryLabel } from "@/lib/categoryLabels";
 
 interface CategoryTabsProps {
   summaries: readonly CategorySummaryItem[];
-  activeCategory: DashboardTab;
-  onSelect: (category: DashboardTab) => void;
-  showAllTab?: boolean;
-  allCount?: number | null;
-  allHasUrgent?: boolean;
+  activeCategory: BusinessCategory;
+  onSelect: (category: BusinessCategory) => void;
 }
 
 export function CategoryTabs({
   summaries,
   activeCategory,
   onSelect,
-  showAllTab = false,
-  allCount = null,
-  allHasUrgent = false,
 }: CategoryTabsProps) {
+  const { language } = useLanguage();
+  const lang = language === "nl" ? "nl" : "en";
+
   return (
     <div
       role="tablist"
@@ -30,7 +29,8 @@ export function CategoryTabs({
     >
       {summaries.map((summary) => {
         const isActive = summary.category === activeCategory;
-        const { label, count, hasUrgent } = tabDisplay(summary);
+        const { count, hasUrgent } = tabDisplay(summary);
+        const label = categoryLabel(summary.category, lang) ?? summary.label;
         const hasEmergency = (summary.emergency ?? 0) > 0;
         return (
           <button
@@ -41,7 +41,7 @@ export function CategoryTabs({
             data-category={summary.category}
             onClick={() => onSelect(summary.category as BusinessCategory)}
             className={cn(
-              "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer",
+              "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ink)]",
               isActive
                 ? "bg-[var(--ink)] text-white font-semibold shadow-2xs"
                 : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)]"
@@ -64,54 +64,18 @@ export function CategoryTabs({
                 className={cn(
                   "w-1.5 h-1.5 rounded-full",
                   hasEmergency
-                    ? isActive ? "bg-rose-400" : "bg-[#E14D12]"
-                    : isActive ? "bg-amber-300" : "bg-[var(--accent)]"
+                    ? isActive
+                      ? "bg-rose-400"
+                      : "bg-[#E14D12]"
+                    : isActive
+                      ? "bg-amber-300"
+                      : "bg-[var(--accent)]"
                 )}
               />
             )}
           </button>
         );
       })}
-      {showAllTab && (() => {
-        const isAllActive = activeCategory === "all";
-        return (
-          <button
-            key="all"
-            type="button"
-            role="tab"
-            aria-selected={isAllActive}
-            data-category="all"
-            onClick={() => onSelect("all")}
-            className={cn(
-              "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer",
-              isAllActive
-                ? "bg-[var(--ink)] text-white font-semibold shadow-2xs"
-                : "text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)]"
-            )}
-          >
-            <span>BRIXX &amp; Calendar</span>
-            {allCount !== null && allCount > 0 && (
-              <span
-                className={cn(
-                  "tabular-nums text-[11px] font-semibold",
-                  isAllActive ? "text-white/85" : "text-[var(--ink-3)]"
-                )}
-              >
-                {allCount}
-              </span>
-            )}
-            {allHasUrgent && (
-              <span
-                aria-label="urgent"
-                className={cn(
-                  "w-1.5 h-1.5 rounded-full",
-                  isAllActive ? "bg-amber-300" : "bg-[var(--accent)]"
-                )}
-              />
-            )}
-          </button>
-        );
-      })()}
     </div>
   );
 }

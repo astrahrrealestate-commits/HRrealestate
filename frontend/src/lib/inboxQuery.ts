@@ -1,3 +1,5 @@
+import { isBusinessCategory } from "@/lib/categoryLabels";
+
 /**
  * The inbox's filter ticks as server parameters, and the server's counts back onto the ticks. The server filters and
  * counts every thread; the page only ever holds one page of them.
@@ -58,8 +60,11 @@ export function facetCount(facets: Facets | undefined, optionId: string): number
   return option ? (facets?.[option.group]?.[option.value] ?? 0) : 0;
 }
 
-/** The ticks a link like `/inbox?tab=needs_you&urgency=urgent` opens with. */
-export function urlFilterIds(urgency: string): string[] {
-  if (urgency === "urgent") return ["urg_emergency", "urg_high"];
-  return ["emergency", "high", "low"].includes(urgency) ? [`urg_${urgency}`] : [];
+/** The ticks a link like `/inbox?tab=needs_you&urgency=urgent&category=maintenance` opens with. */
+export function urlFilterIds(urgency: string, category?: string): string[] {
+  const ids: string[] = [];
+  if (urgency === "urgent") ids.push("urg_emergency", "urg_high");
+  else if (["emergency", "high", "low"].includes(urgency)) ids.push(`urg_${urgency}`);
+  if (category && isBusinessCategory(category)) ids.push(`type_${category}`);
+  return ids;
 }

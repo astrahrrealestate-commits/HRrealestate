@@ -5,6 +5,7 @@ import { SidebarProvider } from "@/context/SidebarContext";
 import { AuthProvider } from "@/context/AuthContext";
 import { LanguageProvider } from "@/context/LanguageContext";
 import { CommandPaletteProvider } from "@/context/CommandPaletteContext";
+import { ComposeProvider } from "@/context/ComposeContext";
 import { CommandPalette } from "@/components/layout/CommandPalette";
 import { SectionGuard } from "@/components/layout/SectionGuard";
 import { AppFrame } from "@/components/layout/AppFrame";
@@ -38,9 +39,11 @@ export default function RootLayout({
               <SidebarProvider>
                 <CommandPaletteProvider>
                   <ApiHealthBanner />
-                  <AppFrame>
-                    <SectionGuard>{children}</SectionGuard>
-                  </AppFrame>
+                  <ComposeProvider>
+                    <AppFrame>
+                      <SectionGuard>{children}</SectionGuard>
+                    </AppFrame>
+                  </ComposeProvider>
                   <CommandPalette />
                 </CommandPaletteProvider>
               </SidebarProvider>

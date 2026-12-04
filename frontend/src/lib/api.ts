@@ -13,9 +13,8 @@ import { sharedRequest } from "@/lib/sharedRequest";
 import { waitForDelivery, type Delivery } from "@/lib/delivery";
 import type { SendRecipients } from "@/lib/emailRecipients";
 import { localDayNumber, localWallToDate } from "@/lib/clock";
-import { PulseMetrics, AutonomousActionLog } from "@/types/dashboard";
+import { PulseMetrics } from "@/types/dashboard";
 import type { BusinessCategory } from "@/lib/categoryLabels";
-import { RECENT_AUTONOMOUS_LOGS } from "@/data/mockData";
 import { StalledItem } from "@/components/today/UnresponsiveRadarCard";
 import { getContactDisplayName, getSnippet, getUnifiedThreadId } from "@/lib/selectors";
 import { acceptedTurn, recoverAnswer, type AcceptedTurn } from "./askRecovery";
@@ -610,6 +609,238 @@ export async function fetchSentMail(params?: {
   }
 }
 
+export type DraftSource = "estateos" | "gmail";
+export type DraftFilter = "all" | DraftSource;
+
+export interface DraftItem {
+  id: string;
+  source: DraftSource;
+  kind: "reply" | "compose" | "gmail";
+  actionId: string | null;
+  approvalId: string | null;
+  caseId: string | null;
+  gmailDraftId: string | null;
+  threadRef: string | null;
+  mailbox: string | null;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  snippet: string;
+  body: string;
+  bodyHtml: string | null;
+  variants: string[];
+  editable: boolean;
+  sendable: boolean;
+  updatedAt: string;
+}
+
+export interface DraftListResponse {
+  items: DraftItem[];
+  total: number;
+  counts: { all: number; estateos: number; gmail: number };
+  hasMore: boolean;
+  gmailConnected: boolean;
+}
+
+export async function fetchDrafts(params?: {
+  source?: DraftFilter;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<DraftListResponse | null> {
+  try {
+    const query = new URLSearchParams();
+    if (params?.source && params.source !== "all") query.set("source", params.source);
+    if (params?.q?.trim()) query.set("q", params.q.trim());
+    if (params?.limit) query.set("limit", String(params.limit));
+    if (params?.offset) query.set("offset", String(params.offset));
+    const qs = query.toString();
+    const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/drafts${qs ? `?${qs}` : ""}`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as DraftListResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveComposeDraft(payload: {
+  to: string;
+  cc?: string[];
+  bcc?: string[];
+  subject: string;
+  body: string;
+}): Promise<{ ok: true; item: DraftItem } | { ok: false; error: string }> {
+  try {
+    const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/drafts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => null)) as { detail?: string } | null;
+      return { ok: false, error: err?.detail || "Could not save draft." };
+    }
+    return { ok: true, item: (await res.json()) as DraftItem };
+  } catch {
+    return { ok: false, error: "Could not reach server to save draft." };
+  }
+}
+
+export async function updateDraft(
+  draftId: string,
+  payload: { to?: string; cc?: string[]; bcc?: string[]; subject?: string; body?: string }
+): Promise<{ ok: true; item: DraftItem } | { ok: false; error: string }> {
+  try {
+    const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/drafts/${encodeURIComponent(draftId)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => null)) as { detail?: string } | null;
+      return { ok: false, error: err?.detail || "Could not update draft." };
+    }
+    return { ok: true, item: (await res.json()) as DraftItem };
+  } catch {
+    return { ok: false, error: "Could not reach server to update draft." };
+  }
+}
+
+export async function sendDraft(
+  draftId: string,
+  payload: { choice?: string; body?: string; to?: string; cc?: string[]; bcc?: string[]; subject?: string }
+): Promise<{ ok: boolean; delivered?: Delivery; error?: string }> {
+  try {
+    const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/drafts/${encodeURIComponent(draftId)}/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => null)) as { detail?: string } | null;
+      return { ok: false, error: err?.detail || "Could not send draft." };
+    }
+    const data = (await res.json()) as { actionId?: string; draftVersion?: number };
+    if (data.actionId) {
+      const delivered = await readDelivery(data.actionId, data.draftVersion ?? 1);
+      if (delivered.state === "failed" || delivered.state === "blocked") {
+        return { ok: false, delivered, error: delivered.reason ?? "Delivery was blocked or failed." };
+      }
+      return { ok: true, delivered };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "Could not reach server to send draft." };
+  }
+}
+
+export async function discardDraft(draftId: string): Promise<boolean> {
+  try {
+    const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/drafts/${encodeURIComponent(draftId)}`, {
+      method: "DELETE",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export interface SpamItem {
+  id: string;
+  threadRef: string | null;
+  mailbox: string;
+  fromAddr: string;
+  fromName: string | null;
+  to: string[];
+  subject: string;
+  snippet: string;
+  body: string;
+  bodyHtml: string | null;
+  receivedAt: string;
+}
+
+export interface SpamListResponse {
+  connected: boolean;
+  canModify: boolean;
+  mailbox: string | null;
+  items: SpamItem[];
+  nextPageToken: string | null;
+}
+
+export async function fetchSpamMessages(params?: {
+  q?: string;
+  limit?: number;
+  pageToken?: string;
+}): Promise<SpamListResponse | null> {
+  try {
+    const query = new URLSearchParams();
+    if (params?.q?.trim()) query.set("q", params.q.trim());
+    if (params?.limit) query.set("limit", String(params.limit));
+    if (params?.pageToken) query.set("page_token", params.pageToken);
+    const qs = query.toString();
+    const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/spam${qs ? `?${qs}` : ""}`, {
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as SpamListResponse;
+  } catch {
+    return null;
+  }
+}
+
+export async function markNotSpam(
+  messageId: string,
+  mailbox?: string
+): Promise<{ ok: boolean; synced?: number; error?: string }> {
+  try {
+    const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/spam/${encodeURIComponent(messageId)}/not-spam`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ mailbox: mailbox ?? null }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => null)) as { detail?: string } | null;
+      return { ok: false, error: err?.detail || "Could not move message to Inbox." };
+    }
+    const data = (await res.json()) as { synced?: number };
+    return { ok: true, synced: data.synced };
+  } catch {
+    return { ok: false, error: "Could not reach server." };
+  }
+}
+
+export async function trashSpamMessage(
+  messageId: string,
+  mailbox?: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/spam/${encodeURIComponent(messageId)}/trash`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ mailbox: mailbox ?? null }),
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => null)) as { detail?: string } | null;
+      return { ok: false, error: err?.detail || "Could not move message to Trash." };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "Could not reach server." };
+  }
+}
+
 export async function linkThreadTenant(
   caseId: string,
   tenantId: string | undefined,
@@ -684,14 +915,31 @@ export async function getDashboardPulse(): Promise<{ metrics: PulseMetrics | nul
         metrics: {
           needsYouCount: data.needsYouCount,
           emergencyCount: data.emergencyCount,
-          openRentTotalEur: data.openRentTotalEur,
-          overdueRentEur: data.overdueRentEur,
-          overdueTenantsCount: data.overdueTenantsCount,
+          openRentTotalEur: typeof data.openRentTotalEur === "number" ? data.openRentTotalEur : null,
+          overdueRentEur: typeof data.overdueRentEur === "number" ? data.overdueRentEur : null,
+          overdueTenantsCount: typeof data.overdueTenantsCount === "number" ? data.overdueTenantsCount : null,
+          rentDataAvailable: Boolean(data.rentDataAvailable),
           occupancyPercentage: data.occupancyPercentage,
           totalUnits: data.totalUnits,
           occupiedUnits: data.occupiedUnits,
           autonomousActionsWeek: data.autonomousActionsWeek,
           hoursSavedWeek: data.hoursSavedWeek,
+          totalTenantsCount: typeof data.totalTenantsCount === "number" ? data.totalTenantsCount : null,
+          expiringLeases90dCount:
+            typeof data.expiringLeases90dCount === "number" ? data.expiringLeases90dCount : null,
+          upcomingBillingsEur: typeof data.upcomingBillingsEur === "number" ? data.upcomingBillingsEur : null,
+          upcomingBillingsCount:
+            typeof data.upcomingBillingsCount === "number" ? data.upcomingBillingsCount : null,
+          nextBillingDueDate: typeof data.nextBillingDueDate === "string" ? data.nextBillingDueDate : null,
+          quoteMarketSummary:
+            data.quoteMarketSummary && typeof data.quoteMarketSummary === "object"
+              ? {
+                  reviewedCount: Number(data.quoteMarketSummary.reviewedCount ?? 0),
+                  aboveMarketCount: Number(data.quoteMarketSummary.aboveMarketCount ?? 0),
+                  potentialSavingsEur: Number(data.quoteMarketSummary.potentialSavingsEur ?? 0),
+                }
+              : null,
+          syncedAt: typeof data.syncedAt === "string" ? data.syncedAt : null,
         },
         isLive: true,
       };
@@ -750,6 +998,125 @@ export async function getDashboardAttention(): Promise<{
     // Offline: nothing to show
   }
   return { items: [], total: 0, urgentCount: 0, urgentExcludingRent: 0, isLive: false };
+}
+
+export type ReminderRecurrence = "none" | "monthly" | "weekly";
+export type ReminderCategory = "bill" | "ops" | "follow_up" | "general";
+
+export interface DashboardReminder {
+  id: string;
+  title: string;
+  due_date: string | null;
+  amount_eur: number | null;
+  recurrence: ReminderRecurrence;
+  category: ReminderCategory | string;
+  priority: "p1" | "p2" | "p3" | string;
+  overdue: boolean;
+  due_today: boolean;
+}
+
+export interface CreateReminderPayload {
+  title: string;
+  due_date?: string | null;
+  amount_eur?: number | null;
+  recurrence?: ReminderRecurrence;
+  category?: ReminderCategory;
+  priority?: "p1" | "p2" | "p3";
+}
+
+export async function getDashboardReminders(): Promise<{
+  items: DashboardReminder[];
+  total: number;
+  isLive: boolean;
+}> {
+  try {
+    const res = await apiFetch(`${BACKEND_BASE_URL}/api/dashboard/reminders`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data?.items)) {
+        return { items: data.items, total: data.total ?? data.items.length, isLive: true };
+      }
+    }
+  } catch {
+    // Offline: keep cached reminders
+  }
+  return { items: [], total: 0, isLive: false };
+}
+
+export async function createDashboardReminder(
+  payload: CreateReminderPayload
+): Promise<DashboardReminder | null> {
+  try {
+    const res = await apiFetch(`${BACKEND_BASE_URL}/api/dashboard/reminders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.ok) {
+      return (await res.json()) as DashboardReminder;
+    }
+  } catch {
+    // Network error
+  }
+  return null;
+}
+
+export async function completeDashboardReminder(
+  id: string
+): Promise<{ completed_id: string; next_reminder: DashboardReminder | null } | null> {
+  try {
+    const res = await apiFetch(
+      `${BACKEND_BASE_URL}/api/dashboard/reminders/${encodeURIComponent(id)}/done`,
+      {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        signal: AbortSignal.timeout(10000),
+      }
+    );
+    if (res.ok) {
+      return (await res.json()) as { completed_id: string; next_reminder: DashboardReminder | null };
+    }
+  } catch {
+    // Network error
+  }
+  return null;
+}
+
+export async function snoozeDashboardReminder(id: string, days = 1): Promise<boolean> {
+  try {
+    const res = await apiFetch(
+      `${BACKEND_BASE_URL}/api/dashboard/reminders/${encodeURIComponent(id)}/snooze`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ days }),
+        signal: AbortSignal.timeout(10000),
+      }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteDashboardReminder(id: string): Promise<boolean> {
+  try {
+    const res = await apiFetch(
+      `${BACKEND_BASE_URL}/api/dashboard/reminders/${encodeURIComponent(id)}`,
+      {
+        method: "DELETE",
+        signal: AbortSignal.timeout(10000),
+      }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -817,31 +1184,6 @@ export async function getDashboardInquiries(): Promise<{ inquiries: ProspectiveI
   }
 
   return { inquiries: [], total: 0, isLive: false };
-}
-
-/**
- * Fetches autonomous background action logs for the dashboard audit trail.
- * GET /api/dashboard/logs
- */
-export async function getAutonomousLogs(): Promise<{ logs: AutonomousActionLog[]; total: number; isLive: boolean }> {
-  try {
-    const res = await apiFetch(`${BACKEND_BASE_URL}/api/dashboard/logs`, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      signal: AbortSignal.timeout(10000),
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data.logs)) {
-        return { logs: data.logs, total: data.total, isLive: true };
-      }
-    }
-  } catch {
-    // Offline fallback
-  }
-
-  return { logs: RECENT_AUTONOMOUS_LOGS, total: RECENT_AUTONOMOUS_LOGS.length, isLive: false };
 }
 
 // ---------------------------------------------------------------------------
