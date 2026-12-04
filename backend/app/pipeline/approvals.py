@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import String, cast, exists, select
+from sqlalchemy import String, cast, exists, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -63,7 +63,7 @@ def open_approval(
         .values(company_id=company_id, action_id=action_id, draft_version=draft_version)
         .on_conflict_do_nothing(
             index_elements=["action_id", "draft_version"],
-            index_where=Approval.status.in_([ApprovalStatus.pending, ApprovalStatus.approved]),
+            index_where=text("status IN ('pending', 'approved')"),
         )
     )
     approval_id = session.execute(

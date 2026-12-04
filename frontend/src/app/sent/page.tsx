@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { TopCommandBar } from "@/components/layout/TopCommandBar";
 import { MobileTabBar } from "@/components/layout/MobileTabBar";
+import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
 import { useLanguage } from "@/context/LanguageContext";
 import {
   fetchSentMail,
@@ -342,14 +343,14 @@ export default function SentMailPage() {
                       <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
                         {selected.caseId && (
                           <Link
-                            href={`/inbox?case=${encodeURIComponent(selected.caseId)}`}
+                            href={`/inbox?thread=${encodeURIComponent(selected.caseId)}`}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0A1B2F] text-white text-[12px] font-medium hover:bg-[#132C4B]"
                           >
                             Open Thread
                           </Link>
                         )}
                         <a
-                          href={`https://mail.google.com/mail/u/0/#sent/${encodeURIComponent(
+                          href={`https://mail.google.com/mail/#all/${encodeURIComponent(
                             selected.threadRef || selected.providerMsgId
                           )}`}
                           target="_blank"
@@ -404,6 +405,10 @@ export default function SentMailPage() {
               )}
             </section>
           </main>
+          <AskEstateOSPanel
+            currentPageName="Sent"
+            selectedContext={selected ? selected.subject || selected.to?.[0] || "Sent email" : undefined}
+          />
         </div>
       </div>
       <MobileTabBar />
