@@ -50,7 +50,7 @@ export function SpamReaderPane({ item, canModify, onBack, onResolved }: SpamRead
 
   return (
     <div className="flex flex-col h-full min-h-0">
-      <div className="p-4 sm:px-6 border-b border-[var(--line)] bg-white space-y-3 shrink-0">
+      <div className="p-4 sm:px-6 border-b border-[var(--line)] bg-[var(--surface)] space-y-3 shrink-0">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2 min-w-0">
             <button
@@ -72,7 +72,7 @@ export function SpamReaderPane({ item, canModify, onBack, onResolved }: SpamRead
               <button
                 type="button"
                 onClick={() => setShowHtml((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--line)] text-[12px] font-medium text-[var(--ink-2)] hover:bg-slate-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--line)] text-[12px] font-medium text-[var(--ink-2)] hover:bg-[var(--surface-2)] cursor-pointer"
               >
                 <Code2 className="w-3.5 h-3.5" />
                 <span>{showHtml ? "Show plain text" : "Show HTML"}</span>
@@ -125,12 +125,12 @@ export function SpamReaderPane({ item, canModify, onBack, onResolved }: SpamRead
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3">
-        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-[12px] text-amber-900">
+        <div className="rounded-lg border border-amber-200 dark:border-amber-800/50 bg-amber-50/70 dark:bg-amber-950/30 px-3.5 py-2.5 text-[12px] text-amber-900 dark:text-amber-200">
           Spam messages are isolated from Inbox threads, search, and AI processing. Plain text is shown by
           default for safety.
         </div>
 
-        <div className="rounded-xl border border-[var(--line)] bg-white p-5">
+        <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-5">
           {showHtml && item.bodyHtml ? (
             <div
               className="prose prose-sm max-w-none text-[var(--ink)]"

@@ -20,7 +20,7 @@ export const DICTIONARY: Translations = {
   "nav.sent": { en: "Sent", nl: "Verzonden" },
   "nav.drafts": { en: "Drafts", nl: "Concepten" },
   "nav.spam": { en: "Spam", nl: "Spam" },
-  "nav.chats": { en: "Chats", nl: "Chats" },
+  "nav.chats": { en: "WhatsApp", nl: "WhatsApp" },
   "nav.properties_management": { en: "Properties & Management", nl: "Panden & Beheer" },
   "nav.workspace": { en: "WORKSPACE", nl: "WERKPLEK" },
   "nav.dashboard": { en: "Dashboard", nl: "Overzicht" },
