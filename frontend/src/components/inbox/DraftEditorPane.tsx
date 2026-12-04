@@ -167,7 +167,7 @@ export function DraftEditorPane({
   return (
     <div className="flex flex-col h-full min-h-0">
       {/* Header bar */}
-      <div className="p-4 sm:px-6 border-b border-[var(--line)] bg-white space-y-2.5 shrink-0">
+      <div className="p-4 sm:px-6 border-b border-[var(--line)] bg-[var(--surface)] space-y-2.5 shrink-0">
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2 min-w-0">
             <button
@@ -195,7 +195,7 @@ export function DraftEditorPane({
             {draft.caseId && draft.kind === "reply" && (
               <Link
                 href={`/inbox?thread=${encodeURIComponent(draft.caseId)}`}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--line)] text-[12px] font-medium text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-slate-50"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--line)] text-[12px] font-medium text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--surface-2)]"
               >
                 Open Thread
               </Link>
@@ -239,8 +239,8 @@ export function DraftEditorPane({
                     className={cn(
                       "px-2.5 py-1 rounded-full text-[11.5px] font-medium cursor-pointer border transition-colors",
                       activeVariantIdx === idx
-                        ? "bg-[#0A1B2F] text-white border-[#0A1B2F]"
-                        : "bg-white text-[var(--ink-2)] border-[var(--line)] hover:bg-slate-50",
+                        ? "bg-[#0A1B2F] text-white border-[#0A1B2F] dark:bg-[#1a73e8] dark:border-[#1a73e8]"
+                        : "bg-[var(--surface)] text-[var(--ink-2)] border-[var(--line)] hover:bg-[var(--surface-2)]",
                     )}
                   >
                     Draft {idx + 1}
@@ -270,7 +270,7 @@ export function DraftEditorPane({
                   if (errorMsg) setErrorMsg(null);
                 }}
                 placeholder="recipient@example.com"
-                className="w-full h-9 px-3 rounded-lg border border-[var(--line)] bg-white text-[13px] text-[var(--ink)] focus:outline-none focus:border-[#0A1B2F]"
+                className="w-full h-9 px-3 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[13px] text-[var(--ink)] focus:outline-none focus:border-[#1a73e8]"
               />
             </div>
 
@@ -285,7 +285,7 @@ export function DraftEditorPane({
                     value={ccInput}
                     onChange={(e) => setCcInput(e.target.value)}
                     placeholder="cc@example.com"
-                    className="w-full h-9 px-3 rounded-lg border border-[var(--line)] bg-white text-[13px] text-[var(--ink)] focus:outline-none focus:border-[#0A1B2F]"
+                    className="w-full h-9 px-3 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[13px] text-[var(--ink)] focus:outline-none focus:border-[#1a73e8]"
                   />
                 </div>
                 <div className="space-y-1">
@@ -297,7 +297,7 @@ export function DraftEditorPane({
                     value={bccInput}
                     onChange={(e) => setBccInput(e.target.value)}
                     placeholder="bcc@example.com"
-                    className="w-full h-9 px-3 rounded-lg border border-[var(--line)] bg-white text-[13px] text-[var(--ink)] focus:outline-none focus:border-[#0A1B2F]"
+                    className="w-full h-9 px-3 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[13px] text-[var(--ink)] focus:outline-none focus:border-[#1a73e8]"
                   />
                 </div>
               </div>
@@ -313,7 +313,7 @@ export function DraftEditorPane({
                 disabled={!isCompose}
                 onChange={(e) => setSubject(e.target.value)}
                 placeholder="Email subject..."
-                className="w-full h-9 px-3 rounded-lg border border-[var(--line)] bg-white text-[13px] text-[var(--ink)] focus:outline-none focus:border-[#0A1B2F] disabled:bg-slate-50 disabled:text-[var(--ink-2)]"
+                className="w-full h-9 px-3 rounded-lg border border-[var(--line)] bg-[var(--surface)] text-[13px] text-[var(--ink)] focus:outline-none focus:border-[#1a73e8] disabled:bg-[var(--surface-2)] disabled:text-[var(--ink-2)]"
               />
               {!isCompose && (
                 <p className="text-[11px] text-[var(--ink-3)]">
@@ -334,7 +334,7 @@ export function DraftEditorPane({
                   if (errorMsg) setErrorMsg(null);
                 }}
                 placeholder="Write your email..."
-                className="w-full p-3 rounded-xl border border-[var(--line)] bg-white text-[13.5px] leading-relaxed text-[var(--ink)] focus:outline-none focus:border-[#0A1B2F] resize-y"
+                className="w-full p-3 rounded-xl border border-[var(--line)] bg-[var(--surface)] text-[13.5px] leading-relaxed text-[var(--ink)] focus:outline-none focus:border-[#1a73e8] resize-y"
               />
             </div>
 
@@ -350,7 +350,7 @@ export function DraftEditorPane({
                   type="button"
                   onClick={() => void handleTranslate()}
                   disabled={!body.trim() || translating}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--line)] bg-white hover:bg-slate-50 text-[12px] font-medium text-[var(--ink-2)] cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[12px] font-medium text-[var(--ink-2)] cursor-pointer disabled:opacity-50"
                 >
                   {translating ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -375,7 +375,7 @@ export function DraftEditorPane({
                   type="button"
                   onClick={() => void handleSave()}
                   disabled={saving || sending}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-[var(--line)] bg-white hover:bg-slate-50 text-[12.5px] font-semibold text-[var(--ink)] cursor-pointer disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] hover:bg-[var(--surface-2)] text-[12.5px] font-semibold text-[var(--ink)] cursor-pointer disabled:opacity-50"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>{saving ? "Saving..." : "Save Draft"}</span>
@@ -397,7 +397,7 @@ export function DraftEditorPane({
           </div>
         ) : (
           <div className="max-w-3xl space-y-4">
-            <div className="rounded-xl border border-[var(--line)] bg-slate-50/70 p-3.5 text-[12px] text-[var(--ink-2)] space-y-1">
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface-2)] p-3.5 text-[12px] text-[var(--ink-2)] space-y-1">
               <div>
                 <span className="font-semibold text-[var(--ink)]">To:</span>{" "}
                 {draft.to.length > 0 ? draft.to.join(", ") : "(No recipient)"}
@@ -414,7 +414,7 @@ export function DraftEditorPane({
               )}
             </div>
 
-            <div className="rounded-xl border border-[var(--line)] bg-white p-5">
+            <div className="rounded-xl border border-[var(--line)] bg-[var(--surface)] p-5">
               {draft.bodyHtml ? (
                 <div
                   className="prose prose-sm max-w-none text-[var(--ink)]"

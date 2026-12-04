@@ -185,7 +185,7 @@ def _estateos_draft_items(session: Session, company_id: UUID) -> list[DraftItem]
                 ),
             ),
         )
-        .order_by(ActionRow.updated_at.desc(), ActionRow.created_at.desc())
+        .order_by(ActionRow.created_at.desc())
     ).all()
 
     case_ids = list({action.case_id for action, _ in rows})
@@ -215,7 +215,7 @@ def _estateos_draft_items(session: Session, company_id: UUID) -> list[DraftItem]
                 raw_sub = msg_sub if msg_sub.lower().startswith("re:") else f"Re: {msg_sub}"
 
         is_compose = bool(payload.get("compose"))
-        stamp = (action.updated_at or action.created_at).isoformat()
+        stamp = str(payload.get("updated_at") or "").strip() or action.created_at.isoformat()
         items.append(
             DraftItem(
                 id=str(action.id),
@@ -397,7 +397,7 @@ def create_compose_draft(
         )
         session.add(action)
         session.flush()
-        stamp = (action.updated_at or action.created_at or datetime.now(UTC)).isoformat()
+        stamp = (action.created_at or datetime.now(UTC)).isoformat()
         return DraftItem(
             id=str(action.id),
             source="estateos",
@@ -467,8 +467,8 @@ def update_draft(
         if action.status is ActionStatus.proposed and payload.get("manual_draft"):
             if body_text is not None:
                 payload["body_variants"] = [body_text]
+            payload["updated_at"] = now.isoformat()
             action.payload = payload
-            action.updated_at = now
         elif action.status is ActionStatus.pending_approval:
             approval = session.scalar(
                 select(Approval).where(
@@ -488,8 +488,8 @@ def update_draft(
                 except dashboard_decisions.NotEditableError as exc:
                     raise HTTPException(status_code=409, detail="Draft is no longer editable") from exc
                 payload = {**dict(action.payload), **{k: v for k, v in payload.items() if k != "body_variants"}}
+            payload["updated_at"] = now.isoformat()
             action.payload = payload
-            action.updated_at = now
         else:
             raise HTTPException(status_code=409, detail="Draft is no longer editable")
 
@@ -632,7 +632,7 @@ def discard_draft(
         payload = action.payload if isinstance(action.payload, dict) else {}
         if action.status is ActionStatus.proposed and payload.get("manual_draft"):
             action.status = ActionStatus.rejected
-            action.updated_at = now
+            action.payload = {**payload, "updated_at": now.isoformat()}
         else:
             target = inbox_decide.resolve(session, str(action.id), principal.company_id)
             if target.approval is None:

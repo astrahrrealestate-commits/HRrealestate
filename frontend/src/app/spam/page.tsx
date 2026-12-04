@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { RefreshCw, Search, ShieldAlert } from "lucide-react";
 import { SpamReaderPane } from "@/components/inbox/SpamReaderPane";
 import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
@@ -102,7 +103,7 @@ export default function SpamPage() {
         {/* Left list pane */}
         <section
           className={cn(
-            "w-full md:w-[390px] md:min-w-[350px] shrink-0 border-r border-[var(--line)] flex flex-col min-h-0 bg-white",
+            "w-full md:w-[300px] lg:w-[340px] md:min-w-[260px] shrink-0 border-r border-[var(--line)] flex flex-col min-h-0 bg-[var(--surface)]",
             selectedId ? "hidden md:flex" : "flex",
           )}
         >
@@ -118,7 +119,7 @@ export default function SpamPage() {
                 type="button"
                 onClick={() => void loadSpam(undefined, false)}
                 disabled={loading}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--line)] text-[12px] font-medium text-[var(--ink-2)] hover:bg-slate-50 disabled:opacity-60 cursor-pointer shrink-0"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--line)] text-[12px] font-medium text-[var(--ink-2)] hover:bg-[var(--surface-2)] disabled:opacity-60 cursor-pointer shrink-0"
               >
                 <RefreshCw className={cn("w-3.5 h-3.5", loading && "animate-spin")} />
                 <span>Refresh</span>
@@ -132,7 +133,7 @@ export default function SpamPage() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search spam sender or subject..."
-                className="w-full pl-8 pr-3 py-1.5 text-[13px] rounded-lg border border-[var(--line)] bg-[var(--bg)] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none focus:ring-2 focus:ring-[#0A1B2F]/15 focus:bg-white"
+                className="w-full pl-8 pr-3 py-1.5 text-[13px] rounded-lg border border-[var(--line)] bg-[var(--bg)] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none focus:ring-2 focus:ring-[#1a73e8]/20 focus:bg-[var(--surface)]"
               />
             </div>
           </div>
@@ -154,12 +155,20 @@ export default function SpamPage() {
                 </button>
               </div>
             ) : !connected ? (
-              <div className="p-8 text-center space-y-1.5">
+              <div className="p-8 text-center space-y-3">
                 <ShieldAlert className="w-7 h-7 mx-auto text-[var(--ink-3)]" />
-                <p className="text-[13.5px] font-medium text-[var(--ink)]">Gmail not connected</p>
-                <p className="text-[12px] text-[var(--ink-3)]">
-                  Connect your Gmail account in Connections to review quarantined spam messages.
-                </p>
+                <div className="space-y-1">
+                  <p className="text-[13.5px] font-medium text-[var(--ink)]">Gmail not connected</p>
+                  <p className="text-[12px] text-[var(--ink-3)]">
+                    Connect your Gmail account in Settings → Connections to review quarantined spam messages.
+                  </p>
+                </div>
+                <Link
+                  href="/settings?group=connections"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0A1B2F] hover:bg-[#102845] dark:bg-[#1a73e8] dark:hover:bg-[#1557b0] text-white text-[12px] font-medium transition-colors"
+                >
+                  Open Connections
+                </Link>
               </div>
             ) : items.length === 0 ? (
               <div className="p-8 text-center space-y-1.5">
@@ -182,7 +191,9 @@ export default function SpamPage() {
                       onClick={() => setSelectedId(item.id)}
                       className={cn(
                         "w-full text-left px-3.5 py-3 transition-colors cursor-pointer space-y-1",
-                        active ? "bg-slate-50 border-l-2 border-l-amber-600" : "hover:bg-slate-50/70",
+                        active
+                          ? "bg-[var(--surface-2)] border-l-2 border-l-amber-600"
+                          : "hover:bg-[var(--surface-2)]/70",
                       )}
                     >
                       <div className="flex items-center justify-between gap-2 min-w-0">

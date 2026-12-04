@@ -107,7 +107,7 @@ export const SIDEBAR_NAV_ENTRIES: readonly NavEntry[] = [
     kind: "link",
     id: "chats",
     labelKey: "nav.chats",
-    defaultLabel: "Chats",
+    defaultLabel: "WhatsApp",
     href: "/chats",
     section: "inbox",
     icon: "chats",

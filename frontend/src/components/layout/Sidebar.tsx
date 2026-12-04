@@ -212,7 +212,7 @@ export function Sidebar() {
             <button
               type="button"
               onClick={toggleSidebar}
-              className="w-10 h-10 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/10 flex items-center justify-center transition-all cursor-pointer group shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8]/70"
+              className="group/brand relative w-10 h-10 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/10 flex items-center justify-center transition-all cursor-pointer shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8]/70"
               title={`${t("nav.expand_sidebar", "Expand sidebar")} (Ctrl+B)`}
               aria-label={t("nav.expand_sidebar", "Expand sidebar")}
             >
@@ -221,9 +221,12 @@ export function Sidebar() {
                 alt="HR EstateOS"
                 width={28}
                 height={28}
-                className="w-6.5 h-6.5 object-contain group-hover:scale-110 transition-transform"
+                className="w-6.5 h-6.5 object-contain transition-all duration-150 opacity-100 scale-100 group-hover/brand:opacity-0 group-hover/brand:scale-75 group-focus-visible/brand:opacity-0"
                 priority
               />
+              <span className="absolute inset-0 flex items-center justify-center text-white transition-all duration-150 opacity-0 scale-75 group-hover/brand:opacity-100 group-hover/brand:scale-100 group-focus-visible/brand:opacity-100 group-focus-visible/brand:scale-100">
+                <PanelLeftOpen className="w-4.5 h-4.5" strokeWidth={1.85} />
+              </span>
             </button>
           ) : (
             <>
@@ -254,19 +257,8 @@ export function Sidebar() {
           )}
         </div>
 
-        {/* Quick Search & Compact Expand Trigger */}
+        {/* Quick Search */}
         <div className={cn("shrink-0 space-y-1.5", compact ? "px-2 pt-2.5 pb-1" : "px-2.5 pt-2.5 pb-1")}>
-          {compact && (
-            <button
-              type="button"
-              onClick={toggleSidebar}
-              title={`${t("nav.expand_sidebar", "Expand sidebar")} (Ctrl+B)`}
-              aria-label={t("nav.expand_sidebar", "Expand sidebar")}
-              className="w-full flex items-center justify-center min-h-[34px] rounded-xl text-slate-400 hover:text-white hover:bg-white/5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8]/70"
-            >
-              <PanelLeftOpen className="w-4 h-4" strokeWidth={1.75} />
-            </button>
-          )}
           <button
             type="button"
             onClick={openPalette}
