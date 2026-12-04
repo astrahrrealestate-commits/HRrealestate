@@ -191,7 +191,7 @@ export function AskEstateOSPanel({
   const [sendingCardId, setSendingCardId] = useState<string | null>(null);
   const liveSteps = superAgent.liveSteps;
   const liveStatus = superAgent.liveStatus;
-  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
+  const [nowTickMs, setNowTickMs] = useState<number>(0);
   const [expandedSourcesMsgIds, setExpandedSourcesMsgIds] = useState<Set<string>>(new Set());
 
   const toggleSources = (msgId: string) => {
@@ -207,7 +207,6 @@ export function AskEstateOSPanel({
     if (!isTyping || liveStatus.etaSeconds === null) {
       return;
     }
-    setNowTickMs(Date.now());
     const interval = setInterval(() => {
       setNowTickMs(Date.now());
     }, 1000);
