@@ -153,9 +153,18 @@ def gmail_mailbox(settings: Settings, address: str) -> GmailMailbox:
     from google.oauth2.credentials import Credentials
 
     # The login file keeps the scopes it was granted (gmail.modify covers reading); refreshing with another scope fails.
+    can_modify = False
+    if owner_email:
+        try:
+            scopes = set(json.loads(cred_file.read_text(encoding="utf-8")).get("scopes") or ())
+            can_modify = bool({"https://www.googleapis.com/auth/gmail.modify", "https://mail.google.com/"} & scopes)
+        except (OSError, ValueError):
+            can_modify = False
     creds = Credentials.from_authorized_user_file(str(cred_file), None if owner_email else READ_SCOPES)
 
     mailbox = GoogleMailbox(build("gmail", "v1", credentials=creds, cache_discovery=False), addr)
+    if hasattr(mailbox, "set_can_modify"):
+        mailbox.set_can_modify(can_modify)
 
     mailbox.verify_address()  # never read another account's mail under this company
 

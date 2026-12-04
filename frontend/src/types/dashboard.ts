@@ -86,17 +86,31 @@ export interface TriageItem {
   multiPartyDrafts?: MultiPartyDrafts;
 }
 
+export interface QuoteMarketSummary {
+  reviewedCount: number;
+  aboveMarketCount: number;
+  potentialSavingsEur: number;
+}
+
 export interface PulseMetrics {
   needsYouCount: number;
   emergencyCount: number;
-  openRentTotalEur: number;
-  overdueRentEur: number;
-  overdueTenantsCount: number;
+  openRentTotalEur: number | null;
+  overdueRentEur: number | null;
+  overdueTenantsCount: number | null;
+  rentDataAvailable?: boolean;
   occupancyPercentage: number;
   totalUnits: number;
   occupiedUnits: number;
   autonomousActionsWeek: number;
   hoursSavedWeek: number;
+  totalTenantsCount?: number | null;
+  expiringLeases90dCount?: number | null;
+  upcomingBillingsEur?: number | null;
+  upcomingBillingsCount?: number | null;
+  nextBillingDueDate?: string | null;
+  quoteMarketSummary?: QuoteMarketSummary | null;
+  syncedAt?: string | null;
 }
 
 export interface AgingBucket {

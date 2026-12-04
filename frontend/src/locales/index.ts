@@ -10,6 +10,7 @@ import { settingsTranslations } from "./settings";
 import { knowledgeTranslations } from "./knowledge";
 import { adminTranslations } from "./admin";
 import { assistantTranslations } from "./assistant";
+import { todayTranslations } from "./today";
 
 export const ALL_DICTIONARY: Record<string, { en: string; nl: string }> = {
   ...commonTranslations,
@@ -24,4 +25,5 @@ export const ALL_DICTIONARY: Record<string, { en: string; nl: string }> = {
   ...knowledgeTranslations,
   ...adminTranslations,
   ...assistantTranslations,
+  ...todayTranslations,
 };

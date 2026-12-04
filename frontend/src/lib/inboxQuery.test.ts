@@ -32,8 +32,11 @@ describe("inbox filters sent to the server", () => {
     expect(facetCount(undefined, "ch_gmail")).toBe(0);
   });
 
-  it("opens the inbox with the urgent filter a dashboard link asks for", () => {
+  it("opens the inbox with the urgent and category filters a dashboard link asks for", () => {
     expect(urlFilterIds("urgent")).toEqual(["urg_emergency", "urg_high"]);
+    expect(urlFilterIds("", "maintenance")).toEqual(["type_maintenance"]);
+    expect(urlFilterIds("urgent", "finance")).toEqual(["urg_emergency", "urg_high", "type_finance"]);
+    expect(urlFilterIds("", "invalid")).toEqual([]);
     expect(urlFilterIds("")).toEqual([]);
   });
 
