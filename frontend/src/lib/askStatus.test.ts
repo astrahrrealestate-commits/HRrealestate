@@ -24,6 +24,7 @@ describe("askStatus adaptive live progress & ETA", () => {
       { stage: "executing", label: "Preparing draft reply...", eta_seconds: 6 },
       1_000
     );
+    expect(formatEtaLabel(s, 0)).toBe("~6s left");
     expect(formatEtaLabel(s, 1_000)).toBe("~6s left");
     expect(formatEtaLabel(s, 4_000)).toBe("~3s left");
     expect(formatEtaLabel(s, 6_000)).toBe("Almost done...");

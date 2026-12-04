@@ -42,8 +42,11 @@ export function reduceLiveStatus(
 }
 
 /** Render a bounded countdown suffix (`~Xs left`, clamping cleanly to `Almost done...` if overrun). */
-export function formatEtaLabel(status: LiveAgentStatus, nowMs: number = Date.now()): string | null {
+export function formatEtaLabel(status: LiveAgentStatus, nowMs: number = 0): string | null {
   if (status.etaSeconds === null || status.updatedAtMs === null) return null;
+  if (nowMs <= 0) {
+    return status.etaSeconds > 1 ? `~${status.etaSeconds}s left` : "Almost done...";
+  }
   const elapsedSec = Math.max(0, Math.floor((nowMs - status.updatedAtMs) / 1000));
   const remaining = status.etaSeconds - elapsedSec;
   if (remaining > 1) return `~${remaining}s left`;

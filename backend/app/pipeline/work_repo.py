@@ -7,7 +7,7 @@ schedules twice. Every function takes `company_id` and flushes; the caller commi
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import String, cast, or_, select, update
+from sqlalchemy import String, cast, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -200,9 +200,7 @@ def open_wait(
             expected_by=expected_by,
             source_action_id=source_action_id,
         )
-        .on_conflict_do_nothing(
-            index_elements=["case_id", "party_person_id"], index_where=WaitRow.status == WaitStatus.waiting
-        )
+        .on_conflict_do_nothing(index_elements=["case_id", "party_person_id"], index_where=text("status = 'waiting'"))
     )
     wait = session.execute(
         select(WaitRow).where(

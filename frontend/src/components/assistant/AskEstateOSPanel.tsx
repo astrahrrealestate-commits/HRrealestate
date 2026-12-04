@@ -198,7 +198,6 @@ export function AskEstateOSPanel({
     if (!isTyping || liveStatus.etaSeconds === null) {
       return;
     }
-    setNowTickMs(Date.now());
     const interval = setInterval(() => {
       setNowTickMs(Date.now());
     }, 1000);

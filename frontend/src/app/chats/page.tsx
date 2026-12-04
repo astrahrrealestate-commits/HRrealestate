@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { MessageCircle } from "lucide-react";
 import { TopCommandBar } from "@/components/layout/TopCommandBar";
 import { MobileTabBar } from "@/components/layout/MobileTabBar";
+import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
 import { ChatList } from "@/components/chats/ChatList";
 import { ChatPane } from "@/components/chats/ChatPane";
 import { useLanguage } from "@/context/LanguageContext";
@@ -64,6 +65,7 @@ function ChatsView() {
               )}
             </div>
           </main>
+          <AskEstateOSPanel currentPageName="Chats" selectedContext={chatKey || undefined} />
         </div>
       </div>
       <MobileTabBar />

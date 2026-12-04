@@ -16,12 +16,12 @@ from app.llm.agents.owner_qa import CaseBrief
 from app.llm.render import data_block
 
 MAX_SYSTEM_CHARS = 12000
-CASES_CHARS = 4200
-RULES_CHARS = 1600
+CASES_CHARS = 3800
+RULES_CHARS = 1200
 RULE_CHARS = 250
 MAX_RULES = 10
 FACTS_CHARS = 2800
-SUMMARY_CHARS = 1100
+SUMMARY_CHARS = 700
 # With an open mail too long for FACTS_CHARS, the case list gives up room so the total stays under MAX_SYSTEM_CHARS.
 OPEN_MAIL_FACTS_CHARS = 6000
 OPEN_MAIL_CASES_CHARS = 800

@@ -6,6 +6,7 @@ import { Building2, FileText, Search, User, Wrench } from "lucide-react";
 import { searchEverything, type SearchHit } from "@/lib/searchApi";
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/context/LanguageContext";
+import { useCommandPalette } from "@/context/CommandPaletteContext";
 
 const DEBOUNCE_MS = 200;
 const MIN_QUERY_CHARS = 2;
@@ -43,8 +44,8 @@ export function CommandPalette() {
   const router = useRouter();
   const pathname = usePathname();
   const { t } = useLanguage();
+  const { isOpen: open, closePalette } = useCommandPalette();
   const inputRef = useRef<HTMLInputElement>(null);
-  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [result, setResult] = useState<{ query: string; hits: SearchHit[] | null } | null>(null);
   const [active, setActive] = useState(0);
@@ -55,24 +56,11 @@ export function CommandPalette() {
   const loading = searchable && result?.query !== trimmed;
 
   const close = useCallback(() => {
-    setOpen(false);
+    closePalette();
     setQuery("");
     setResult(null);
     setActive(0);
-  }, []);
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setOpen((prev) => !prev);
-      } else if (event.key === "Escape") {
-        close();
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [close]);
+  }, [closePalette]);
 
   useEffect(() => {
     if (open) inputRef.current?.focus();

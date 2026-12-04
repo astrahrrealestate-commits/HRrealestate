@@ -14,7 +14,14 @@ export interface Translations {
 
 export const DICTIONARY: Translations = {
   ...ALL_DICTIONARY,
-  // Navigation & Workspace
+  // Navigation & Workspace (extras synced from commonTranslations)
+  "nav.emails": { en: "Emails", nl: "E-mails" },
+  "nav.inbox": { en: "Inbox", nl: "Postvak IN" },
+  "nav.sent": { en: "Sent", nl: "Verzonden" },
+  "nav.drafts": { en: "Drafts", nl: "Concepten" },
+  "nav.spam": { en: "Spam", nl: "Spam" },
+  "nav.chats": { en: "Chats", nl: "Chats" },
+  "nav.properties_management": { en: "Properties & Management", nl: "Panden & Beheer" },
   "nav.workspace": { en: "WORKSPACE", nl: "WERKPLEK" },
   "nav.dashboard": { en: "Dashboard", nl: "Overzicht" },
   "nav.today_badge": { en: "Today", nl: "Vandaag" },
