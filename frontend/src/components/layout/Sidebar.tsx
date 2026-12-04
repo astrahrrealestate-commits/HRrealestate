@@ -2,9 +2,8 @@
 
 import React, { useState, useEffect, useCallback, useRef, useSyncExternalStore } from "react";
 import Image from "next/image";
-import { ConnectionsModal } from "@/components/connections/ConnectionsModal";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Home,
   Inbox,
@@ -16,12 +15,10 @@ import {
   Wrench,
   CircleDollarSign,
   FileSpreadsheet,
-  LayoutGrid,
-  BookOpen,
   ChevronDown,
   LogOut,
   ShieldCheck,
-  UserPlus,
+  Settings,
   Coins,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -35,6 +32,7 @@ import { ResizeHandle } from "@/components/ui/ResizableSplit";
 import { useChatUnread } from "@/hooks/useChatUnread";
 import { usePolling } from "@/hooks/usePolling";
 import { useCachedState } from "@/hooks/useCachedState";
+import { useUserPreferences } from "@/lib/userPreferences";
 
 interface NavItem {
   label: string;
@@ -45,7 +43,7 @@ interface NavItem {
 
 export function Sidebar() {
   const pathname = usePathname() || "/";
-  const [isConnectionsOpen, setIsConnectionsOpen] = useState(false);
+  const router = useRouter();
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
@@ -69,7 +67,7 @@ export function Sidebar() {
     };
   }, [isUserMenuOpen]);
 
-  // Auto-open Connections modal if returning from OAuth
+  // Forward legacy Connections OAuth return parameters directly to Settings -> Connections
   useEffect(() => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
@@ -78,17 +76,21 @@ export function Sidebar() {
         params.get("google_connected") ||
         params.get("google_error")
       ) {
-        setIsConnectionsOpen(true);
+        const qs = window.location.search;
+        if (!pathname.startsWith("/settings")) {
+          router.replace(`/settings?group=connections${qs ? `&${qs.slice(1)}` : ""}`);
+        }
       }
     }
-  }, []);
+  }, [pathname, router]);
   const { user, logout, canAccess, isLoading: isProfileLoading } = useAuth();
+  const userPrefs = useUserPreferences(user?.email);
   const { t } = useLanguage();
   const { isOpen: isSuperAgentOpen } = useSuperAgent();
   const { isCollapsed, toggleSidebar, expandSidebar, collapseSidebar, sidebarWidth, setSidebarWidth, resetSidebarWidth } = useSidebar();
   const compact = isCollapsed;
 
-  const displayName = user?.name || (isProfileLoading ? "" : "Harjot Singh");
+  const displayName = userPrefs.displayName || user?.name || (isProfileLoading ? "" : "Harjot Singh");
   const displayEmail = user?.email || (isProfileLoading ? "" : "harjot@estateos.internal");
   const userInitials = displayName
     .split(/\s+/)
@@ -196,10 +198,10 @@ export function Sidebar() {
       />
       {/* Top Header & Navigation */}
       <div className="flex flex-col min-h-0 flex-1 overflow-hidden">
-        {/* Brand Logo Header (h-[52px] aligned with TopCommandBar) - Logo clicks to minimize/expand */}
+        {/* Brand Logo Header (h-[58px] aligned with TopCommandBar) - Logo clicks to minimize/expand */}
         <div
           className={cn(
-            "h-[52px] shrink-0 flex items-center border-b border-[#162B45] transition-all",
+            "h-[58px] shrink-0 flex items-center border-b border-[#162B45] transition-all",
             compact ? "px-0 justify-center" : "px-3 justify-start"
           )}
         >
@@ -214,7 +216,7 @@ export function Sidebar() {
             >
               <Image
                 src="/images/hr-realestate-mark.png"
-                alt="HR Real Estate"
+                alt="HR EstateOS"
                 width={28}
                 height={28}
                 className="w-6.5 h-6.5 object-contain group-hover:scale-110 transition-transform"
@@ -222,26 +224,22 @@ export function Sidebar() {
               />
             </button>
           ) : (
-            /* When expanded: Big, prominent HR Real Estate logo - clicks to minimize */
+            /* When expanded: HR EstateOS horizontal logo lockup - clicks to minimize */
             <button
               type="button"
               onClick={toggleSidebar}
-              className="flex items-center gap-2.5 py-1 px-1.5 rounded-xl hover:bg-white/[0.06] transition-all cursor-pointer group focus:outline-hidden text-left"
+              className="flex items-center py-1 px-1.5 rounded-xl hover:bg-white/[0.06] transition-all cursor-pointer group focus:outline-hidden text-left min-w-0 max-w-full"
               title="Click logo to minimize sidebar (Ctrl+B)"
               aria-label="Minimize sidebar"
             >
               <Image
-                src="/images/hr-realestate-mark.png"
-                alt="HR Real Estate"
-                width={32}
-                height={32}
-                className="w-8 h-8 object-contain shrink-0 transition-transform group-hover:scale-105"
+                src="/images/hr-estateos-logo.png"
+                alt="HR EstateOS"
+                width={176}
+                height={42}
+                className="h-8 w-auto max-w-full object-contain object-left shrink-0 transition-transform group-hover:scale-[1.02]"
                 priority
               />
-              <div className="w-[1.5px] h-4 bg-white/40 shrink-0" />
-              <span className="font-heading font-bold text-[12.5px] tracking-[0.14em] text-white uppercase whitespace-nowrap select-none">
-                REAL ESTATE
-              </span>
             </button>
           )}
         </div>
@@ -316,72 +314,8 @@ export function Sidebar() {
         </nav>
       </div>
 
-      {/* Bottom Section: Knowledge Base, Connections & User Profile */}
+      {/* Bottom Section: User Profile */}
       <div className="border-t border-[#162B45] shrink-0">
-        <div className={cn("space-y-1 overflow-hidden", compact ? "p-2" : "p-2.5")}>
-          {/* Knowledge Base */}
-          {canAccess("reports") && (
-            <Link
-              href="/knowledge"
-              title={t("nav.knowledge_base") || "Knowledge Base"}
-              className={cn(
-                "w-full flex items-center min-h-[38px] rounded-xl text-[13.5px] transition-colors gap-2.5 border font-medium",
-                pathname === "/knowledge" || pathname.startsWith("/knowledge/")
-                  ? "bg-white/10 border-white/10 text-white shadow-xs"
-                  : "text-slate-400 hover:text-white hover:bg-white/5 border-transparent",
-                compact ? "justify-center px-2" : "justify-start px-3"
-              )}
-            >
-              <BookOpen
-                className={cn(
-                  "w-4 h-4 flex-shrink-0 transition-colors",
-                  pathname === "/knowledge" || pathname.startsWith("/knowledge/")
-                    ? "text-white"
-                    : "text-slate-400"
-                )}
-                strokeWidth={pathname === "/knowledge" || pathname.startsWith("/knowledge/") ? 2 : 1.75}
-              />
-              <span className={cn("truncate", compact ? "hidden" : "inline")}>
-                {t("nav.knowledge_base") || "Knowledge Base"}
-              </span>
-            </Link>
-          )}
-
-          {/* Connections Trigger Button */}
-          <button
-            type="button"
-            onClick={() => setIsConnectionsOpen(true)}
-            title={t("nav.connections")}
-            className={cn(
-              "w-full flex items-center min-h-[38px] rounded-xl text-[13.5px] transition-colors relative group cursor-pointer text-slate-400 hover:text-white hover:bg-white/5 font-medium border border-transparent",
-              compact ? "justify-center px-2" : "justify-between px-3"
-            )}
-          >
-            <div className="flex items-center gap-2.5 min-w-0 relative">
-              <LayoutGrid
-                className="w-4 h-4 flex-shrink-0 text-slate-400 group-hover:text-white transition-colors"
-                strokeWidth={1.75}
-              />
-              {compact && (
-                <span className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#0A1B2F]" />
-              )}
-              <span className={cn("truncate", compact ? "hidden" : "inline")}>
-                {t("nav.connections")}
-              </span>
-            </div>
-            <span
-              className={cn(
-                "items-center gap-1.5 text-[10.5px] font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20",
-                compact ? "hidden" : "inline-flex"
-              )}
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              {t("nav.live")}
-            </span>
-          </button>
-        </div>
-
-        {/* User Profile & Logout Popover */}
         <div ref={userMenuRef} className="relative border-t border-[#162B45]">
           {isUserMenuOpen && (
             <div
@@ -399,26 +333,26 @@ export function Sidebar() {
                   {t(user?.role || "Owner")}
                 </span>
               </div>
-              {user?.isAdmin && (
-                <div className="py-1 border-b border-[#222830] mb-1">
+              <div className="py-1 border-b border-[#222830] mb-1 space-y-0.5">
+                {user?.isAdmin && (
                   <Link
                     href="/admin"
                     onClick={() => setIsUserMenuOpen(false)}
                     className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/5 transition-colors"
                   >
                     <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>{t("admin.title", "Team & access")}</span>
+                    <span>{t("admin.title", "Team & access control")}</span>
                   </Link>
-                  <Link
-                    href="/admin?new=1"
-                    onClick={() => setIsUserMenuOpen(false)}
-                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/5 transition-colors"
-                  >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    <span>{t("admin.add_profile", "Add a profile")}</span>
-                  </Link>
-                </div>
-              )}
+                )}
+                <Link
+                  href="/settings"
+                  onClick={() => setIsUserMenuOpen(false)}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/5 transition-colors"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                  <span>{t("nav.settings", "Settings")}</span>
+                </Link>
+              </div>
               <button
                 type="button"
                 onClick={() => {
@@ -433,38 +367,48 @@ export function Sidebar() {
             </div>
           )}
 
-          <div
-            onClick={() => setIsUserMenuOpen((prev) => !prev)}
-            className={cn(
-              "flex items-center gap-2.5 overflow-hidden bg-white/[0.02] hover:bg-white/[0.06] transition-colors cursor-pointer select-none",
-              compact ? "p-2.5 justify-center" : "p-2.5 px-3 justify-between"
-            )}
-            title={user?.isAdmin ? "Profile, team & access, sign out" : "Profile & sign out"}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-7 h-7 rounded-full bg-[#162B45] border border-white/10 flex items-center justify-center text-[11px] font-bold text-slate-200 flex-shrink-0">
-                {userInitials}
-              </div>
-              <div className={cn("flex-col min-w-0", compact ? "hidden" : "flex")}>
-                <span className="text-[13px] font-semibold text-white truncate leading-tight">
-                  {displayName}
-                </span>
-                <span className="text-[11px] text-slate-400 truncate leading-tight mt-0.5">
-                  {displayEmail}
-                </span>
-              </div>
-            </div>
-            <ChevronDown
+          <div className={cn(compact ? "p-2" : "p-2.5")}>
+            <div
+              onClick={() => setIsUserMenuOpen((prev) => !prev)}
               className={cn(
-                "w-3.5 h-3.5 text-slate-400 flex-shrink-0 transition-transform",
-                compact ? "hidden" : "block",
-                isUserMenuOpen && "rotate-180 text-white"
+                "flex items-center min-h-[40px] rounded-xl text-[13.5px] overflow-hidden bg-white/[0.03] hover:bg-white/[0.08] border border-transparent hover:border-white/10 transition-all cursor-pointer select-none",
+                compact ? "justify-center px-2 py-1" : "justify-between px-3 py-1.5 gap-2.5"
               )}
-            />
+              title={user?.isAdmin ? "Profile, team & access, sign out" : "Profile & sign out"}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-full bg-[#162B45] border border-white/15 flex items-center justify-center text-[12px] font-bold text-white flex-shrink-0 overflow-hidden shadow-xs">
+                  {userPrefs.avatarDataUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={userPrefs.avatarDataUrl}
+                      alt={displayName}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    userInitials
+                  )}
+                </div>
+                <div className={cn("flex-col min-w-0", compact ? "hidden" : "flex")}>
+                  <span className="text-[13.5px] font-medium text-white truncate leading-tight">
+                    {displayName}
+                  </span>
+                  <span className="text-[11px] text-slate-400 truncate leading-tight mt-0.5">
+                    {displayEmail}
+                  </span>
+                </div>
+              </div>
+              <ChevronDown
+                className={cn(
+                  "w-4 h-4 text-slate-400 flex-shrink-0 transition-transform",
+                  compact ? "hidden" : "block",
+                  isUserMenuOpen && "rotate-180 text-white"
+                )}
+              />
+            </div>
           </div>
         </div>
       </div>
-      <ConnectionsModal isOpen={isConnectionsOpen} onClose={() => setIsConnectionsOpen(false)} />
     </aside>
   );
 }

@@ -7,6 +7,7 @@ import { LanguageProvider } from "@/context/LanguageContext";
 import { CommandPalette } from "@/components/layout/CommandPalette";
 import { SectionGuard } from "@/components/layout/SectionGuard";
 import { AppFrame } from "@/components/layout/AppFrame";
+import { ThemeSync } from "@/components/layout/ThemeSync";
 import { ApiHealthBanner } from "@/components/ui/ApiHealthBanner";
 
 export const metadata: Metadata = {
@@ -32,6 +33,7 @@ export default function RootLayout({
     <html lang="en" className="h-full overflow-hidden antialiased">
       <body className="h-dvh overflow-hidden flex flex-col font-sans bg-[var(--bg)] text-[var(--ink)]">
         <LanguageProvider>
+          <ThemeSync />
           <AuthProvider>
             <SuperAgentProvider>
               <SidebarProvider>

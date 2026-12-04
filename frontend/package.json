@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@types/three": "^0.187.0",
     "apexcharts": "^8.8.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.4.0",
@@ -18,7 +19,8 @@
     "react": "19.3.0",
     "react-apexcharts": "^2.2.0",
     "react-dom": "19.3.0",
-    "tailwind-merge": "^3.7.0"
+    "tailwind-merge": "^3.7.0",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "^4",
