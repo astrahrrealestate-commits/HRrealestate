@@ -176,39 +176,40 @@ export function MemoryRulesManager() {
   return (
     <div className="space-y-6">
       {/* Top Banner & Action */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[var(--pane)] p-5 border border-[var(--line)] rounded-[var(--radius-pane)]">
-        <div>
-          <div className="flex items-center gap-2">
-            <BrainCircuit className="w-5 h-5 text-indigo-600" />
-            <h3 className="font-heading font-bold text-[17px] text-[var(--ink)]">
-              AI Standing Rules & Memory (T5)
-            </h3>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[var(--pane)] p-5 sm:p-6 border border-[var(--line)] rounded-xl">
+        <div className="flex items-start gap-3.5">
+          <div className="w-9 h-9 rounded-lg bg-[var(--selected)] border border-[var(--line)] flex items-center justify-center text-[var(--ink-2)] shrink-0 mt-0.5">
+            <Shield className="w-4 h-4" />
           </div>
-          <p className="text-xs text-[var(--ink-2)] mt-1 max-w-xl">
-            Rules, contractor caps, and tenant preferences continuously compiled into Astra and Inbox Proposer contexts.
-          </p>
+          <div>
+            <h3 className="text-sm font-semibold text-[var(--ink)]">
+              AI Standing Instructions & Guardrails
+            </h3>
+            <p className="text-xs text-[var(--ink-3)] mt-0.5 max-w-xl leading-relaxed">
+              Policies, spending limits, and tenant preferences Astra follows when drafting replies or actions.
+            </p>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
+        <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+          <button
+            type="button"
             onClick={fetchRules}
             disabled={isLoading}
-            className="text-xs gap-1.5 h-8"
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium border border-[var(--line)] bg-[var(--bg)] text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--selected)] transition-colors cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={cn("w-3.5 h-3.5", isLoading && "animate-spin")} />
-            Sync
-          </Button>
+            <span>Sync</span>
+          </button>
 
-          <Button
-            size="sm"
+          <button
+            type="button"
             onClick={() => setIsAdding(true)}
-            className="text-xs gap-1.5 h-8 bg-indigo-600 hover:bg-indigo-700 text-white"
+            className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-semibold bg-[var(--ink)] text-[var(--pane)] hover:opacity-90 transition-opacity cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            Add Rule
-          </Button>
+            <span>Add rule</span>
+          </button>
         </div>
       </div>
 

@@ -2,9 +2,10 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, LogOut, ShieldCheck, UserPlus } from "lucide-react";
+import { ChevronDown, LogOut, Settings, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { AuthUser } from "@/context/AuthContext";
+import { useUserPreferences } from "@/lib/userPreferences";
 
 interface SidebarUserMenuProps {
   user: AuthUser | null;
@@ -24,6 +25,7 @@ export function SidebarUserMenu({
 }: SidebarUserMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const userPrefs = useUserPreferences(user?.email);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -45,7 +47,7 @@ export function SidebarUserMenu({
     };
   }, [isOpen]);
 
-  const displayName = user?.name || (isProfileLoading ? "" : "Harjot Singh");
+  const displayName = userPrefs.displayName || user?.name || (isProfileLoading ? "" : "Harjot Singh");
   const displayEmail = user?.email || (isProfileLoading ? "" : "harjot@estateos.internal");
   const userInitials = displayName
     .split(/\s+/)
@@ -74,8 +76,8 @@ export function SidebarUserMenu({
               {t(user?.role || "Owner")}
             </span>
           </div>
-          {user?.isAdmin && (
-            <div className="py-1 border-b border-[#222830] mb-1">
+          <div className="py-1 border-b border-[#222830] mb-1 space-y-0.5">
+            {user?.isAdmin && (
               <Link
                 href="/admin"
                 role="menuitem"
@@ -83,19 +85,19 @@ export function SidebarUserMenu({
                 className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/5 transition-colors"
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
-                <span>{t("admin.title", "Team & access")}</span>
+                <span>{t("admin.title", "Team & access control")}</span>
               </Link>
-              <Link
-                href="/admin?new=1"
-                role="menuitem"
-                onClick={() => setIsOpen(false)}
-                className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/5 transition-colors"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>{t("admin.add_profile", "Add a profile")}</span>
-              </Link>
-            </div>
-          )}
+            )}
+            <Link
+              href="/settings"
+              role="menuitem"
+              onClick={() => setIsOpen(false)}
+              className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/5 transition-colors"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              <span>{t("nav.settings", "Settings")}</span>
+            </Link>
+          </div>
           <button
             type="button"
             role="menuitem"
@@ -111,39 +113,50 @@ export function SidebarUserMenu({
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={() => setIsOpen((prev) => !prev)}
-        aria-expanded={isOpen}
-        aria-haspopup="menu"
-        aria-label={displayName || "Account menu"}
-        title={user?.isAdmin ? "Profile, team & access, sign out" : "Profile & sign out"}
-        className={cn(
-          "w-full flex items-center gap-2.5 overflow-hidden bg-white/[0.02] hover:bg-white/[0.06] transition-colors cursor-pointer select-none text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8]/70",
-          compact ? "p-2.5 justify-center" : "p-2.5 px-3 justify-between",
-        )}
-      >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-7 h-7 rounded-full bg-[#162B45] border border-white/10 flex items-center justify-center text-[11px] font-bold text-slate-200 flex-shrink-0">
-            {userInitials}
-          </div>
-          <div className={cn("flex-col min-w-0", compact ? "hidden" : "flex")}>
-            <span className="text-[13px] font-semibold text-white truncate leading-tight">
-              {displayName}
-            </span>
-            <span className="text-[11px] text-slate-400 truncate leading-tight mt-0.5">
-              {displayEmail}
-            </span>
-          </div>
-        </div>
-        <ChevronDown
+      <div className={cn(compact ? "p-2" : "p-2.5")}>
+        <button
+          type="button"
+          onClick={() => setIsOpen((prev) => !prev)}
+          aria-expanded={isOpen}
+          aria-haspopup="menu"
+          aria-label={displayName || "Account menu"}
+          title={user?.isAdmin ? "Profile, team & access, sign out" : "Profile & sign out"}
           className={cn(
-            "w-3.5 h-3.5 text-slate-400 flex-shrink-0 transition-transform",
-            compact ? "hidden" : "block",
-            isOpen && "rotate-180 text-white",
+            "w-full flex items-center min-h-[40px] rounded-xl text-[13.5px] overflow-hidden bg-white/[0.03] hover:bg-white/[0.08] border border-transparent hover:border-white/10 transition-all cursor-pointer select-none text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8]/70",
+            compact ? "justify-center px-2 py-1" : "justify-between px-3 py-1.5 gap-2.5",
           )}
-        />
-      </button>
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-full bg-[#162B45] border border-white/15 flex items-center justify-center text-[12px] font-bold text-white flex-shrink-0 overflow-hidden shadow-xs">
+              {userPrefs.avatarDataUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={userPrefs.avatarDataUrl}
+                  alt={displayName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                userInitials
+              )}
+            </div>
+            <div className={cn("flex-col min-w-0", compact ? "hidden" : "flex")}>
+              <span className="text-[13.5px] font-medium text-white truncate leading-tight">
+                {displayName}
+              </span>
+              <span className="text-[11px] text-slate-400 truncate leading-tight mt-0.5">
+                {displayEmail}
+              </span>
+            </div>
+          </div>
+          <ChevronDown
+            className={cn(
+              "w-4 h-4 text-slate-400 flex-shrink-0 transition-transform",
+              compact ? "hidden" : "block",
+              isOpen && "rotate-180 text-white",
+            )}
+          />
+        </button>
+      </div>
     </div>
   );
 }

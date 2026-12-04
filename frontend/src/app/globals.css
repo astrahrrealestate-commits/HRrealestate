@@ -1,5 +1,6 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&family=Schibsted+Grotesk:ital,wght@0,400..900;1,400..900&display=swap');
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 @theme {
   --color-bg: var(--bg);
   --color-pane: var(--pane);
@@ -81,6 +82,21 @@
   }
 }
 
+html.dark {
+  color-scheme: dark;
+  --bg: #090D12;
+  --pane: #0E1319;
+  --selected: #161E27;
+  --line: #1E2733;
+  --line-2: #2C394A;
+  --ink: #F8FAFC;
+  --ink-2: #CBD5E1;
+  --ink-3: #94A3B8;
+  --tint: #132238;
+  --btn-bg: #F8FAFC;
+  --btn-fg: #0A0A0A;
+}
+
 /* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 5px;
@@ -141,4 +157,21 @@
 
 .animate-wa-sparkle {
   animation: waSparklePulse 2s infinite ease-in-out;
+}
+
+@keyframes astraDrawerOpen {
+  0% {
+    opacity: 0;
+    transform: translate3d(24px, 0, 0) scale(0.98);
+    box-shadow: 0 0 0 2px rgba(255, 122, 20, 0.35), 0 8px 24px rgba(0, 0, 0, 0.22);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+  }
+}
+
+.animate-astra-drawer-open {
+  animation: astraDrawerOpen 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }

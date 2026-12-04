@@ -3,16 +3,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import {
-  BookOpen,
-  LayoutGrid,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Search,
-  Settings,
-} from "lucide-react";
-import { ConnectionsModal } from "@/components/connections/ConnectionsModal";
+import { usePathname, useRouter } from "next/navigation";
+import { PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
 import { SidebarNavGroup } from "@/components/layout/SidebarNavGroup";
 import { SidebarUserMenu } from "@/components/layout/SidebarUserMenu";
 import { NAV_ICON_MAP } from "@/components/layout/navIcons";
@@ -72,24 +64,26 @@ function parseOpenGroups(snapshot: string): Record<string, boolean> {
 
 export function Sidebar() {
   const pathname = usePathname() || "/";
-  const [isConnectionsOpen, setIsConnectionsOpen] = useState(false);
-  const [oauthDismissed, setOauthDismissed] = useState(false);
+  const router = useRouter();
   const [manualClosedPath, setManualClosedPath] = useState<Record<string, string>>({});
   const [flyoutState, setFlyoutState] = useState<{ id: string; pathname: string } | null>(null);
 
-  const hasOAuthReturnQuery = useSyncExternalStore(
-    () => () => {},
-    () => {
+  // Forward legacy Connections OAuth return parameters directly to Settings -> Connections
+  useEffect(() => {
+    if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
-      return Boolean(
+      if (
         params.get("connections") === "open" ||
-          params.get("google_connected") ||
-          params.get("google_error"),
-      );
-    },
-    () => false,
-  );
-  const effectiveConnectionsOpen = isConnectionsOpen || (hasOAuthReturnQuery && !oauthDismissed);
+        params.get("google_connected") ||
+        params.get("google_error")
+      ) {
+        const qs = window.location.search;
+        if (!pathname.startsWith("/settings")) {
+          router.replace(`/settings?group=connections${qs ? `&${qs.slice(1)}` : ""}`);
+        }
+      }
+    }
+  }, [pathname, router]);
 
   const openGroupsSnapshot = useSyncExternalStore(
     subscribeOpenGroups,
@@ -175,9 +169,6 @@ export function Sidebar() {
     [canAccess],
   );
 
-  const isKnowledgeActive = isHrefActive(pathname, "/knowledge");
-  const isSettingsActive = isHrefActive(pathname, "/settings");
-
   return (
     <aside
       style={{ width: compact ? 68 : sidebarWidth }}
@@ -210,10 +201,10 @@ export function Sidebar() {
 
       {/* Top Header, Quick Search & Main Navigation */}
       <div className="flex flex-col min-h-0 flex-1 overflow-hidden">
-        {/* Brand Logo Header (h-[52px] aligned with TopCommandBar) */}
+        {/* Brand Logo Header (h-[58px] aligned with TopCommandBar) */}
         <div
           className={cn(
-            "h-[52px] shrink-0 flex items-center border-b border-[#162B45] transition-all",
+            "h-[58px] shrink-0 flex items-center border-b border-[#162B45] transition-all",
             compact ? "px-0 justify-center" : "px-3 justify-between",
           )}
         >
@@ -227,7 +218,7 @@ export function Sidebar() {
             >
               <Image
                 src="/images/hr-realestate-mark.png"
-                alt="HR Real Estate"
+                alt="HR EstateOS"
                 width={28}
                 height={28}
                 className="w-6.5 h-6.5 object-contain group-hover:scale-110 transition-transform"
@@ -238,21 +229,17 @@ export function Sidebar() {
             <>
               <Link
                 href="/"
-                className="flex items-center gap-2.5 py-1 px-1.5 rounded-xl hover:bg-white/[0.06] transition-all group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8]/70 min-w-0"
-                title="HR Real Estate"
+                className="flex items-center py-1 px-1.5 rounded-xl hover:bg-white/[0.06] transition-all group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8]/70 min-w-0"
+                title="HR EstateOS"
               >
                 <Image
-                  src="/images/hr-realestate-mark.png"
-                  alt="HR Real Estate"
-                  width={32}
-                  height={32}
-                  className="w-8 h-8 object-contain shrink-0 transition-transform group-hover:scale-105"
+                  src="/images/hr-estateos-logo.png"
+                  alt="HR EstateOS"
+                  width={176}
+                  height={42}
+                  className="h-7 w-auto max-w-full object-contain object-left shrink-0 transition-transform group-hover:scale-[1.02]"
                   priority
                 />
-                <div className="w-[1.5px] h-4 bg-white/40 shrink-0" />
-                <span className="font-heading font-bold text-[12.5px] tracking-[0.14em] text-white uppercase whitespace-nowrap select-none truncate">
-                  REAL ESTATE
-                </span>
               </Link>
               <button
                 type="button"
@@ -401,94 +388,8 @@ export function Sidebar() {
         </nav>
       </div>
 
-      {/* Bottom Section: Knowledge Base, Connections, Settings & User Profile */}
+      {/* Bottom Section: User Profile (Knowledge Base & Connections live inside Settings) */}
       <div className="border-t border-[#162B45] shrink-0">
-        <div className={cn("space-y-1 overflow-hidden", compact ? "p-2" : "p-2.5")}>
-          {canAccess("reports") && (
-            <Link
-              href="/knowledge"
-              title={t("nav.knowledge_base", "Knowledge Base")}
-              aria-current={isKnowledgeActive ? "page" : undefined}
-              className={cn(
-                "w-full flex items-center min-h-[38px] rounded-xl text-[13.5px] transition-colors gap-2.5 border font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8]/70",
-                isKnowledgeActive
-                  ? "bg-white/10 border-white/10 text-white shadow-xs"
-                  : "text-slate-400 hover:text-white hover:bg-white/5 border-transparent",
-                compact ? "justify-center px-2" : "justify-start px-3",
-              )}
-            >
-              <BookOpen
-                className={cn(
-                  "w-4 h-4 flex-shrink-0 transition-colors",
-                  isKnowledgeActive ? "text-white" : "text-slate-400",
-                )}
-                strokeWidth={isKnowledgeActive ? 2 : 1.75}
-              />
-              <span className={cn("truncate", compact ? "hidden" : "inline")}>
-                {t("nav.knowledge_base", "Knowledge Base")}
-              </span>
-            </Link>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setIsConnectionsOpen(true)}
-            title={t("nav.connections")}
-            className={cn(
-              "w-full flex items-center min-h-[38px] rounded-xl text-[13.5px] transition-colors relative group cursor-pointer text-slate-400 hover:text-white hover:bg-white/5 font-medium border border-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8]/70",
-              compact ? "justify-center px-2" : "justify-between px-3",
-            )}
-          >
-            <div className="flex items-center gap-2.5 min-w-0 relative">
-              <LayoutGrid
-                className="w-4 h-4 flex-shrink-0 text-slate-400 group-hover:text-white transition-colors"
-                strokeWidth={1.75}
-              />
-              {compact && (
-                <span className="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#0A1B2F]" />
-              )}
-              <span className={cn("truncate", compact ? "hidden" : "inline")}>
-                {t("nav.connections")}
-              </span>
-            </div>
-            <span
-              className={cn(
-                "items-center gap-1.5 text-[10.5px] font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20",
-                compact ? "hidden" : "inline-flex",
-              )}
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              {t("nav.live")}
-            </span>
-          </button>
-
-          {canAccess("settings") && (
-            <Link
-              href="/settings"
-              title={t("nav.settings", "Settings")}
-              aria-current={isSettingsActive ? "page" : undefined}
-              className={cn(
-                "w-full flex items-center min-h-[38px] rounded-xl text-[13.5px] transition-colors gap-2.5 border font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8]/70",
-                isSettingsActive
-                  ? "bg-white/10 border-white/10 text-white shadow-xs"
-                  : "text-slate-400 hover:text-white hover:bg-white/5 border-transparent",
-                compact ? "justify-center px-2" : "justify-start px-3",
-              )}
-            >
-              <Settings
-                className={cn(
-                  "w-4 h-4 flex-shrink-0 transition-colors",
-                  isSettingsActive ? "text-white" : "text-slate-400",
-                )}
-                strokeWidth={isSettingsActive ? 2 : 1.75}
-              />
-              <span className={cn("truncate", compact ? "hidden" : "inline")}>
-                {t("nav.settings", "Settings")}
-              </span>
-            </Link>
-          )}
-        </div>
-
         <SidebarUserMenu
           user={user}
           isProfileLoading={isProfileLoading}
@@ -497,13 +398,6 @@ export function Sidebar() {
           t={t}
         />
       </div>
-      <ConnectionsModal
-        isOpen={effectiveConnectionsOpen}
-        onClose={() => {
-          setIsConnectionsOpen(false);
-          setOauthDismissed(true);
-        }}
-      />
     </aside>
   );
 }

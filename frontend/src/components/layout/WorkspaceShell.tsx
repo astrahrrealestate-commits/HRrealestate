@@ -68,7 +68,7 @@ export function WorkspaceShell({
         <div className="flex-1 flex flex-row overflow-hidden min-h-0 w-full relative">
           <div
             className={cn(
-              "flex-1 m-0 md:mr-[10px] md:mb-[10px] bg-white md:rounded-[14px] md:border md:border-[#162B45] md:shadow-[0_2px_8px_rgba(0,0,0,0.2)] flex flex-col overflow-hidden relative min-w-0",
+              "flex-1 m-0 md:mr-[10px] md:mb-[10px] bg-[var(--pane)] md:rounded-[14px] md:border md:border-[#162B45] md:shadow-[0_2px_8px_rgba(0,0,0,0.2)] flex flex-col overflow-hidden relative min-w-0 transition-colors",
               cardClassName
             )}
           >

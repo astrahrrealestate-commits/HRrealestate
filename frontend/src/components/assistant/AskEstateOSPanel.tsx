@@ -21,17 +21,15 @@ import {
   Maximize2,
   Minimize2,
   FileText,
-  History,
+  PanelLeft,
   Plus,
   Pin,
   Trash2,
-  Sun,
-  Moon,
   UserRound,
   UserCheck,
   ArrowUp,
   Mic,
-  MicOff,
+  Square,
   X,
   Home,
   Search,
@@ -52,6 +50,8 @@ import { cn } from "@/lib/utils";
 import { approveInboxDraft, approveStandingRule, AssistantCard, PreviewCardData, updateAgentConversation } from "@/lib/api";
 import { formatShortDate } from "@/lib/clock";
 import { AstraIcon, AstraWordmark } from "@/components/ui/AstraBrand";
+import { AstraCharacter } from "@/components/assistant/AstraCharacter";
+import { VoiceWaveform } from "@/components/assistant/VoiceWaveform";
 import { SendConfirmModal } from "@/components/common/SendConfirmModal";
 
 export interface AssistantAction {
@@ -91,7 +91,8 @@ import { sourceChips, trustTag, type AnswerSource } from "@/lib/sources";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { TranslationToggle } from "@/components/inbox/TranslationToggle";
 import { useLanguage } from "@/context/LanguageContext";
-import { FlagUK, FlagNL } from "@/components/ui/FlagIcons";
+import { useAuth } from "@/context/AuthContext";
+import { useAppTheme, useUserPreferences } from "@/lib/userPreferences";
 import { BACKEND_BASE_URL, apiFetch } from "@/lib/backend";
 import { ResizeHandle, usePersistedPaneSize } from "@/components/ui/ResizableSplit";
 
@@ -113,6 +114,11 @@ export function AskEstateOSPanel({
   const router = useRouter();
   const superAgent = useSuperAgent();
   const { t, language } = useLanguage();
+  const { user } = useAuth();
+  const userPrefs = useUserPreferences(user?.email);
+  const effectiveUserName = (userPrefs.displayName || user?.name || "Harjot").trim();
+  const firstUserName = effectiveUserName.split(/\s+/)[0] || "Harjot";
+  const userAvatarUrl = userPrefs.avatarDataUrl;
   const isOpen = propIsOpen !== undefined ? propIsOpen : superAgent.isOpen;
   const onClose = propOnClose || (() => superAgent.setIsOpen(false));
   const hasActiveItemContext = Boolean(superAgent.activeDrawerInfo && superAgent.selectedContext);
@@ -137,62 +143,47 @@ export function AskEstateOSPanel({
     applyDelta: resizeAgentBy,
     commitSize: commitAgentSize,
     resetSize: resetAgentSize,
-  } = usePersistedPaneSize("estateos_agent_width", 400, 300, 720);
+  } = usePersistedPaneSize("estateos_agent_width_v2", 480, 340, 760);
   const [showFewerSuggestions, setShowFewerSuggestions] = useState(false);
-  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const { resolved: appTheme } = useAppTheme();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
 
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem("superagent_theme") as "light" | "dark" | null;
-      if (saved === "dark" || saved === "light") {
-        setTheme(saved);
-      } else {
-        setTheme("light");
-      }
-    } catch {
-      setTheme("light");
-    }
-  }, []);
-
-  const toggleTheme = () => {
-    const next = theme === "light" ? "dark" : "light";
-    setTheme(next);
-    try {
-      localStorage.setItem("superagent_theme", next);
-    } catch { }
-  };
-
-  const isDark = theme === "dark";
+  const isDark = appTheme === "dark";
   const {
     isListening,
     error: voiceError,
-    speechLang,
     setSpeechLang,
     startListening,
     stopListening,
     toggleVoiceInput: toggleVoice,
   } = useVoiceInput({
-    initialLang: "en",
+    initialLang: language,
     onTranscript: (text) => setInputQuery(text),
   });
 
-  const toggleVoiceInput = (overrideLang?: "en" | "nl") => toggleVoice(inputQuery, overrideLang);
-
-  const handleToggleLang = () => {
-    const nextLang = speechLang === "nl" ? "en" : "nl";
-    setSpeechLang(nextLang);
-    if (isListening) {
-      stopListening();
-      setTimeout(() => startListening(inputQuery, nextLang), 100);
-    }
-  };
+  // Always keep voice recognition language synced with Preferred Language in Settings
+  useEffect(() => {
+    setSpeechLang(language);
+  }, [language, setSpeechLang]);
 
   const [sendingCardId, setSendingCardId] = useState<string | null>(null);
   const liveSteps = superAgent.liveSteps;
   const liveStatus = superAgent.liveStatus;
   const [nowTickMs, setNowTickMs] = useState<number>(0);
   const [expandedSourcesMsgIds, setExpandedSourcesMsgIds] = useState<Set<string>>(new Set());
+  const [showCompanionStage, setShowCompanionStage] = useState<boolean>(false);
+  const [voiceStageOpen, setVoiceStageOpen] = useState<boolean>(false);
+
+  const toggleVoiceInput = () => {
+    if (voiceStageOpen || isListening) {
+      stopListening();
+      setVoiceStageOpen(false);
+    } else {
+      setVoiceStageOpen(true);
+      toggleVoice(inputQuery, language);
+      setTimeout(() => inputRef.current?.focus(), 60);
+    }
+  };
 
   const toggleSources = (msgId: string) => {
     setExpandedSourcesMsgIds((prev) => {
@@ -242,6 +233,135 @@ export function AskEstateOSPanel({
   // Use persistent shared messages from SuperAgentContext
   const messages = superAgent.messages;
   const setMessages = superAgent.setMessages;
+  const isWelcomeState =
+    messages.length === 0 || (messages.length === 1 && messages[0].id === "initial-msg");
+
+  type DockPhase = "welcome" | "lifting" | "docked";
+  interface DockFlight {
+    id: number;
+    fromX: number;
+    fromY: number;
+    width: number;
+    height: number;
+    dx: number;
+    dy: number;
+    scale: number;
+  }
+  const [dockPhase, setDockPhase] = useState<DockPhase>(
+    isWelcomeState && !isTyping ? "welcome" : "docked"
+  );
+  const [dockFlight, setDockFlight] = useState<DockFlight | null>(null);
+  const [showDockedChar, setShowDockedChar] = useState<boolean>(!(isWelcomeState && !isTyping));
+  const panelRef = useRef<HTMLElement>(null);
+  const dockSlotRef = useRef<HTMLDivElement>(null);
+  const heroCharRef = useRef<HTMLDivElement>(null);
+  const lastHeroRectRef = useRef<{ left: number; top: number; width: number; height: number } | null>(null);
+  const flyNodeRef = useRef<HTMLDivElement>(null);
+  const prevWelcomeRef = useRef<boolean>(isWelcomeState && !isTyping);
+
+  // Cache the hero character's live bounding rect while Welcome Stage is mounted so it is available after unmount
+  useEffect(() => {
+    const capture = () => {
+      const el = heroCharRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) {
+        lastHeroRectRef.current = { left: r.left, top: r.top, width: r.width, height: r.height };
+      }
+    };
+    capture();
+    window.addEventListener("resize", capture);
+    return () => window.removeEventListener("resize", capture);
+  }, [isWelcomeState, isTyping, isOpen, isFullScreen, agentWidth]);
+
+  useEffect(() => {
+    const inWelcome = isWelcomeState && !isTyping;
+    if (prevWelcomeRef.current && !inWelcome) {
+      prevWelcomeRef.current = false;
+      const panelEl = panelRef.current;
+      const dockEl = dockSlotRef.current;
+
+      if (panelEl && dockEl) {
+        const panelRect = panelEl.getBoundingClientRect();
+        const dockRect = dockEl.getBoundingClientRect();
+        const heroRect = lastHeroRectRef.current || {
+          left: panelRect.left + panelRect.width / 2 - 110,
+          top: panelRect.top + panelRect.height * 0.25,
+          width: 220,
+          height: 210,
+        };
+        const heroCx = heroRect.left + heroRect.width / 2;
+        const heroCy = heroRect.top + heroRect.height / 2;
+        const dockCx = dockRect.left + 21;
+        const dockCy = dockRect.top + dockRect.height / 2;
+
+        setDockFlight({
+          id: Date.now(),
+          fromX: heroRect.left - panelRect.left,
+          fromY: heroRect.top - panelRect.top,
+          width: heroRect.width,
+          height: heroRect.height,
+          dx: dockCx - heroCx,
+          dy: dockCy - heroCy,
+          scale: Math.max(0.18, 42 / heroRect.width),
+        });
+      }
+
+      setDockPhase("lifting");
+      setShowDockedChar(false);
+      const revealTimer = setTimeout(() => setShowDockedChar(true), 600);
+      const timer = setTimeout(() => {
+        setDockPhase("docked");
+        setDockFlight(null);
+      }, 940);
+      return () => {
+        clearTimeout(revealTimer);
+        clearTimeout(timer);
+      };
+    }
+    if (!prevWelcomeRef.current && inWelcome) {
+      prevWelcomeRef.current = true;
+      setDockPhase("welcome");
+      setDockFlight(null);
+      setShowDockedChar(false);
+    }
+  }, [isWelcomeState, isTyping]);
+
+  // Run GPU-composited Web Animations API flight with playful arc + glowing trail
+  useEffect(() => {
+    const el = flyNodeRef.current;
+    if (!dockFlight || !el) return;
+    const anim = el.animate(
+      [
+        {
+          transform: "translate3d(0px, 0px, 0) scale(1.06) rotate(0deg)",
+          opacity: 1,
+          offset: 0,
+        },
+        {
+          transform: `translate3d(${Math.round(dockFlight.dx * 0.38)}px, ${Math.round(dockFlight.dy * 0.48 - 22)}px, 0) scale(0.62) rotate(-7deg)`,
+          opacity: 1,
+          offset: 0.45,
+        },
+        {
+          transform: `translate3d(${Math.round(dockFlight.dx)}px, ${Math.round(dockFlight.dy)}px, 0) scale(${dockFlight.scale}) rotate(0deg)`,
+          opacity: 1,
+          offset: 0.88,
+        },
+        {
+          transform: `translate3d(${Math.round(dockFlight.dx)}px, ${Math.round(dockFlight.dy)}px, 0) scale(${dockFlight.scale}) rotate(0deg)`,
+          opacity: 0,
+          offset: 1,
+        },
+      ],
+      {
+        duration: 900,
+        easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+        fill: "forwards",
+      }
+    );
+    return () => anim.cancel();
+  }, [dockFlight]);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -252,7 +372,11 @@ export function AskEstateOSPanel({
     const syncTextarea = (el: HTMLTextAreaElement | null) => {
       if (!el) return;
       el.style.height = "auto";
-      const clampedHeight = Math.min(el.scrollHeight, MAX_INPUT_HEIGHT_PX);
+      if (el.scrollHeight <= 0) {
+        // Element is currently hidden (e.g. inactive responsive breakpoint); leave auto height
+        return;
+      }
+      const clampedHeight = Math.max(22, Math.min(el.scrollHeight, MAX_INPUT_HEIGHT_PX));
       el.style.height = `${clampedHeight}px`;
       el.style.overflowY = el.scrollHeight > MAX_INPUT_HEIGHT_PX ? "auto" : "hidden";
       if (el.scrollHeight > MAX_INPUT_HEIGHT_PX) {
@@ -347,13 +471,39 @@ export function AskEstateOSPanel({
   const handleSendQuery = async (queryText: string) => {
     const trimmed = queryText.trim();
     if (!trimmed || isTyping) return;
-    if (isListening) stopListening();
+    if (isListening || voiceStageOpen) {
+      stopListening();
+      setVoiceStageOpen(false);
+    }
     setInputQuery("");
     const started = await superAgent.sendQuery(trimmed, `${currentPageName}: ${selectedContext}`);
     if (!started) {
       setInputQuery(queryText);
     }
   };
+
+  const sendQueryRef = useRef(handleSendQuery);
+  sendQueryRef.current = handleSendQuery;
+
+  useEffect(() => {
+    const onFocus = () => {
+      setTimeout(() => inputRef.current?.focus(), 60);
+    };
+    const onAsk = (e: Event) => {
+      const q = (e as CustomEvent<{ query?: string }>)?.detail?.query;
+      if (q && q.trim()) {
+        void sendQueryRef.current(q);
+      } else {
+        setTimeout(() => inputRef.current?.focus(), 60);
+      }
+    };
+    window.addEventListener("estateos-focus-astra", onFocus);
+    window.addEventListener("estateos-ask-astra", onAsk);
+    return () => {
+      window.removeEventListener("estateos-focus-astra", onFocus);
+      window.removeEventListener("estateos-ask-astra", onAsk);
+    };
+  }, []);
 
   const handleApproveCalendar = async (cardId: string, eventId?: string | null, payloadUrl?: string | null) => {
     setApprovingCalendarId(cardId);
@@ -611,16 +761,16 @@ export function AskEstateOSPanel({
     if (cardsToRender.length === 0) return null;
 
     const surfaceCls = isMobileGlass
-      ? "bg-[#091526]/85 border-white/15 backdrop-blur-xl shadow-[0_8px_32px_rgba(0,0,0,0.45)] rounded-[16px]"
+      ? "bg-[#091526]/85 border-white/12 backdrop-blur-xl rounded-[14px]"
       : cardDark
-        ? "bg-[#15181C] border-[#222830] rounded-[10px] shadow-xs"
-        : "bg-[#FBFBFA] border-[#E8E8E5] rounded-[10px] shadow-xs";
+        ? "bg-[#13171C] border-[#222830] rounded-[14px]"
+        : "bg-[#F8FAFC] border-[#E5E7EB] rounded-[14px]";
 
     const innerBoxCls = isMobileGlass
-      ? "bg-[#060F1D]/85 border-white/10"
+      ? "border-l border-cyan-400/40 pl-3 py-0.5"
       : cardDark
-        ? "bg-[#0E1113] border-[#1E2328]"
-        : "bg-[#FFFFFF] border-[#E8E8E5]";
+        ? "border-l border-[#2B3440] pl-3.5 py-0.5"
+        : "border-l border-[#CBD5E1] pl-3.5 py-0.5";
 
     return (
       <div className="space-y-2.5 mt-2 w-full min-w-0">
@@ -668,25 +818,18 @@ export function AskEstateOSPanel({
 
                   return (
                     <div className="space-y-2.5 min-w-0">
-                      <div className="flex items-center justify-between text-[11px] gap-2">
+                      <div className="flex items-center justify-between text-[11.5px] gap-2">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className={cn(
-                              "font-mono text-[10px] font-semibold uppercase px-2 py-0.5 rounded border shrink-0",
-                              getDataTableBadgeClass(pCard.badgeColor, cardDark)
-                            )}
-                          >
-                            {pCard.badgeLabel || "RECORDS"}
-                          </span>
-                          <span className={cn("font-semibold text-[12.5px] truncate", cardDark ? "text-[#F3F4F6]" : "text-[#0A0A0A]")}>
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#1a73e8] shrink-0" />
+                          <span className={cn("font-semibold text-[13px] truncate", cardDark ? "text-[#F3F4F6]" : "text-[#0F172A]")}>
                             {pCard.title || "Portfolio Records"}
                           </span>
                         </div>
                         {pCard.unitLabel && (
                           <span
                             className={cn(
-                              "text-[10.5px] font-mono px-2 py-0.5 rounded border shrink-0",
-                              cardDark ? "bg-[#1A1F26] border-[#262F3A] text-[#94A3B8]" : "bg-[#FFFFFF] border-[#E8E8E5] text-[#4B5563]"
+                              "text-[11px] shrink-0",
+                              cardDark ? "text-[#94A3B8]" : "text-[#64748B]"
                             )}
                           >
                             {pCard.unitLabel}
@@ -739,7 +882,7 @@ export function AskEstateOSPanel({
                             </table>
                           </div>
                         ) : (
-                          <div className="space-y-2">
+                          <div className={cn("divide-y", cardDark ? "divide-[#1E242C]" : "divide-[#E5E7EB]")}>
                             {tableRows.map((rowObj, rIdx) => {
                               const statusKey = cols.find((c) =>
                                 ["urgency", "priority", "status", "state", "verdict"].includes(c.toLowerCase())
@@ -769,22 +912,15 @@ export function AskEstateOSPanel({
                               return (
                                 <div
                                   key={rIdx}
-                                  className={cn(
-                                    "rounded-[10px] border p-2.5 space-y-1.5 transition-colors",
-                                    cardDark
-                                      ? "bg-[#11161C]/90 border-[#262F3A]"
-                                      : "bg-[#FFFFFF] border-[#E8E8E5] hover:border-[#CBD5E1]"
-                                  )}
+                                  className="py-2.5 first:pt-1 last:pb-1 space-y-1"
                                 >
                                   <div className="flex items-start justify-between gap-2 min-w-0">
-                                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                                    <div className="flex items-baseline gap-2 flex-wrap min-w-0">
                                       {idKey && rowObj?.[idKey] && (
                                         <span
                                           className={cn(
-                                            "font-mono text-[10.5px] font-semibold px-1.5 py-0.5 rounded border shrink-0",
-                                            cardDark
-                                              ? "bg-[#1A1F26] border-[#262F3A] text-sky-300"
-                                              : "bg-[#F8FAFC] border-[#E2E8F0] text-[#0F172A]"
+                                            "font-mono text-[11px] font-medium shrink-0",
+                                            cardDark ? "text-sky-400" : "text-[#1a73e8]"
                                           )}
                                         >
                                           {String(rowObj[idKey])}
@@ -793,8 +929,8 @@ export function AskEstateOSPanel({
                                       {titleKey && rowObj?.[titleKey] && (
                                         <span
                                           className={cn(
-                                            "text-[12.5px] font-semibold leading-snug break-words",
-                                            cardDark ? "text-[#F3F4F6]" : "text-[#0A0A0A]"
+                                            "text-[13px] font-semibold leading-snug break-words",
+                                            cardDark ? "text-[#F3F4F6]" : "text-[#0F172A]"
                                           )}
                                         >
                                           {String(rowObj[titleKey])}
@@ -804,10 +940,8 @@ export function AskEstateOSPanel({
                                     {statusRaw && (
                                       <span
                                         className={cn(
-                                          "inline-flex items-center gap-1.5 text-[10.5px] font-medium px-2 py-0.5 rounded-full border shrink-0 capitalize whitespace-nowrap",
-                                          cardDark
-                                            ? "bg-[#1A1F26] border-[#262F3A] text-[#E2E8F0]"
-                                            : "bg-[#FFFFFF] border-[#E2E8F0] text-[#334155]"
+                                          "inline-flex items-center gap-1.5 text-[11px] font-medium shrink-0 capitalize whitespace-nowrap",
+                                          cardDark ? "text-[#CBD5E1]" : "text-[#475569]"
                                         )}
                                       >
                                         <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", statusDotColor)} />
@@ -817,7 +951,7 @@ export function AskEstateOSPanel({
                                   </div>
 
                                   {detailCols.length > 0 && (
-                                    <div className="space-y-0.5">
+                                    <div className="flex flex-wrap gap-x-4 gap-y-0.5">
                                       {detailCols.map((colName) => {
                                         const val = rowObj?.[colName];
                                         if (val === null || val === undefined || String(val).trim() === "") return null;
@@ -825,11 +959,11 @@ export function AskEstateOSPanel({
                                           <div
                                             key={colName}
                                             className={cn(
-                                              "text-[11.5px] leading-snug break-words",
+                                              "text-[12px] leading-snug break-words",
                                               cardDark ? "text-[#94A3B8]" : "text-[#475569]"
                                             )}
                                           >
-                                            <span className={cn("text-[10px] uppercase tracking-wider font-mono mr-1.5", cardDark ? "text-[#64748B]" : "text-[#94A3B8]")}>
+                                            <span className={cn("text-[11px] mr-1", cardDark ? "text-[#64748B]" : "text-[#64748B]")}>
                                               {colName}:
                                             </span>
                                             <span>{String(val)}</span>
@@ -863,25 +997,18 @@ export function AskEstateOSPanel({
                 })()
               ) : pCard.type === "tenant_lease" ? (
                 <div className="space-y-2.5">
-                  <div className="flex items-center justify-between text-[11px] gap-2">
+                  <div className="flex items-center justify-between text-[11.5px] gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className={cn(
-                          "font-mono text-[10px] font-semibold uppercase px-2 py-0.5 rounded border shrink-0",
-                          getDataTableBadgeClass(pCard.badgeColor || "emerald", cardDark)
-                        )}
-                      >
-                        {pCard.badgeLabel || "ACTIVE LEASE"}
-                      </span>
-                      <span className={cn("font-semibold truncate", cardDark ? "text-[#F3F4F6]" : "text-[#0A0A0A]")}>
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                      <span className={cn("font-semibold text-[13px] truncate", cardDark ? "text-[#F3F4F6]" : "text-[#0F172A]")}>
                         {pCard.title || pCard.recipient || "Tenant"}
                       </span>
                     </div>
                     {pCard.status && (
                       <span
                         className={cn(
-                          "text-[10.5px] font-mono capitalize px-2 py-0.5 rounded border shrink-0",
-                          cardDark ? "bg-[#1A1F26] border-[#262F3A] text-emerald-300" : "bg-[#FFFFFF] border-[#E8E8E5] text-emerald-700"
+                          "text-[11px] font-medium capitalize shrink-0",
+                          cardDark ? "text-emerald-400" : "text-emerald-700"
                         )}
                       >
                         {pCard.status}
@@ -896,7 +1023,7 @@ export function AskEstateOSPanel({
                   )}
 
                   {(pCard.leaseStart || pCard.leaseEnd) && (
-                    <div className={cn("p-2.5 rounded-[8px] border flex items-center gap-2 text-[11.5px]", innerBoxCls, cardDark ? "text-[#CBD5E1]" : "text-[#374151]")}>
+                    <div className={cn("flex items-center gap-2 text-[12px]", innerBoxCls, cardDark ? "text-[#CBD5E1]" : "text-[#374151]")}>
                       <Calendar className={cn("w-3.5 h-3.5 shrink-0", isMobileGlass ? "text-cyan-400" : "text-[#1a73e8]")} />
                       <span>
                         {pCard.leaseStart && pCard.leaseEnd
@@ -937,33 +1064,39 @@ export function AskEstateOSPanel({
 
                   return (
                     <div className="space-y-2.5">
-                      <div className="flex items-center justify-between text-[11px] gap-2">
+                      <div className="flex items-center justify-between text-[11.5px] gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <span
                             className={cn(
-                              "font-mono text-[10px] font-semibold uppercase px-2 py-0.5 rounded border shrink-0",
+                              "w-1.5 h-1.5 rounded-full shrink-0",
+                              isUrgent ? "bg-rose-500" : "bg-[#1a73e8]"
+                            )}
+                          />
+                          <span
+                            className={cn(
+                              "text-[11px] font-semibold uppercase tracking-wide shrink-0",
                               isUrgent
                                 ? cardDark
-                                  ? "bg-rose-950/60 text-rose-300 border-rose-800/50"
-                                  : "bg-rose-50 text-rose-700 border-rose-200"
+                                  ? "text-rose-400"
+                                  : "text-rose-700"
                                 : cardDark
-                                  ? "bg-blue-950/60 text-blue-300 border-blue-800/50"
-                                  : "bg-blue-50 text-blue-700 border-blue-200"
+                                  ? "text-sky-400"
+                                  : "text-[#1a73e8]"
                             )}
                           >
-                            {isUrgent ? "URGENT" : "TICKET"}
+                            {isUrgent ? "Urgent" : "Ticket"}
                           </span>
                           {pCard.unitLabel && (
-                            <span className={cn("font-medium truncate", cardDark ? "text-[#F3F4F6]" : "text-[#0A0A0A]")}>
-                              {pCard.unitLabel}
+                            <span className={cn("font-semibold text-[13px] truncate", cardDark ? "text-[#F3F4F6]" : "text-[#0F172A]")}>
+                              · {pCard.unitLabel}
                             </span>
                           )}
                         </div>
                         {pCard.status && (
                           <span
                             className={cn(
-                              "text-[10.5px] font-mono capitalize px-2 py-0.5 rounded border shrink-0",
-                              cardDark ? "bg-[#1A1F26] border-[#262F3A] text-[#94A3B8]" : "bg-[#FFFFFF] border-[#E8E8E5] text-[#4B5563]"
+                              "text-[11px] capitalize shrink-0",
+                              cardDark ? "text-[#94A3B8]" : "text-[#64748B]"
                             )}
                           >
                             {pCard.status}
@@ -1096,7 +1229,7 @@ export function AskEstateOSPanel({
                   <div className={cn("text-[13px] font-semibold", cardDark ? "text-[#F9FAFB]" : "text-[#0A0A0A]")}>
                     {pCard.title}
                   </div>
-                  <div className={cn("p-2.5 rounded-[8px] border space-y-1.5 text-[12px]", innerBoxCls, cardDark ? "text-[#CBD5E1]" : "text-[#374151]")}>
+                  <div className={cn("space-y-1.5 text-[12px]", innerBoxCls, cardDark ? "text-[#CBD5E1]" : "text-[#374151]")}>
                     <div className={cn("flex items-center gap-1.5", cardDark ? "text-[#E2E8F0]" : "text-[#111827]")}>
                       <Clock className="w-3.5 h-3.5 text-[#1a73e8]" />
                       <span className="font-medium">{pCard.dueDate || pCard.subtitle}</span>
@@ -1179,7 +1312,7 @@ export function AskEstateOSPanel({
                     {pCard.title}
                   </div>
                   {pCard.body && (
-                    <div className={cn("p-2.5 rounded-[8px] border text-[12px] font-sans leading-relaxed break-words [overflow-wrap:anywhere]", innerBoxCls, cardDark ? "text-[#CBD5E1]" : "text-[#374151]")}>
+                    <div className={cn("text-[12.5px] font-sans leading-relaxed break-words [overflow-wrap:anywhere]", innerBoxCls, cardDark ? "text-[#CBD5E1]" : "text-[#374151]")}>
                       {pCard.body}
                     </div>
                   )}
@@ -1241,8 +1374,8 @@ export function AskEstateOSPanel({
                     {pCard.title || "Proposed Standing Rule"}
                   </div>
                   {pCard.body && (
-                    <div className={cn("p-2.5 rounded-[8px] border text-[12px] font-sans leading-relaxed break-words [overflow-wrap:anywhere]", innerBoxCls, cardDark ? "text-[#CBD5E1]" : "text-[#374151]")}>
-                      • {pCard.body}
+                    <div className={cn("text-[12.5px] font-sans leading-relaxed break-words [overflow-wrap:anywhere]", innerBoxCls, cardDark ? "text-[#CBD5E1]" : "text-[#374151]")}>
+                      {pCard.body}
                     </div>
                   )}
                   <div className={cn("pt-1.5 flex items-center justify-between border-t", cardDark ? "border-[#1E2328]" : "border-[#E8E8E5]")}>
@@ -1278,28 +1411,30 @@ export function AskEstateOSPanel({
                 </div>
               ) : pCard.type === "notice" ? (
                 <div className="space-y-2.5 min-w-0">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] min-w-0">
                     <span
                       className={cn(
-                        "font-mono text-[10px] uppercase px-1.5 py-0.5 rounded border shrink-0",
-                        cardDark ? "bg-amber-500/15 text-amber-400 border-amber-500/30" : "bg-amber-50 text-amber-800 border-amber-200"
+                        "inline-flex items-center gap-1.5 font-semibold shrink-0",
+                        cardDark ? "text-amber-400" : "text-amber-700"
                       )}
                     >
-                      {t(pCard.badgeLabel || "NOTICE")}
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                      {t(pCard.badgeLabel || "Notice")}
                     </span>
-                    <span className={cn("text-[10.5px] font-mono truncate min-w-0 max-w-full", cardDark ? "text-[#64748B]" : "text-[#888888]")}>
+                    <span className={cn("text-[11px] truncate min-w-0 max-w-full", cardDark ? "text-[#64748B]" : "text-[#64748B]")}>
                       {pCard.unitLabel || "Action Required"}
                     </span>
                   </div>
 
-                  <div className={cn("text-[13px] font-semibold", cardDark ? "text-[#F9FAFB]" : "text-[#0A0A0A]")}>
+                  <div className={cn("text-[13px] font-semibold", cardDark ? "text-[#F9FAFB]" : "text-[#0F172A]")}>
                     {t(pCard.title || "Action Notice")}
                   </div>
 
                   <div
                     className={cn(
-                      "p-2.5 rounded-[8px] text-[12px] leading-relaxed font-sans break-words [overflow-wrap:anywhere] border",
-                      cardDark ? "bg-[#0E1113] border-amber-500/20 text-[#E2E8F0]" : "bg-[#FFFBEB] border-amber-200 text-[#78350F]"
+                      "text-[12.5px] leading-relaxed font-sans break-words [overflow-wrap:anywhere]",
+                      innerBoxCls,
+                      cardDark ? "text-[#E2E8F0]" : "text-[#334155]"
                     )}
                   >
                     {t(pCard.body || "")}
@@ -1373,19 +1508,20 @@ export function AskEstateOSPanel({
 
                   return (
                     <div className="space-y-2.5 min-w-0">
-                      <div className="flex flex-wrap items-center justify-between text-[11px] gap-2 min-w-0">
+                      <div className="flex flex-wrap items-center justify-between text-[11.5px] gap-2 min-w-0">
                         <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-orange-500 shrink-0" />
                           <span
                             className={cn(
-                              "font-mono text-[10px] uppercase px-1.5 py-0.5 rounded border shrink-0",
-                              cardDark ? "bg-[#1F252C] text-[#CBD5E1] border-[#29323B]" : "bg-[#FFFFFF] text-[#4B5563] border-[#E8E8E5]"
+                              "font-semibold capitalize shrink-0",
+                              cardDark ? "text-[#CBD5E1]" : "text-[#334155]"
                             )}
                           >
-                            Draft · {pCard.channel || "whatsapp"}
+                            Draft · {pCard.channel || "WhatsApp"}
                           </span>
                           {pCard.unitLabel && (
-                            <span className={cn("font-medium truncate min-w-0", cardDark ? "text-[#F3F4F6]" : "text-[#0A0A0A]")}>
-                              {pCard.unitLabel}
+                            <span className={cn("font-semibold truncate min-w-0", cardDark ? "text-[#F3F4F6]" : "text-[#0F172A]")}>
+                              · {pCard.unitLabel}
                             </span>
                           )}
                         </div>
@@ -1406,12 +1542,7 @@ export function AskEstateOSPanel({
                       </div>
 
                       {rawVariants.length > 1 && (
-                        <div
-                          className={cn(
-                            "flex flex-wrap items-center gap-1 p-1 rounded-[7px] border w-fit max-w-full",
-                            cardDark ? "bg-[#141920] border-[#222933]" : "bg-[#F3F4F6] border-[#E5E7EB]"
-                          )}
-                        >
+                        <div className="flex flex-wrap items-center gap-1.5">
                           {rawVariants.map((_, vIdx) => {
                             const isSelected = variantIndex === vIdx;
                             return (
@@ -1420,25 +1551,25 @@ export function AskEstateOSPanel({
                                 type="button"
                                 onClick={() => setSelectedDraftVariants((prev) => ({ ...prev, [cardStateKey]: vIdx }))}
                                 className={cn(
-                                  "px-2.5 py-1 text-[11px] rounded-[5px] transition-all cursor-pointer flex items-center gap-1.5",
+                                  "px-2.5 py-1 text-[11.5px] rounded-full transition-colors cursor-pointer",
                                   isSelected
                                     ? cardDark
-                                      ? "bg-[#2A3441] text-[#FFFFFF] font-semibold shadow-xs"
-                                      : "bg-[#FFFFFF] text-[#0A0A0A] font-semibold shadow-xs"
+                                      ? "bg-white/12 text-white font-semibold"
+                                      : "bg-slate-900 text-white font-semibold"
                                     : cardDark
-                                      ? "text-[#94A3B8] hover:text-[#FFFFFF]"
-                                      : "text-[#6B7280] hover:text-[#0A0A0A]"
+                                      ? "text-[#94A3B8] hover:text-white"
+                                      : "text-[#64748B] hover:text-[#0F172A]"
                                 )}
                               >
-                                <span>{vIdx === 0 ? "Option 1 (Recommended)" : "Option 2 (Alternative)"}</span>
+                                <span>{vIdx === 0 ? "Option 1" : "Option 2"}</span>
                               </button>
                             );
                           })}
                         </div>
                       )}
 
-                      <div className={cn("p-2.5 rounded-[8px] border text-[12px] italic whitespace-pre-line leading-relaxed font-sans break-words [overflow-wrap:anywhere]", innerBoxCls, cardDark ? "text-[#E2E8F0]" : "text-[#111827]")}>
-                        &ldquo;{activeDraftBody || "(Draft empty)"}&rdquo;
+                      <div className={cn("text-[13px] whitespace-pre-line leading-relaxed font-sans break-words [overflow-wrap:anywhere]", innerBoxCls, cardDark ? "text-[#E2E8F0]" : "text-[#1E293B]")}>
+                        {activeDraftBody || "(Draft empty)"}
                       </div>
 
                       <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
@@ -1677,7 +1808,7 @@ export function AskEstateOSPanel({
 
         {/* Clean, high-contrast, structured list */}
         {isExpanded && (
-          <div className="mt-1.5 pl-2.5 border-l-2 border-zinc-300 dark:border-zinc-600 space-y-1.5 text-[11.5px] py-1 text-zinc-800 dark:text-zinc-200">
+          <div className="mt-1.5 pl-3 border-l border-zinc-300 dark:border-zinc-700 space-y-1.5 text-[11.5px] py-0.5 text-zinc-800 dark:text-zinc-200">
             {dbSources.length > 0 && (
               <div className="flex items-start gap-1.5">
                 <Database className="w-3.5 h-3.5 mt-0.5 text-blue-600 dark:text-blue-400 shrink-0" />
@@ -1905,6 +2036,7 @@ export function AskEstateOSPanel({
             );
           }
 
+          const isApprovalCta = act.actionType === "approve_memory" || act.actionType === "approve_calendar";
           return (
             <button
               key={idx}
@@ -1912,14 +2044,14 @@ export function AskEstateOSPanel({
               onClick={() => handleActionClick(act)}
               disabled={isMemActivating}
               className={cn(
-                "px-3 py-1.5 rounded-[8px] text-[12px] font-semibold transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs disabled:opacity-50",
-                act.isPrimary
-                  ? "bg-[#1a73e8] hover:bg-[#1557b0] text-[#FFFFFF]"
+                "transition-colors flex items-center gap-1 cursor-pointer disabled:opacity-50",
+                isApprovalCta
+                  ? "px-3.5 py-1.5 rounded-[10px] text-[12px] font-semibold bg-[#1a73e8] hover:bg-[#1557b0] text-white"
                   : isMobileGlass
-                    ? "bg-white/10 hover:bg-white/20 border border-white/15 text-white"
+                    ? "text-[12.5px] font-medium text-cyan-300 hover:text-cyan-200 py-0.5"
                     : cardDark
-                      ? "bg-[#181818] hover:bg-[#222222] border border-[#262626] text-[#FFFFFF]"
-                      : "bg-[#FFFFFF] hover:bg-[#F0F0EE] border border-[#E8E8E5] text-[#0A0A0A]"
+                      ? "text-[12.5px] font-medium text-[#60a5fa] hover:text-[#93c5fd] hover:underline underline-offset-4 py-0.5"
+                      : "text-[12.5px] font-medium text-[#1a73e8] hover:text-[#1557b0] hover:underline underline-offset-4 py-0.5"
               )}
             >
               {isMemActivating ? (
@@ -1930,7 +2062,7 @@ export function AskEstateOSPanel({
               ) : (
                 <>
                   <span>{t(act.label)}</span>
-                  <CornerDownRight className="w-3 h-3" />
+                  <CornerDownRight className="w-3 h-3 opacity-80" />
                 </>
               )}
             </button>
@@ -1942,169 +2074,315 @@ export function AskEstateOSPanel({
 
   if (!isOpen) return null;
 
+  const isVoiceActive = voiceStageOpen || isListening;
+  const composerFormClassName = cn(
+    "border rounded-2xl px-3.5 pt-2.5 pb-2 flex flex-col gap-1.5 transition-all duration-150",
+    isDark
+      ? "bg-[#1B222C] border-[#334155] shadow-[0_6px_22px_-4px_rgba(0,0,0,0.6)] focus-within:bg-[#202937] focus-within:border-[#3B82F6] focus-within:ring-3 focus-within:ring-[#3B82F6]/20"
+      : "bg-[#EEF3F9] border-[#CBD5E1] shadow-[0_4px_18px_-4px_rgba(15,23,42,0.12)] focus-within:bg-[#F7FAFF] focus-within:border-[#1a73e8] focus-within:ring-3 focus-within:ring-[#1a73e8]/15 focus-within:shadow-[0_6px_22px_-4px_rgba(26,115,232,0.18)]"
+  );
+  const composerTextareaClassName = cn(
+    "w-full min-h-[24px] bg-transparent outline-none resize-none overflow-hidden leading-relaxed",
+    isDark
+      ? "text-[#F8FAFC] placeholder:text-[#94A3B8]"
+      : "text-[#0F172A] placeholder:text-[#475569]"
+  );
+
+  const renderComposerVoiceControl = (desktopCompact: boolean) => {
+    if (isVoiceActive) {
+      return (
+        <button
+          type="button"
+          onClick={() => toggleVoiceInput()}
+          className={cn(
+            "group/voice relative inline-flex items-center justify-center rounded-full border transition-all cursor-pointer shrink-0",
+            desktopCompact ? "h-8 min-w-[60px] px-2.5" : "h-9 min-w-[66px] px-3",
+            isDark
+              ? "bg-[#FF7A14]/15 border-[#FF7A14]/50 hover:bg-[#FF7A14]/25"
+              : "bg-[#FF7A14]/12 border-[#FF7A14]/45 hover:bg-[#FF7A14]/20"
+          )}
+          title={language === "nl" ? "Stop spraakinvoer" : "Stop voice input"}
+          aria-label="Stop voice input"
+        >
+          <span className="transition-all duration-150 opacity-100 scale-100 group-hover/voice:opacity-0 group-hover/voice:scale-75 flex items-center justify-center">
+            <VoiceWaveform active={isVoiceActive} isDark={isDark} compact />
+          </span>
+          <span className="absolute inset-0 flex items-center justify-center transition-all duration-150 opacity-0 scale-75 group-hover/voice:opacity-100 group-hover/voice:scale-100 text-[#FF7A14]">
+            <Square className="w-3.5 h-3.5 fill-current" />
+          </span>
+        </button>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        onClick={() => toggleVoiceInput()}
+        className={cn(
+          "rounded-full transition-colors cursor-pointer flex items-center justify-center shrink-0",
+          desktopCompact ? "p-1.5" : "p-2",
+          isDark
+            ? "text-[#94A3B8] hover:text-white hover:bg-white/10"
+            : "text-[#475569] hover:text-[#0F172A] hover:bg-slate-200/80"
+        )}
+        title={language === "nl" ? "Spraakinvoer" : "Voice input"}
+        aria-label="Voice input"
+      >
+        <Mic className={cn("stroke-[2]", desktopCompact ? "w-4 h-4" : "w-4.5 h-4.5")} />
+      </button>
+    );
+  };
+
+  const renderComposerActionRow = (desktopCompact: boolean) => (
+    <div className="flex items-center justify-between gap-2 pt-0.5">
+      <div className="min-w-0 flex-1">
+        {voiceError && (
+          <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium block truncate">
+            {voiceError}
+          </span>
+        )}
+      </div>
+
+      {/* Right: Voice Orb / Mic paired next to Send button */}
+      <div className="flex items-center gap-1.5 shrink-0">
+        {renderComposerVoiceControl(desktopCompact)}
+        <button
+          type="submit"
+          disabled={!inputQuery.trim() || isTyping}
+          className={cn(
+            "rounded-full flex items-center justify-center transition-all cursor-pointer shrink-0",
+            desktopCompact ? "w-7 h-7" : "w-8 h-8",
+            inputQuery.trim()
+              ? "bg-[#1a73e8] hover:bg-[#1557b0] text-white active:scale-95"
+              : isDark
+                ? "bg-white/8 text-[#475569] cursor-not-allowed"
+                : "bg-slate-200/80 text-[#94A3B8] cursor-not-allowed"
+          )}
+          title="Send query"
+        >
+          <ArrowUp className={cn("stroke-[2.5]", desktopCompact ? "w-3.5 h-3.5" : "w-4 h-4")} />
+        </button>
+      </div>
+    </div>
+  );
+
+  const renderAiDisclaimer = () => (
+    <p
+      className={cn(
+        "text-center text-[11px] leading-tight select-none pt-2",
+        isDark ? "text-[#64748B]" : "text-[#64748B]"
+      )}
+    >
+      {t("agent.ai_disclaimer")}
+    </p>
+  );
+
   return (
     <>
       {/* ============================================================== */}
-      {/* MOBILE SUPER AGENT (100% matched to reference image design)    */}
-      {/* Activates exclusively on mobile screens (md:hidden)           */}
+      {/* MOBILE SUPER AGENT (Unified clean light/dark theme for phones)  */}
       {/* ============================================================== */}
-      <div className="md:hidden fixed inset-0 z-50 bg-[#05070e] flex flex-col justify-between overflow-hidden text-white font-sans select-text">
-        {/* Glowing Turquoise & Blue Aurora Backdrop (Exact radiant aura from mockup) */}
+      <div
+        className={cn(
+          "md:hidden fixed inset-0 z-50 flex flex-col justify-between overflow-hidden font-sans select-text transition-colors animate-astra-drawer-open",
+          isDark ? "bg-[#0E1113] text-[#F8FAFC]" : "bg-[#FFFFFF] text-[#0F172A]"
+        )}
+      >
+        {/* Top Mobile Header Bar */}
         <div
-          className="absolute -top-[12%] -left-[15%] w-[130%] h-[60%] pointer-events-none"
-          style={{
-            background: "radial-gradient(ellipse 85% 65% at 20% 15%, #00e5ff 0%, #1d4ed8 48%, #05070e 85%, transparent 100%)",
-            filter: "blur(48px)",
-            opacity: 0.9,
-          }}
-        />
-        <div
-          className="absolute top-0 right-0 w-[85%] h-[42%] pointer-events-none"
-          style={{
-            background: "radial-gradient(circle at 85% 15%, #2563eb 0%, transparent 70%)",
-            filter: "blur(55px)",
-            opacity: 0.65,
-          }}
-        />
-        {/* Subtle dark texture overlay */}
-        <div className="absolute inset-0 bg-[radial-gradient(#ffffff0a_1px,transparent_1px)] [background-size:18px_18px] pointer-events-none opacity-40" />
-
-        {/* Top Navigation Bar: Unified Single Row Header */}
-        <div className="relative z-10 pt-[max(env(safe-area-inset-top),14px)] px-5 pb-2 shrink-0">
-          <div className="flex items-center justify-between gap-3">
-            {/* Left: 3-bar Hamburger (Opens History Drawer) */}
+          className={cn(
+            "relative z-10 pt-[max(env(safe-area-inset-top),10px)] px-4 pb-2.5 border-b flex items-center justify-between gap-2 shrink-0",
+            isDark ? "bg-[#0E1113] border-[#1A1F24]" : "bg-[#FFFFFF] border-[#ECECEF]"
+          )}
+        >
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setIsMobileMenuOpen(true)}
-              className="flex flex-col gap-1 p-1 text-white hover:opacity-80 transition-opacity cursor-pointer shrink-0"
-              title="Menu & Conversation History"
+              className={cn(
+                "w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer shrink-0",
+                isDark
+                  ? "text-[#CBD5E1] hover:text-white hover:bg-white/8"
+                  : "text-[#475569] hover:text-[#0F172A] hover:bg-slate-100"
+              )}
+              title="Menu & past conversations"
+              aria-label="Conversation History"
             >
-              <span className="w-4.5 h-[2px] bg-white rounded-full"></span>
-              <span className="w-3.5 h-[2px] bg-white rounded-full"></span>
-              <span className="w-4 h-[2px] bg-white rounded-full"></span>
+              <PanelLeft className="w-4.5 h-4.5" />
             </button>
 
-            {/* Center: Dynamic Astra Co-Pilot Status */}
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-300 flex items-center justify-center shadow-[0_0_10px_rgba(0,229,255,0.4)] shrink-0">
-                <AstraIcon className="w-3.5 h-3.5 animate-pulse" />
-              </div>
-              <div className="flex items-center gap-1.5 min-w-0">
-                <AstraWordmark variant="dark" className="text-[12.5px] truncate" />
-                <span className="w-1.5 h-1.5 rounded-full bg-[#00e5ff] animate-pulse shadow-[0_0_8px_#00e5ff] shrink-0" />
-              </div>
-            </div>
+            {(!isWelcomeState || isTyping) && (
+              <AstraCharacter
+                mood={voiceStageOpen || isListening ? "listening" : isTyping ? "thinking" : "idle"}
+                size="sm"
+                interactive={false}
+              />
+            )}
 
-            {/* Right: + New & Close (X) Buttons together in the same row */}
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={superAgent.startNewChat}
-                className="text-[11px] font-medium text-slate-200 hover:text-white px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/20 border border-white/10 flex items-center gap-1 transition-colors cursor-pointer"
-                title="Start a new chat"
-              >
-                <Plus className="w-3 h-3 stroke-[2.5]" />
-                <span>New</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onClose}
-                className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-                title="Close Astra"
-              >
-                <X className="w-4 h-4" />
-              </button>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <AstraWordmark
+                variant={isDark ? "dark" : "light"}
+                className="text-[14px] truncate"
+              />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title="Online" />
             </div>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={superAgent.startNewChat}
+              className={cn(
+                "w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer",
+                isDark
+                  ? "text-[#CBD5E1] hover:text-white hover:bg-white/8"
+                  : "text-[#475569] hover:text-[#0F172A] hover:bg-slate-100"
+              )}
+              title="New Chat"
+              aria-label="New Chat"
+            >
+              <Plus className="w-4.5 h-4.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className={cn(
+                "w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer",
+                isDark
+                  ? "text-[#94A3B8] hover:text-white hover:bg-white/8"
+                  : "text-[#475569] hover:text-[#0F172A] hover:bg-slate-100"
+              )}
+              title="Close Astra"
+              aria-label="Close Astra"
+            >
+              <X className="w-4.5 h-4.5" />
+            </button>
           </div>
         </div>
 
-        {/* Mobile Main Body: Hero Greeting & Reticle OR Active Conversation Stream */}
-        {messages.length === 0 || (messages.length === 1 && messages[0].id === "initial-msg") ? (
-          <div className="relative z-10 flex-1 flex flex-col justify-between px-6 pt-8 pb-3 overflow-y-auto">
-            {/* Hero Greeting Headline */}
-            <div>
-              <h1 className="text-[35px] font-bold text-white tracking-tight leading-[1.18] font-sans">
-                Hello Harjot<br />
-                How can I help you<br />
-                today?
-              </h1>
-            </div>
+        {/* Mobile Main Body: Centered Hero Welcome Stage OR Clean Active Thread */}
+        {isWelcomeState && !isTyping ? (
+          <div className="relative z-10 flex-1 flex flex-col items-center justify-center text-center px-5 py-6 overflow-y-auto">
+            <AstraCharacter
+              mood={voiceStageOpen || isListening ? "listening" : "idle"}
+              size="lg"
+              showHint
+            />
+            <h2
+              className={cn(
+                "mt-3 text-[21px] font-semibold tracking-[-0.02em] leading-snug balance",
+                isDark ? "text-[#F8FAFC]" : "text-[#0F172A]"
+              )}
+            >
+              {language === "nl"
+                ? `Hoi ${firstUserName}, waar zullen we mee beginnen?`
+                : `Hey ${firstUserName}, what should we tackle?`}
+            </h2>
+            <p
+              className={cn(
+                "mt-1.5 text-[13px] leading-relaxed max-w-[32ch]",
+                isDark ? "text-[#94A3B8]" : "text-[#64748B]"
+              )}
+            >
+              {language === "nl"
+                ? "Vraag over tickets, huurcontracten, achterstanden of conceptberichten — of tik op de microfoon."
+                : "Ask across tickets, leases, arrears, or drafts — or tap the mic to talk."}
+            </p>
 
-            {/* Centered Ambient Glowing Cyan Reticle */}
-            <div className="my-auto py-8 flex items-center justify-center relative w-full">
-              <div className="w-full flex items-center justify-center relative">
-                <div className="flex-1 border-t border-dashed border-[#00e5ff]/50"></div>
-                <div className="relative mx-3 flex items-center justify-center">
-                  <div className="w-7 h-7 flex items-center justify-center relative">
-                    <div className="absolute w-full h-[1.5px] border-t border-dashed border-[#00e5ff]/70"></div>
-                    <div className="absolute h-full w-[1.5px] border-l border-dashed border-[#00e5ff]/70"></div>
-                    <div className="w-1.5 h-1.5 rounded-full bg-[#00e5ff] shadow-[0_0_12px_#00e5ff,0_0_24px_#00e5ff]"></div>
-                  </div>
-                </div>
-                <div className="flex-1 border-t border-dashed border-[#00e5ff]/50"></div>
+            {suggestedChips.length > 0 && (
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                {suggestedChips.slice(0, 3).map((chip: string, idx: number) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled={isTyping}
+                    onClick={() => handleSendQuery(chip)}
+                    className={cn(
+                      "px-3.5 py-2 rounded-full text-[12.5px] font-medium transition-colors cursor-pointer active:scale-95",
+                      isDark
+                        ? "bg-[#161C22] hover:bg-[#1E2630] text-[#CBD5E1]"
+                        : "bg-[#F3F5F8] hover:bg-[#E8EEF6] text-[#334155]"
+                    )}
+                  >
+                    {chip}
+                  </button>
+                ))}
               </div>
-            </div>
-
-            {/* Suggestions Header & Rounded Action Chips */}
-            <div className="mt-auto mb-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#94a3b8] mb-2.5">
-                <AstraIcon className="w-3.5 h-3.5 text-[#94a3b8]" />
-                <span>Suggestions</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  disabled={isTyping}
-                  onClick={() => handleSendQuery("Check unread messages and summarize urgent ones")}
-                  className="px-4 py-2 rounded-full bg-[#091526]/90 hover:bg-[#10223d] border border-[#1b3152] text-white text-xs font-medium flex items-center gap-2 shadow-sm transition-all cursor-pointer active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <MessageSquare className="w-3.5 h-3.5 text-[#38bdf8]" />
-                  <span>Unread Messages</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={isTyping}
-                  onClick={() => handleSendQuery("Review active maintenance tickets and dispatch status")}
-                  className="px-4 py-2 rounded-full bg-[#091526]/90 hover:bg-[#10223d] border border-[#1b3152] text-white text-xs font-medium flex items-center gap-2 shadow-sm transition-all cursor-pointer active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <Wrench className="w-3.5 h-3.5 text-[#38bdf8]" />
-                  <span>Maintenance Ticket</span>
-                </button>
-              </div>
-            </div>
+            )}
           </div>
         ) : (
-          <div className="relative z-10 flex-1 overflow-y-auto px-4 py-3 space-y-3.5">
+          <div className="relative z-10 flex-1 overflow-y-auto px-4 py-4 space-y-5">
             {messages
               .filter((m) => m.id !== "initial-msg")
               .map((m) => (
-                <div key={m.id} className="w-full min-w-0">
+                <div
+                  key={m.id}
+                  className={cn(
+                    "w-full min-w-0 flex flex-col gap-1",
+                    m.sender === "user" ? "items-end" : "items-start"
+                  )}
+                >
                   {m.sender === "user" ? (
-                    <div className="ml-auto items-end flex flex-col max-w-[85%] text-[13px] leading-relaxed">
-                      <div className="p-3 rounded-2xl shadow-md bg-gradient-to-r from-cyan-600 to-blue-600 text-white rounded-br-xs">
-                        <p className="whitespace-pre-wrap break-words">{m.text}</p>
+                    <div className="flex items-end gap-2 max-w-[88%]">
+                      <div
+                        className={cn(
+                          "px-4 py-2.5 rounded-2xl rounded-br-md text-[13.5px] leading-relaxed break-words [overflow-wrap:anywhere]",
+                          isDark ? "bg-[#1E252D] text-[#F8FAFC]" : "bg-[#F1F5F9] text-[#0F172A]"
+                        )}
+                      >
+                        <p className="whitespace-pre-line">{m.text}</p>
                       </div>
-                      <span className="text-[10px] text-white/40 mt-1 px-1">{m.timestamp}</span>
+                      {userAvatarUrl && (
+                        <div className="w-7 h-7 rounded-full overflow-hidden shrink-0 border border-slate-200 dark:border-slate-700">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={userAvatarUrl}
+                            alt={effectiveUserName}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                      )}
                     </div>
                   ) : (
-                    <div className="mr-auto items-start flex flex-col w-full text-[13px] leading-relaxed space-y-2 select-text min-w-0">
-                      {renderMessageSteps(m, true)}
-
+                    <div className="w-full flex items-start gap-2.5 min-w-0">
                       <div
-                        className="text-slate-100 leading-relaxed font-sans text-[13.5px] select-text whitespace-pre-line break-words [overflow-wrap:anywhere] min-w-0 max-w-full"
-                        dangerouslySetInnerHTML={{
-                          __html: formatMarkdown(
-                            m.id === "initial-msg" ? t("agent.welcome_sub", m.text) : m.text,
-                            true
-                          ),
-                        }}
-                      />
+                        className={cn(
+                          "w-7 h-7 rounded-full overflow-hidden shrink-0 mt-0.5 flex items-center justify-center",
+                          isDark ? "bg-[#161C22]" : "bg-[#FFF7ED]"
+                        )}
+                      >
+                        <Image
+                          src="/astra-mascot.png"
+                          alt="Astra"
+                          width={24}
+                          height={24}
+                          className="w-6 h-6 object-contain"
+                        />
+                      </div>
+                      <div className="flex-1 space-y-3 min-w-0 text-[14px] leading-[1.6]">
+                        {renderMessageSteps(m, isDark)}
 
-                      {renderPreviewCardsBlock(m, true, true)}
-                      {renderMessageActions(m, true, true)}
+                        <div
+                          className={cn(
+                            "leading-[1.65] select-text whitespace-pre-line break-words [overflow-wrap:anywhere] min-w-0 max-w-full",
+                            isDark ? "text-[#E5E7EB]" : "text-[#0F172A]"
+                          )}
+                          dangerouslySetInnerHTML={{
+                            __html: formatMarkdown(
+                              m.id === "initial-msg" ? t("agent.welcome_sub", m.text) : m.text,
+                              isDark
+                            ),
+                          }}
+                        />
 
-                      <span className="text-[10px] text-white/40 mt-1 px-1">{m.timestamp}</span>
+                        {language === "nl" && m.text.trim() && (
+                          <TranslationToggle text={m.text} language="en" />
+                        )}
+
+                        {renderPreviewCardsBlock(m, isDark, false)}
+                        {renderMessageActions(m, isDark, false)}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -2114,262 +2392,196 @@ export function AskEstateOSPanel({
           </div>
         )}
 
-        {/* Floating Voice & Text Dock (Without + button; New Chat is in the drawer) */}
-        <div className="relative z-10 px-4 pb-[max(env(safe-area-inset-bottom),16px)] pt-1 shrink-0">
+        {/* Mobile Bottom Composer Dock */}
+        <div className="relative z-10 px-3.5 pb-[max(env(safe-area-inset-bottom),18px)] pt-1.5 shrink-0">
           {!(messages.length === 0 || (messages.length === 1 && messages[0].id === "initial-msg")) &&
             !isTyping &&
             suggestedChips.length > 0 && (
-              <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none no-scrollbar">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-2 scrollbar-none no-scrollbar">
                 {suggestedChips.slice(0, 3).map((chip: string, idx: number) => (
                   <button
                     key={idx}
                     type="button"
                     onClick={() => handleSendQuery(chip)}
-                    className="px-3 py-1 rounded-full bg-[#091526]/90 hover:bg-[#10223d] border border-[#1b3152] text-[11.5px] text-slate-200 hover:text-white whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                    className={cn(
+                      "px-3 py-1 rounded-full text-[12px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer",
+                      isDark
+                        ? "bg-[#161C22] hover:bg-[#1E2630] text-[#94A3B8] hover:text-white"
+                        : "bg-[#F3F5F8] hover:bg-[#E8EEF6] text-[#475569] hover:text-[#0F172A]"
+                    )}
                   >
                     {chip}
                   </button>
                 ))}
               </div>
             )}
-          <div className="bg-[#0A1B2F]/95 backdrop-blur-2xl border border-[#162B45] rounded-2xl p-3 shadow-[0_12px_36px_rgba(0,0,0,0.8)]">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleSendQuery(inputQuery);
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (voiceStageOpen || isListening) {
+                stopListening();
+                setVoiceStageOpen(false);
+              }
+              handleSendQuery(inputQuery);
+            }}
+            className={composerFormClassName}
+          >
+            <textarea
+              ref={dockInputRef}
+              rows={1}
+              disabled={isTyping}
+              value={inputQuery}
+              onChange={(e) => {
+                setInputQuery(e.target.value);
               }}
-              className="flex flex-col gap-2"
-            >
-              <textarea
-                ref={dockInputRef}
-                rows={1}
-                disabled={isTyping}
-                value={inputQuery}
-                onChange={(e) => {
-                  setInputQuery(e.target.value);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    handleSendQuery(inputQuery);
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  if (isVoiceActive) {
+                    stopListening();
+                    setVoiceStageOpen(false);
                   }
-                }}
-                placeholder={t("agent.dock_placeholder", "Talk to Astra and get your job done")}
-                className="w-full text-[13px] bg-transparent outline-none resize-none overflow-hidden text-white placeholder:text-slate-500 leading-normal"
-              />
-              <div className="flex items-center justify-between pt-1">
-                {/* Left: Language selector & Listening status */}
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={handleToggleLang}
-                    className={cn(
-                      "text-[11px] font-semibold px-2.5 py-1 rounded-full border transition-all cursor-pointer flex items-center gap-1 select-none",
-                      speechLang === "nl"
-                        ? "bg-amber-500/20 text-amber-300 border-amber-500/40 shadow-[0_0_8px_rgba(245,158,11,0.25)]"
-                        : "bg-cyan-500/20 text-cyan-300 border-cyan-500/40 shadow-[0_0_8px_rgba(0,229,255,0.25)]"
-                    )}
-                    title={speechLang === "nl" ? "Voice language: Nederlands (tap to switch to English)" : "Voice language: English (tap to switch to Nederlands)"}
-                  >
-                    <span className="inline-flex items-center gap-1">
-                      {speechLang === "nl" ? <FlagNL className="w-3.5 h-2.5" /> : <FlagUK className="w-3.5 h-2.5" />}
-                      <span>{speechLang === "nl" ? "NL" : "EN"}</span>
-                    </span>
-                  </button>
-
-                  {isListening && (
-                    <span className="text-[11px] text-cyan-300 font-medium animate-pulse flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping inline-block" />
-                      {speechLang === "nl" ? "Luisteren (NL)..." : "Listening (EN)..."}
-                    </span>
-                  )}
-                  {voiceError && !isListening && (
-                    <span className="text-[11px] text-amber-300 font-medium">{voiceError}</span>
-                  )}
-                </div>
-
-                {/* Right: White Circular Mic Button & Send Button */}
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => toggleVoiceInput()}
-                    className={cn(
-                      "w-9 h-9 rounded-full flex items-center justify-center transition-all cursor-pointer shadow-lg",
-                      isListening
-                        ? "bg-[#1a73e8] text-white shadow-[0_0_18px_rgba(26,115,232,0.6)] animate-pulse"
-                        : "bg-white text-black hover:bg-slate-100 active:scale-95"
-                    )}
-                    title={isListening ? "Listening... Tap to stop" : `Tap to Speak (${speechLang === "nl" ? "Dutch" : "English"})`}
-                  >
-                    {isListening ? (
-                      <MicOff className="w-4 h-4 stroke-[2.5] text-white" />
-                    ) : (
-                      <Mic className="w-4 h-4 stroke-[2.5]" />
-                    )}
-                  </button>
-                  {/* Dark Circular Send Button */}
-                  <button
-                    type="submit"
-                    disabled={!inputQuery.trim() || isTyping}
-                    className={cn(
-                      "w-8 h-8 rounded-full bg-[#2a2b31] flex items-center justify-center transition-all cursor-pointer",
-                      inputQuery.trim()
-                        ? "text-white hover:bg-blue-600 active:scale-95"
-                        : "text-slate-500 cursor-not-allowed opacity-60"
-                    )}
-                    title="Send"
-                  >
-                    <ArrowUp className="w-4 h-4 stroke-[2.5]" />
-                  </button>
-                </div>
-              </div>
-            </form>
-          </div>
-          {/* iOS / Android Navigation Gesture Bar */}
-          <div className="mt-2.5 flex justify-center">
-            <div className="h-1 w-32 bg-white/30 rounded-full"></div>
-          </div>
+                  handleSendQuery(inputQuery);
+                }
+              }}
+              placeholder={
+                isVoiceActive
+                  ? language === "nl"
+                    ? "Spreek nu — tekst verschijnt hier..."
+                    : "Listening — speak cleanly into your mic..."
+                  : t("agent.ask_placeholder")
+              }
+              className={cn("text-[14px]", composerTextareaClassName)}
+            />
+            {renderComposerActionRow(false)}
+          </form>
+          {renderAiDisclaimer()}
         </div>
 
         {/* ============================================================== */}
-        {/* MOBILE SLIDE-OVER DRAWER (Matches uploaded UI image 100%)       */}
+        {/* MOBILE SLIDE-OVER DRAWER (Theme-aware conversations & routes)  */}
         {/* ============================================================== */}
         {isMobileMenuOpen && (
           <div
-            className="fixed inset-0 z-[60] flex flex-col justify-between p-6 pt-[max(env(safe-area-inset-top),20px)] pb-[max(env(safe-area-inset-bottom),20px)] animate-in fade-in slide-in-from-left-4 duration-200"
-            style={{ backgroundColor: "rgba(24, 24, 24, 1)" }}
+            className={cn(
+              "fixed inset-0 z-[60] flex flex-col justify-between p-5 pt-[max(env(safe-area-inset-top),18px)] pb-[max(env(safe-area-inset-bottom),18px)] animate-in fade-in slide-in-from-left-4 duration-200",
+              isDark ? "bg-[#0A0C0E] text-[#F8FAFC]" : "bg-[#FBFBFA] text-[#0F172A]"
+            )}
           >
-            <div>
-              {/* Header: Logo [HR Hexagon] RealEstate OS & Actions */}
-              <div className="flex items-center justify-between pb-6">
+            <div className="flex-1 min-h-0 flex flex-col">
+              <div className="flex items-center justify-between pb-4 border-b border-[var(--line)]">
                 <div className="flex items-center gap-2.5">
-                  <Image
-                    src="/images/hr-realestate-mark.png"
-                    alt="HR"
-                    width={28}
-                    height={28}
-                    className="w-7 h-7 object-contain shrink-0"
-                    priority
-                  />
-                  <span className="font-semibold text-[17px] text-white tracking-tight">RealEstate OS</span>
+                  <div className="w-7 h-7 rounded-lg bg-[#0A1B2F] flex items-center justify-center p-1">
+                    <Image
+                      src="/images/hr-realestate-mark.png"
+                      alt="HR"
+                      width={20}
+                      height={20}
+                      className="w-5 h-5 object-contain"
+                      priority
+                    />
+                  </div>
+                  <span className="font-semibold text-[15px] tracking-tight">HR Real Estate</span>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsMobileMenuOpen(false);
-                      setTimeout(() => inputRef.current?.focus(), 150);
-                    }}
-                    className="w-9 h-9 rounded-full bg-[#2A2A2A] hover:bg-[#333333] text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-                    title="Search"
-                  >
-                    <Search className="w-4 h-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsMobileMenuOpen(false)}
-                    className="w-9 h-9 rounded-full bg-[#2A2A2A] hover:bg-[#333333] text-white/80 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
-                    title="Close Menu"
-                  >
-                    <div className="flex flex-col gap-1 items-center justify-center">
-                      <span className="w-4 h-[2px] bg-white/90 rounded-full"></span>
-                      <span className="w-4 h-[2px] bg-white/90 rounded-full"></span>
-                      <span className="w-4 h-[2px] bg-white/90 rounded-full"></span>
-                    </div>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileMenuOpen(false)}
+                  className={cn(
+                    "w-9 h-9 rounded-lg flex items-center justify-center transition-colors cursor-pointer",
+                    isDark ? "hover:bg-white/10 text-slate-300" : "hover:bg-slate-200/70 text-slate-700"
+                  )}
+                  title="Close menu"
+                >
+                  <X className="w-4.5 h-4.5" />
+                </button>
               </div>
 
-              {/* Navigation Items */}
-              <nav className="space-y-4 pt-1 pb-6 border-b border-white/[0.08]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMobileMenuOpen(false);
-                    onClose();
-                    router.push("/");
-                  }}
-                  className="flex items-center gap-3.5 text-white/90 hover:text-white text-[15px] font-medium transition-colors w-full text-left py-1 cursor-pointer"
-                >
-                  <Home className="w-5 h-5 text-white/70" />
-                  <span>Dashboard</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMobileMenuOpen(false);
-                    onClose();
-                    router.push("/contacts");
-                  }}
-                  className="flex items-center gap-3.5 text-white/90 hover:text-white text-[15px] font-medium transition-colors w-full text-left py-1 cursor-pointer"
-                >
-                  <UserRound className="w-5 h-5 text-white/70" />
-                  <span>Contacts</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMobileMenuOpen(false);
-                    onClose();
-                    router.push("/properties");
-                  }}
-                  className="flex items-center gap-3.5 text-white/90 hover:text-white text-[15px] font-medium transition-colors w-full text-left py-1 cursor-pointer"
-                >
-                  <Building2 className="w-5 h-5 text-white/70" />
-                  <span>Properties</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMobileMenuOpen(false);
-                    onClose();
-                    router.push("/money");
-                  }}
-                  className="flex items-center gap-3.5 text-white/90 hover:text-white text-[15px] font-medium transition-colors w-full text-left py-1 cursor-pointer"
-                >
-                  <CircleDollarSign className="w-5 h-5 text-white/70" />
-                  <span>Finance</span>
-                </button>
+              {/* Navigation Links */}
+              <nav className="grid grid-cols-2 gap-1.5 py-4 border-b border-[var(--line)]">
+                {[
+                  { label: "Dashboard", href: "/", icon: Home },
+                  { label: "Messages", href: "/inbox", icon: MessageSquare },
+                  { label: "Properties", href: "/properties", icon: Building2 },
+                  { label: "Settings", href: "/settings", icon: UserRound },
+                ].map((nav) => {
+                  const Icon = nav.icon;
+                  return (
+                    <button
+                      key={nav.href}
+                      type="button"
+                      onClick={() => {
+                        setIsMobileMenuOpen(false);
+                        onClose();
+                        router.push(nav.href);
+                      }}
+                      className={cn(
+                        "flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-[13.5px] font-medium transition-colors text-left cursor-pointer",
+                        isDark ? "hover:bg-white/8 text-slate-200" : "hover:bg-slate-200/60 text-slate-800"
+                      )}
+                    >
+                      <Icon className="w-4 h-4 opacity-70 shrink-0" />
+                      <span>{nav.label}</span>
+                    </button>
+                  );
+                })}
               </nav>
 
               {/* Past Conversations List */}
-              <div className="pt-5">
-                <div className="text-[13px] font-medium text-[#71717A] mb-3.5">
-                  Conversations
+              <div className="pt-4 flex-1 min-h-0 flex flex-col">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-3)] mb-2.5">
+                  Conversations ({displayConversations.length})
                 </div>
-                <div className="space-y-3.5 overflow-y-auto max-h-[46vh] pr-1 [&::-webkit-scrollbar]:hidden">
+                <div className="space-y-1 overflow-y-auto flex-1 pr-1">
                   {displayConversations.length === 0 ? (
-                    <div className="text-[13px] text-[#71717A] py-2">
+                    <div className="text-[13px] text-[var(--ink-3)] py-4">
                       No saved conversations yet.
                     </div>
                   ) : (
-                    displayConversations.map((c) => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => {
-                          superAgent.selectConversation(c.id);
-                          setIsMobileMenuOpen(false);
-                        }}
-                        className="w-full flex items-center justify-between text-left text-[14.5px] text-[#F4F4F5] hover:text-white transition-colors py-1 cursor-pointer group"
-                      >
-                        <span className="truncate pr-3 font-normal group-hover:underline">{c.title}</span>
-                        <span className="text-[12.5px] text-[#71717A] shrink-0 font-normal">{c.date}</span>
-                      </button>
-                    ))
+                    displayConversations.map((c) => {
+                      const isActive = c.id === superAgent.currentConversationId;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            superAgent.selectConversation(c.id);
+                            setIsMobileMenuOpen(false);
+                          }}
+                          className={cn(
+                            "w-full flex items-center justify-between text-left text-[13.5px] px-3 py-2.5 rounded-xl transition-colors cursor-pointer",
+                            isActive
+                              ? isDark
+                                ? "bg-white/10 text-white font-medium"
+                                : "bg-[#EFF6FF] text-[#0F172A] font-medium"
+                              : isDark
+                                ? "text-slate-300 hover:bg-white/5"
+                                : "text-slate-700 hover:bg-slate-200/50"
+                          )}
+                        >
+                          <span className="truncate pr-3">{c.title}</span>
+                          <span className="text-[11px] text-[var(--ink-3)] shrink-0">{c.date}</span>
+                        </button>
+                      );
+                    })
                   )}
                 </div>
               </div>
             </div>
 
-            {/* Bottom Bar: Profile Avatar & New Chat Blue Pill Button */}
-            <div className="flex items-center justify-between pt-4 border-t border-white/[0.08]">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#2A2A2A] border border-white/10 flex items-center justify-center text-white font-semibold text-sm shadow-sm overflow-hidden">
-                  <span>H</span>
+            {/* Bottom Bar: Profile Avatar & New Chat Button */}
+            <div className="flex items-center justify-between pt-4 border-t border-[var(--line)]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-full bg-[#0A1B2F] text-white flex items-center justify-center font-semibold text-xs overflow-hidden shrink-0">
+                  {userAvatarUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={userAvatarUrl} alt={effectiveUserName} className="w-full h-full object-cover" />
+                  ) : (
+                    <span>{firstUserName.slice(0, 2).toUpperCase()}</span>
+                  )}
                 </div>
-                <span className="font-semibold text-[15px] text-white">Hi, Harjot</span>
+                <span className="font-semibold text-[14px] truncate">{effectiveUserName}</span>
               </div>
 
               <button
@@ -2378,9 +2590,9 @@ export function AskEstateOSPanel({
                   superAgent.startNewChat();
                   setIsMobileMenuOpen(false);
                 }}
-                className="bg-[#2563eb] hover:bg-blue-600 text-white font-medium text-[13px] px-4 py-2.5 rounded-full flex items-center gap-1.5 shadow-md active:scale-95 transition-all cursor-pointer"
+                className="bg-[#1a73e8] hover:bg-[#1557b0] text-white font-medium text-[13px] px-4 py-2 rounded-full flex items-center gap-1.5 shadow-xs active:scale-95 transition-all cursor-pointer shrink-0"
               >
-                <Pencil className="w-3.5 h-3.5" />
+                <Plus className="w-3.5 h-3.5" />
                 <span>New Chat</span>
               </button>
             </div>
@@ -2392,15 +2604,45 @@ export function AskEstateOSPanel({
       {/* DESKTOP SUPER AGENT (100% original layout on md: and larger)   */}
       {/* ============================================================== */}
       <aside
+        ref={panelRef}
         id="aiSidePanel"
         style={!isFullScreen ? { width: agentWidth } : undefined}
         className={cn(
-          "hidden md:flex bg-white flex-col justify-between font-sans shrink-0 overflow-hidden relative",
+          "hidden md:flex flex-col justify-between font-sans shrink-0 overflow-hidden relative transition-colors animate-astra-drawer-open",
+          isDark ? "bg-[#0E1113]" : "bg-white",
           isFullScreen
-            ? "absolute inset-0 z-30 m-0 mr-[10px] mb-[10px] h-[calc(100%-10px)] rounded-[14px] border border-[#162B45] shadow-[0_2px_8px_rgba(0,0,0,0.2)] animate-in fade-in duration-200"
+            ? "absolute inset-0 z-30 m-0 mr-[10px] mb-[10px] h-[calc(100%-10px)] rounded-[14px] border border-[#162B45] shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
             : "fixed inset-0 z-50 md:relative md:inset-auto md:z-10 shrink-0 m-0 md:mr-[10px] md:mb-[10px] h-full md:h-[calc(100%-10px)] rounded-[14px] border border-[#162B45] shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
         )}
       >
+        {/* Flying Hero Layer (GPU-composited arc flight from center stage into top-left header slot) */}
+        {dockFlight && (
+          <div
+            ref={flyNodeRef}
+            key={dockFlight.id}
+            data-testid="astra-dock-flight"
+            aria-hidden="true"
+            className="pointer-events-none absolute z-40 will-change-transform origin-center flex items-center justify-center"
+            style={{
+              left: dockFlight.fromX,
+              top: dockFlight.fromY,
+              width: dockFlight.width,
+              height: dockFlight.height,
+            }}
+          >
+            <div className="relative w-[220px] h-[210px] flex items-center justify-center">
+              <div className="absolute inset-4 rounded-full bg-orange-400/25 blur-2xl" />
+              <Image
+                src="/astra-mascot.png"
+                alt=""
+                width={200}
+                height={200}
+                priority
+                className="relative w-[196px] h-[196px] object-contain drop-shadow-[0_14px_26px_rgba(255,122,20,0.42)]"
+              />
+            </div>
+          </div>
+        )}
         {!isFullScreen && (
           <ResizeHandle
             orientation="horizontal"
@@ -2411,15 +2653,15 @@ export function AskEstateOSPanel({
             onDoubleClick={resetAgentSize}
           />
         )}
-        {/* 1. Header Bar with Clean Icon Controls (No Text Clutter, No Overlap) */}
+        {/* 1. Header Bar with Clean Ghost Controls */}
         <div
           className={cn(
-            "h-[48px] px-3 sm:px-4 border-b flex items-center justify-between flex-shrink-0 transition-colors",
-            isDark ? "bg-[#0E1113] border-[#1A1F24]" : "bg-[#FFFFFF] border-[#E8E8E5]",
+            "h-[52px] px-3.5 sm:px-4 border-b flex items-center justify-between flex-shrink-0 transition-colors",
+            isDark ? "bg-[#0E1113] border-[#1A1F24]" : "bg-[#FFFFFF] border-[#ECECEF]",
             "max-md:bg-black/30 max-md:border-b max-md:border-white/10 max-md:backdrop-blur-xl max-md:pt-[env(safe-area-inset-top,0px)] max-md:h-[calc(52px+env(safe-area-inset-top,0px))]"
           )}
         >
-          {/* Left: Mobile Back Button + Sparkles Icon */}
+          {/* Left: Mobile Back Button + 3D Astra Companion */}
           <div className="flex items-center gap-2 shrink-0">
             {/* Mobile Back Button */}
             <button
@@ -2436,43 +2678,93 @@ export function AskEstateOSPanel({
               <ArrowLeft className="w-5 h-5 stroke-[2]" />
             </button>
 
-            {/* Astra Icon & Stylized Wordmark */}
-            <div
-              className={cn(
-                "w-7 h-7 rounded-full flex items-center justify-center shrink-0",
-                isDark ? "bg-[#1a73e8]/20 text-[#60a5fa]" : "bg-[#eff6ff] text-[#1a73e8]",
-                "max-md:bg-cyan-500/25 max-md:text-cyan-300 max-md:shadow-[0_0_12px_rgba(0,229,255,0.4)]"
+            {/* Left Header Slot: Sidebar button before "Astra" in welcome; docked 3D Astra in active chat which vanishes cleanly on hover to reveal Sidebar button */}
+            <div ref={dockSlotRef} className="relative flex items-center justify-center shrink-0">
+              {isWelcomeState && !isTyping && dockPhase === "welcome" ? (
+                <button
+                  type="button"
+                  onClick={superAgent.toggleHistoryOpen}
+                  className={cn(
+                    "w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer shrink-0",
+                    superAgent.isHistoryOpen
+                      ? isDark
+                        ? "bg-white/12 text-white"
+                        : "bg-slate-100 text-[#1a73e8]"
+                      : isDark
+                        ? "text-[#94A3B8] hover:text-white hover:bg-white/8"
+                        : "text-[#475569] hover:text-[#0F172A] hover:bg-slate-100"
+                  )}
+                  title="Past conversations"
+                  aria-label="Conversation History"
+                >
+                  <PanelLeft className="w-4 h-4" />
+                </button>
+              ) : (
+                <div className="relative w-[42px] h-[42px] group/dock flex items-center justify-center shrink-0">
+                  {/* Docked Character (stays hidden while hero flies in, fades in cleanly on arrival, vanishes on hover) */}
+                  <div
+                    className={cn(
+                      "transition-all duration-300 flex items-center justify-center",
+                      !showDockedChar
+                        ? "opacity-0 scale-50 pointer-events-none"
+                        : "opacity-100 scale-100 group-hover/dock:opacity-0 group-hover/dock:scale-75 group-hover/dock:pointer-events-none"
+                    )}
+                  >
+                    <AstraCharacter
+                      mood={voiceStageOpen || isListening ? "listening" : isTyping ? "thinking" : "idle"}
+                      size="sm"
+                      interactive={false}
+                    />
+                  </div>
+                  {/* Sidebar Toggle Button (clean swap when docked character vanishes on hover) */}
+                  <button
+                    type="button"
+                    onClick={superAgent.toggleHistoryOpen}
+                    className={cn(
+                      "absolute inset-0 m-auto w-8 h-8 rounded-lg flex items-center justify-center transition-all duration-200 cursor-pointer",
+                      "opacity-0 scale-75 group-hover/dock:opacity-100 group-hover/dock:scale-100 focus-visible:opacity-100 focus-visible:scale-100",
+                      superAgent.isHistoryOpen
+                        ? isDark
+                          ? "bg-white/12 text-white"
+                          : "bg-slate-100 text-[#1a73e8]"
+                        : isDark
+                          ? "text-[#94A3B8] hover:text-white hover:bg-white/8"
+                          : "text-[#475569] hover:text-[#0F172A] hover:bg-slate-100"
+                    )}
+                    title="Past conversations"
+                    aria-label="Conversation History"
+                  >
+                    <PanelLeft className="w-4 h-4" />
+                  </button>
+                </div>
               )}
-              title="Astra"
-            >
-              <AstraIcon className="w-4 h-4 text-[#1a73e8] max-md:text-cyan-300 animate-ai-star" />
             </div>
 
-            <div className="flex items-center gap-1.5 pl-0.5">
+            <div className="flex items-center gap-2 pl-0.5">
               <AstraWordmark
                 variant={isDark ? "dark" : "light"}
-                className="text-[12.5px]"
+                className="text-[14px]"
               />
-              <span className="w-1.5 h-1.5 rounded-full bg-[#1a73e8] max-md:bg-cyan-400 animate-pulse shadow-[0_0_8px_rgba(26,115,232,0.5)]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" title="Online" />
             </div>
           </div>
 
-          {/* Right: Icon-only Controls (New Chat, History, Fullscreen, Theme) */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          {/* Right: Borderless Ghost Controls (New Chat, Fullscreen) */}
+          <div className="flex items-center gap-1 shrink-0">
             {/* Quick Toggle to Active Item Drawer */}
             {activeDrawerInfo && (
               <button
                 type="button"
                 onClick={onClose}
                 className={cn(
-                  "hidden sm:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold border rounded-[7px] transition-colors cursor-pointer shrink-0",
+                  "hidden sm:inline-flex items-center gap-1 px-2 py-1 text-[11.5px] font-medium rounded-lg transition-colors cursor-pointer shrink-0",
                   isDark
-                    ? "text-[#1a73e8] bg-[#161A1D] hover:bg-[#20262B] border-[#252B32]"
-                    : "text-[#1557b0] bg-[#eff6ff] hover:bg-[#dbeafe] border-[#1a73e8]/30"
+                    ? "text-[#60a5fa] hover:bg-white/8"
+                    : "text-[#1557b0] hover:bg-slate-100"
                 )}
                 title={`Back to ${activeDrawerInfo.kind} ${activeDrawerInfo.title}`}
               >
-                <ArrowLeft className="w-3 h-3 text-[#1a73e8]" />
+                <ArrowLeft className="w-3.5 h-3.5" />
               </button>
             )}
 
@@ -2481,71 +2773,41 @@ export function AskEstateOSPanel({
               type="button"
               onClick={superAgent.startNewChat}
               className={cn(
-                "w-7 h-7 rounded-[7px] border flex items-center justify-center transition-colors cursor-pointer shrink-0",
+                "w-8 h-8 rounded-lg flex items-center justify-center transition-colors cursor-pointer shrink-0",
                 isDark
-                  ? "bg-[#14181B] hover:bg-[#1C2227] border-[#20262B] text-[#CBD5E1] hover:text-white"
-                  : "bg-[#F6F6F4] hover:bg-[#EBEBE8] border-[#E8E8E5] text-[#222222] hover:text-[#0A0A0A]"
+                  ? "text-[#CBD5E1] hover:text-white hover:bg-white/8"
+                  : "text-[#475569] hover:text-[#0F172A] hover:bg-slate-100"
               )}
               title="New Chat"
               aria-label="New Chat"
             >
-              <Plus className="w-3.5 h-3.5 text-[#1a73e8]" />
+              <Plus className="w-4 h-4" />
             </button>
 
-            {/* History Toggle Button */}
+            {/* Fullscreen / Restore Toggle Button (opens past conversations sidebar by default when entering fullscreen) */}
             <button
               type="button"
-              onClick={superAgent.toggleHistoryOpen}
+              onClick={() => {
+                const next = !isFullScreen;
+                setIsFullScreen(next);
+                if (next) {
+                  superAgent.setIsHistoryOpen(true);
+                }
+              }}
               className={cn(
-                "w-7 h-7 rounded-[7px] border flex items-center justify-center transition-colors cursor-pointer shrink-0",
-                superAgent.isHistoryOpen
-                  ? isDark
-                    ? "bg-[#1E2328] border-[#1a73e8]/50 text-white"
-                    : "bg-[#eff6ff] border-[#1a73e8] text-[#1a73e8]"
-                  : isDark
-                    ? "bg-[#14181B] hover:bg-[#1C2227] border-[#20262B] text-[#94A3B8] hover:text-[#FFFFFF]"
-                    : "bg-[#F6F6F4] hover:bg-[#EBEBE8] border-[#E8E8E5] text-[#444444] hover:text-[#0A0A0A]"
-              )}
-              title="Conversation History"
-              aria-label="Conversation History"
-            >
-              <History className="w-3.5 h-3.5" />
-            </button>
-
-            {/* Fullscreen / Restore Toggle Button */}
-            <button
-              type="button"
-              onClick={() => setIsFullScreen((prev) => !prev)}
-              className={cn(
-                "hidden md:flex w-7 h-7 rounded-[7px] border items-center justify-center transition-colors cursor-pointer shrink-0",
+                "hidden md:flex w-8 h-8 rounded-lg items-center justify-center transition-colors cursor-pointer shrink-0",
                 isDark
-                  ? "bg-[#14181B] hover:bg-[#1C2227] border-[#20262B] text-[#94A3B8] hover:text-[#FFFFFF]"
-                  : "bg-[#F6F6F4] hover:bg-[#EBEBE8] border-[#E8E8E5] text-[#444444] hover:text-[#0A0A0A]"
+                  ? "text-[#94A3B8] hover:text-white hover:bg-white/8"
+                  : "text-[#475569] hover:text-[#0F172A] hover:bg-slate-100"
               )}
               title={isFullScreen ? "Shrink to side panel" : "Full Screen"}
               aria-label={isFullScreen ? "Shrink to side panel" : "Full Screen"}
             >
               {isFullScreen ? (
-                <Minimize2 className="w-3.5 h-3.5" />
+                <Minimize2 className="w-4 h-4" />
               ) : (
-                <Maximize2 className="w-3.5 h-3.5" />
+                <Maximize2 className="w-4 h-4" />
               )}
-            </button>
-
-            {/* Theme Toggle: Light / Dark Mode */}
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className={cn(
-                "w-7 h-7 rounded-[7px] border flex items-center justify-center transition-colors cursor-pointer shrink-0",
-                isDark
-                  ? "bg-[#14181B] hover:bg-[#1C2227] border-[#20262B] text-amber-300 hover:text-amber-200"
-                  : "bg-[#F6F6F4] hover:bg-[#EBEBE8] border-[#E8E8E5] text-[#6B7280] hover:text-[#0A0A0A]"
-              )}
-              title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
-              aria-label={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
-            >
-              {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </button>
           </div>
         </div>
@@ -2617,8 +2879,8 @@ export function AskEstateOSPanel({
                                 "group p-2 rounded-[8px] transition-all cursor-pointer flex items-center justify-between gap-1.5 text-left",
                                 isActive
                                   ? isDark
-                                    ? "bg-[#161B20] text-white border-l-2 border-[#1a73e8]"
-                                    : "bg-[#FFFFFF] text-[#0A0A0A] border-l-2 border-[#1a73e8] shadow-xs border-y border-r border-[#E8E8E5]"
+                                    ? "bg-[#192028] text-white"
+                                    : "bg-[#EFF6FF] text-[#0F172A]"
                                   : isDark
                                     ? "hover:bg-[#13161A] text-[#94A3B8] hover:text-[#E2E8F0]"
                                     : "hover:bg-[#F0F0EE] text-[#444444] hover:text-[#0A0A0A]"
@@ -2701,164 +2963,275 @@ export function AskEstateOSPanel({
                 </button>
               </div>
             )}
-            {/* 2. Scrollable Message Thread */}
+            {/* 2. Scrollable Message Thread & Centered Welcome Stage */}
             <div
               className={cn(
-                "flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-5 text-[13.5px] leading-relaxed min-w-0 w-full transition-colors",
+                "relative flex-1 overflow-y-auto overflow-x-hidden px-4 sm:px-5 py-4 text-[14px] leading-[1.65] min-w-0 w-full transition-colors flex flex-col",
                 isDark ? "bg-[#0E1113]" : "bg-[#FFFFFF]",
                 "max-md:bg-transparent max-md:p-3 max-md:pt-4"
               )}
             >
-              <div className="max-w-[760px] mx-auto w-full space-y-4">
-                {messages.map((msg) => (
-                  <div
-                    key={msg.id}
+              {/* Centered Welcome Stage (when lifting starts, the GPU FLIP layer takes over seamlessly) */}
+              {isWelcomeState && !isTyping && (
+                <div className="my-auto max-w-[440px] mx-auto w-full flex flex-col items-center text-center py-4">
+                  <div ref={heroCharRef} className="inline-flex items-center justify-center">
+                    <AstraCharacter
+                      mood={voiceStageOpen || isListening ? "listening" : "idle"}
+                      size="lg"
+                    />
+                  </div>
+                  <span className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500 select-none">
+                    Drag to rotate · Click to wave
+                  </span>
+                  <h2
                     className={cn(
-                      "flex flex-col gap-1 min-w-0",
-                      msg.sender === "user" ? "ml-auto items-end max-w-[85%] sm:max-w-[75%]" : "mr-auto items-start w-full max-w-full"
+                      "mt-3 text-[21px] font-semibold tracking-[-0.02em] leading-snug balance",
+                      isDark ? "text-[#F8FAFC]" : "text-[#0F172A]"
                     )}
                   >
-                    {msg.sender === "user" ? (
-                      /* User Chat Bubble: Modern pill capsule */
-                      <div
+                    {language === "nl"
+                      ? `Hoi ${firstUserName}, waar zullen we mee beginnen?`
+                      : `Hey ${firstUserName}, what should we tackle?`}
+                  </h2>
+                  <p
+                    className={cn(
+                      "mt-1.5 text-[13px] leading-relaxed max-w-[34ch] mx-auto",
+                      isDark ? "text-[#94A3B8]" : "text-[#64748B]"
+                    )}
+                  >
+                    {language === "nl"
+                      ? "Vraag over tickets, huurcontracten, achterstanden of conceptberichten — of tik op de microfoon."
+                      : "Ask across tickets, leases, arrears, or drafts — or tap the mic to talk."}
+                  </p>
+
+                  {suggestedChips.length > 0 && (
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                      {suggestedChips.slice(0, 3).map((chip: string, idx: number) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => handleSendQuery(chip)}
+                          className={cn(
+                            "px-3.5 py-1.5 rounded-full text-[12.5px] font-medium transition-colors cursor-pointer",
+                            isDark
+                              ? "bg-[#161C22] hover:bg-[#1E2630] text-[#CBD5E1] hover:text-white"
+                              : "bg-[#F3F5F8] hover:bg-[#E8EEF6] text-[#334155] hover:text-[#0F172A]"
+                          )}
+                        >
+                          {chip}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Active Chat Thread */}
+              {(!isWelcomeState || isTyping) && (
+                <div
+                  className={cn(
+                    "max-w-[760px] mx-auto w-full space-y-5 transition-opacity duration-500",
+                    dockPhase === "lifting" ? "opacity-95" : "opacity-100"
+                  )}
+                >
+                  {showCompanionStage && (
+                    <div
+                      className={cn(
+                        "relative flex flex-col items-center py-2 border-b",
+                        isDark ? "border-[#1C2229]" : "border-[#EFEFF1]"
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setShowCompanionStage(false)}
                         className={cn(
-                          "px-4 py-2.5 rounded-[20px] text-[13.5px] leading-relaxed break-words [overflow-wrap:anywhere]",
-                          isDark
-                            ? "bg-[#20272E] border border-[#2E3742] text-[#F9FAFB]"
-                            : "bg-[#F3F4F6] border border-[#E5E7EB] text-[#111827]",
-                          "max-md:bg-cyan-500/20 max-md:border-cyan-400/35 max-md:text-white max-md:backdrop-blur-md max-md:shadow-[0_4px_16px_rgba(0,229,255,0.15)]"
+                          "absolute right-1 top-1 p-1 rounded-md text-xs cursor-pointer",
+                          isDark ? "text-[#64748B] hover:text-white" : "text-[#94A3B8] hover:text-[#0F172A]"
+                        )}
+                        title="Hide 3D companion stage"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                      <AstraCharacter
+                        mood={isListening ? "listening" : isTyping ? "thinking" : "idle"}
+                        size="lg"
+                        showHint
+                      />
+                    </div>
+                  )}
+
+                  {messages
+                    .filter((m) => m.id !== "initial-msg")
+                    .map((msg) => (
+                      <div
+                        key={msg.id}
+                        className={cn(
+                          "group/msg flex flex-col gap-1.5 min-w-0",
+                          msg.sender === "user"
+                            ? "ml-auto items-end max-w-[85%] sm:max-w-[76%]"
+                            : "mr-auto items-start w-full max-w-full"
                         )}
                       >
-                        <p className="whitespace-pre-line leading-relaxed">{msg.text}</p>
-                      </div>
-                    ) : (
-                      /* Assistant Message: Clean unboxed canvas (text flows freely, cards remain intact below) */
-                      <div className="w-full space-y-2.5 min-w-0 text-[13.5px] leading-relaxed">
-                        {renderMessageSteps(msg, isDark)}
-
-                        <div
-                          className={cn(
-                            "whitespace-pre-line leading-relaxed break-words [overflow-wrap:anywhere] min-w-0 max-w-full",
-                            isDark ? "text-[#E5E7EB]" : "text-[#111827]",
-                            "max-md:text-white/95 max-md:drop-shadow-xs"
-                          )}
-                          dangerouslySetInnerHTML={{
-                            __html: formatMarkdown(
-                              msg.id === "initial-msg" ? t("agent.welcome_sub", msg.text) : msg.text,
-                              isDark
-                            ),
-                          }}
-                        />
-
-                        {/* The agent writes English; a Dutch dashboard offers the Dutch for it on demand. */}
-                        {language === "nl" && msg.id !== "initial-msg" && msg.text.trim() && (
-                          <TranslationToggle text={msg.text} language="en" />
-                        )}
-
-                        {/* Read citation: subtle inline text */}
-                        {msg.readSource && (
-                          <div
-                            className={cn(
-                              "mt-2.5 pt-2 border-t text-[11px] flex items-center gap-1.5 font-mono",
-                              isDark ? "border-[#1E2328] text-[#64748B]" : "border-[#E8E8E5] text-[#6B7280]"
-                            )}
-                          >
-                            <span className={isDark ? "text-[#94A3B8]" : "text-[#4B5563]"}>Read:</span>
-                            <span className="truncate">{msg.readSource}</span>
-                          </div>
-                        )}
-
-                        {/* Facts: Minimal 2-column key/value list without heavy nested boxes */}
-                        {msg.facts && msg.facts.length > 0 && (
-                          <div
-                            className={cn(
-                              "mt-3 pt-2.5 border-t grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11.5px]",
-                              isDark ? "border-[#1E2328]" : "border-[#E8E8E5]"
-                            )}
-                          >
-                            {msg.facts.map((fact, idx) => (
-                              <div key={idx} className="flex flex-col">
-                                <span
-                                  className={cn(
-                                    "text-[10px] uppercase font-mono tracking-wider mb-0.5",
-                                    isDark ? "text-[#64748B]" : "text-[#6B7280]"
-                                  )}
-                                >
-                                  {fact.label}
-                                </span>
-                                <span
-                                  className={cn(
-                                    "font-medium truncate",
-                                    fact.isAlert ? "text-[#1a73e8]" : isDark ? "text-[#E2E8F0]" : "text-[#0A0A0A]"
-                                  )}
-                                >
-                                  {fact.value}
-                                </span>
+                        {msg.sender === "user" ? (
+                          /* User Chat Bubble: Soft borderless surface + optional profile avatar from Settings */
+                          <div className="flex items-end gap-2">
+                            <div
+                              className={cn(
+                                "px-4 py-2.5 rounded-2xl rounded-br-md text-[13.5px] leading-relaxed break-words [overflow-wrap:anywhere]",
+                                isDark
+                                  ? "bg-[#1E252D] text-[#F8FAFC]"
+                                  : "bg-[#F1F5F9] text-[#0F172A]",
+                                "max-md:bg-cyan-500/20 max-md:text-white max-md:backdrop-blur-md"
+                              )}
+                            >
+                              <p className="whitespace-pre-line leading-relaxed">{msg.text}</p>
+                            </div>
+                            {userAvatarUrl && (
+                              <div className="w-7 h-7 rounded-full overflow-hidden shrink-0 border border-slate-200 dark:border-slate-700">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={userAvatarUrl}
+                                  alt={effectiveUserName}
+                                  className="w-full h-full object-cover"
+                                />
                               </div>
-                            ))}
+                            )}
+                          </div>
+                        ) : (
+                          /* Assistant Message: Astra mascot icon + unboxed typographic canvas */
+                          <div className="w-full flex items-start gap-2.5 min-w-0">
+                            <div
+                              className={cn(
+                                "w-7 h-7 rounded-full overflow-hidden shrink-0 mt-0.5 flex items-center justify-center",
+                                isDark ? "bg-[#161C22]" : "bg-[#FFF7ED]"
+                              )}
+                            >
+                              <Image
+                                src="/astra-mascot.png"
+                                alt="Astra"
+                                width={24}
+                                height={24}
+                                className="w-6 h-6 object-contain"
+                              />
+                            </div>
+                            <div className="flex-1 space-y-3 min-w-0 text-[14px] leading-[1.65]">
+                              {renderMessageSteps(msg, isDark)}
+
+                            <div
+                              className={cn(
+                                "whitespace-pre-line leading-[1.65] break-words [overflow-wrap:anywhere] min-w-0 max-w-full",
+                                isDark ? "text-[#E5E7EB]" : "text-[#0F172A]",
+                                "max-md:text-white/95"
+                              )}
+                              dangerouslySetInnerHTML={{
+                                __html: formatMarkdown(msg.text, isDark),
+                              }}
+                            />
+
+                            {language === "nl" && msg.text.trim() && (
+                              <TranslationToggle text={msg.text} language="en" />
+                            )}
+
+                            {msg.readSource && (
+                              <div
+                                className={cn(
+                                  "pt-1.5 text-[11.5px] flex items-center gap-1.5",
+                                  isDark ? "text-[#64748B]" : "text-[#64748B]"
+                                )}
+                              >
+                                <span className="font-medium">Source:</span>
+                                <span className="truncate">{msg.readSource}</span>
+                              </div>
+                            )}
+
+                            {msg.facts && msg.facts.length > 0 && (
+                              <div
+                                className={cn(
+                                  "pt-2 border-t grid grid-cols-2 gap-x-4 gap-y-2 text-[12px]",
+                                  isDark ? "border-[#1E2328]" : "border-[#ECECEF]"
+                                )}
+                              >
+                                {msg.facts.map((fact, idx) => (
+                                  <div key={idx} className="flex flex-col">
+                                    <span
+                                      className={cn(
+                                        "text-[11px] mb-0.5",
+                                        isDark ? "text-[#64748B]" : "text-[#64748B]"
+                                      )}
+                                    >
+                                      {fact.label}
+                                    </span>
+                                    <span
+                                      className={cn(
+                                        "font-semibold truncate",
+                                        fact.isAlert ? "text-[#1a73e8]" : isDark ? "text-[#E2E8F0]" : "text-[#0F172A]"
+                                      )}
+                                    >
+                                      {fact.value}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {renderPreviewCardsBlock(msg, isDark, false)}
+                            </div>
                           </div>
                         )}
 
-                        {renderPreviewCardsBlock(msg, isDark, false)}
+                        {renderMessageActions(msg, isDark, false)}
 
-                      </div>
-                    )}
-
-                    {renderMessageActions(msg, isDark, false)}
-
-                    {/* Pipeline debug is for developers: never shown to the owner unless NEXT_PUBLIC_SHOW_AGENT_DEBUG=1 */}
-                    {msg.debugInfo && process.env.NEXT_PUBLIC_SHOW_AGENT_DEBUG === "1" && (
-                      <div className={cn("flex items-center gap-1.5 px-1 text-[9.5px] font-mono", isDark ? "text-[#64748B]" : "text-[#888888]")}>
-                        <span className={cn(
-                          "px-1.5 py-0.5 rounded border",
-                          isDark ? "bg-[#14181B] border-[#20262B] text-[#94A3B8]" : "bg-[#F0F0EE] border-[#E8E8E5] text-[#6B7280]"
-                        )}>
-                          stage: {msg.debugInfo.pipeline_stage}
-                        </span>
-                        {msg.debugInfo.fallback_reason && (
-                          <span className="text-amber-600 font-semibold">
-                            ⚠️ {msg.debugInfo.fallback_reason}
-                          </span>
+                        {msg.debugInfo && process.env.NEXT_PUBLIC_SHOW_AGENT_DEBUG === "1" && (
+                          <div className={cn("flex items-center gap-1.5 px-1 text-[9.5px] font-mono", isDark ? "text-[#64748B]" : "text-[#888888]")}>
+                            <span>stage: {msg.debugInfo.pipeline_stage}</span>
+                            {msg.debugInfo.fallback_reason && (
+                              <span className="text-amber-600 font-semibold">
+                                · {msg.debugInfo.fallback_reason}
+                              </span>
+                            )}
+                          </div>
                         )}
+
+                        <span
+                          className={cn(
+                            "text-[10.5px] px-1 opacity-0 group-hover/msg:opacity-100 transition-opacity select-none",
+                            isDark ? "text-[#64748B]" : "text-[#94A3B8]"
+                          )}
+                        >
+                          {msg.timestamp}
+                        </span>
                       </div>
-                    )}
+                    ))}
 
-                    <span className={cn("text-[10px] font-mono px-1", isDark ? "text-[#666666]" : "text-[#9CA3AF]")}>
-                      {msg.timestamp}
-                    </span>
-                  </div>
-                ))}
+                  {isTyping && renderLiveThinking()}
 
-                {/* Inline minimal thinking indicator (like Gemini / Antigravity) */}
-                {isTyping && renderLiveThinking()}
-
-                <div ref={messagesEndRef} />
-              </div>
+                  <div ref={messagesEndRef} />
+                </div>
+              )}
             </div>
 
-            {/* 4. Floating Prompt Bar Footer (No hard border line, symmetrical spacing) */}
+            {/* 4. Clean Composer with Inline Reactive Voice Waveform */}
             <div
               className={cn(
-                "px-4 sm:px-6 pt-1 flex-shrink-0 transition-colors bg-transparent",
-                isFullScreen ? "pb-6 sm:pb-7" : "pb-3.5 sm:pb-4",
-                "max-md:px-3 max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]"
+                "px-4 sm:px-5 pt-1 flex-shrink-0 transition-colors bg-transparent",
+                isFullScreen ? "pb-7 sm:pb-8" : "pb-5",
+                "max-md:px-3 max-md:pb-[calc(1rem+env(safe-area-inset-bottom,0px))]"
               )}
             >
-              <div className="max-w-[760px] mx-auto w-full space-y-2.5">
-                {/* Dynamic Next Step Suggestion Pills (Simple Plain Text, No Arrow) */}
-                {suggestedChips.length > 0 && !isTyping && (
-                  <div className="flex items-center gap-2 overflow-x-auto pb-0.5 scrollbar-none no-scrollbar">
+              <div className="max-w-[760px] mx-auto w-full space-y-2">
+                {/* Follow-up Suggestion Chips (only after first real turn so Welcome Stage never duplicates them) */}
+                {!isWelcomeState && suggestedChips.length > 0 && !isTyping && (
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none no-scrollbar">
                     {suggestedChips.slice(0, 3).map((chip: string, idx: number) => (
                       <button
                         key={idx}
                         type="button"
                         onClick={() => handleSendQuery(chip)}
                         className={cn(
-                          "px-3.5 py-1 rounded-full border text-[12px] font-normal transition-all whitespace-nowrap cursor-pointer shrink-0 shadow-2xs hover:scale-[1.02] active:scale-[0.98]",
+                          "px-3 py-1 rounded-full text-[12px] font-medium transition-colors whitespace-nowrap cursor-pointer shrink-0",
                           isDark
-                            ? "bg-[#14181C] hover:bg-[#1E242B] border-[#222830] text-[#94a3b8] hover:text-white hover:border-[#1a73e8]/40"
-                            : "bg-[#F8FAFD] hover:bg-[#eff6ff] border-[#DCE2EA] text-[#444746] hover:text-[#1a73e8] hover:border-[#1a73e8]/40",
-                          "max-md:bg-black/45 max-md:border-white/20 max-md:text-white/85 max-md:backdrop-blur-lg max-md:hover:border-cyan-400"
+                            ? "bg-[#161C22] hover:bg-[#1E2630] text-[#94A3B8] hover:text-white"
+                            : "bg-[#F3F5F8] hover:bg-[#E8EEF6] text-[#475569] hover:text-[#0F172A]"
                         )}
                       >
                         {chip}
@@ -2866,18 +3239,17 @@ export function AskEstateOSPanel({
                     ))}
                   </div>
                 )}
+
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
+                    if (voiceStageOpen || isListening) {
+                      stopListening();
+                      setVoiceStageOpen(false);
+                    }
                     handleSendQuery(inputQuery);
                   }}
-                  className={cn(
-                    "border-[1.5px] rounded-[20px] p-2.5 pb-2 flex flex-col gap-1.5 transition-all shadow-2xs",
-                    isDark
-                      ? "bg-[#14181C] border-[#222830] focus-within:border-[#1a73e8] focus-within:bg-[#181D22]"
-                      : "bg-[#f8fafd] border-[#dce2ea] focus-within:border-[#1a73e8] focus-within:bg-white",
-                    "max-md:bg-black/60 max-md:border-white/20 max-md:backdrop-blur-2xl max-md:shadow-[0_8px_32px_rgba(0,0,0,0.6)] max-md:rounded-[24px] max-md:focus-within:border-cyan-400 max-md:focus-within:bg-black/75"
-                  )}
+                  className={composerFormClassName}
                 >
                   <textarea
                     ref={inputRef}
@@ -2890,89 +3262,26 @@ export function AskEstateOSPanel({
                     onKeyDown={(e) => {
                       if (e.key === "Enter" && !e.shiftKey) {
                         e.preventDefault();
+                        if (isVoiceActive) {
+                          stopListening();
+                          setVoiceStageOpen(false);
+                        }
                         handleSendQuery(inputQuery);
                       }
                     }}
-                    placeholder={t("agent.ask_placeholder")}
-                    className={cn(
-                      "w-full text-[13px] bg-transparent outline-none resize-none overflow-hidden leading-relaxed",
-                      isDark
-                        ? "text-[#FFFFFF] placeholder:text-[#64748B]"
-                        : "text-[#1f1f1f] placeholder:text-[#444746]",
-                      "max-md:text-white max-md:placeholder:text-white/50"
-                    )}
+                    placeholder={
+                      isVoiceActive
+                        ? language === "nl"
+                          ? "Spreek nu — tekst verschijnt hier..."
+                          : "Listening — speak cleanly into your mic..."
+                        : t("agent.ask_placeholder")
+                    }
+                    className={cn("text-[13.5px]", composerTextareaClassName)}
                   />
 
-                  <div className="flex items-center justify-between pt-0.5">
-                    {/* Voice Input Mic Button & Speech Language Switcher */}
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => toggleVoiceInput()}
-                        className={cn(
-                          "p-1.5 rounded-full transition-all cursor-pointer flex items-center justify-center shrink-0",
-                          isListening
-                            ? "bg-[#1a73e8] text-white shadow-[0_0_15px_rgba(26,115,232,0.6)] animate-pulse"
-                            : isDark
-                              ? "text-slate-400 hover:text-white hover:bg-white/10"
-                              : "text-[#5f6368] hover:text-[#1a73e8] hover:bg-slate-100"
-                        )}
-                        title={isListening ? "Listening... click to stop" : `Voice input (${speechLang === "nl" ? "Dutch" : "English"})`}
-                        aria-label="Voice input"
-                      >
-                        {isListening ? (
-                          <MicOff className="w-4 h-4 stroke-[2.5] text-white" />
-                        ) : (
-                          <Mic className="w-4 h-4 stroke-[2]" />
-                        )}
-                      </button>
-
-                      {/* Speech Language Switcher */}
-                      <button
-                        type="button"
-                        onClick={handleToggleLang}
-                        className={cn(
-                          "text-[10px] font-bold px-2 py-0.5 rounded-full border transition-all cursor-pointer flex items-center gap-1 select-none",
-                          speechLang === "nl"
-                            ? "bg-amber-500/15 text-amber-400 border-amber-500/30 hover:bg-amber-500/25"
-                            : "bg-blue-500/15 text-blue-400 border-blue-500/30 hover:bg-blue-500/25"
-                        )}
-                        title={speechLang === "nl" ? "Voice language: Nederlands (click to switch to English)" : "Voice language: English (click to switch to Nederlands)"}
-                      >
-                        <span className="inline-flex items-center gap-1">
-                          {speechLang === "nl" ? <FlagNL className="w-3.5 h-2.5" /> : <FlagUK className="w-3.5 h-2.5" />}
-                          <span>{speechLang === "nl" ? "NL" : "EN"}</span>
-                        </span>
-                      </button>
-
-                      {isListening && (
-                        <span className="text-[11px] text-cyan-400 font-medium animate-pulse flex items-center gap-1 pl-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping inline-block" />
-                          {speechLang === "nl" ? "Luisteren (Dutch)..." : "Listening (English)..."}
-                        </span>
-                      )}
-                      {voiceError && !isListening && (
-                        <span className="text-[11px] text-amber-500 font-medium pl-1">{voiceError}</span>
-                      )}
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={!inputQuery.trim() || isTyping}
-                      className={cn(
-                        "w-7 h-7 rounded-full flex items-center justify-center transition-all cursor-pointer shrink-0",
-                        inputQuery.trim()
-                          ? "bg-[#1a73e8] max-md:bg-gradient-to-r max-md:from-blue-500 max-md:to-blue-700 max-md:text-white hover:bg-[#1557b0] text-white shadow-[0_2px_6px_rgba(26,115,232,0.3)] hover:scale-105 active:scale-95"
-                          : isDark
-                            ? "bg-[#1c2227] max-md:bg-white/10 text-[#64748b] max-md:text-white/30 cursor-not-allowed opacity-60"
-                            : "bg-[#e8eaed] max-md:bg-white/10 text-[#5f6368] max-md:text-white/30 cursor-not-allowed opacity-70"
-                      )}
-                      title="Send query"
-                    >
-                      <ArrowUp className="w-3.5 h-3.5 stroke-[2.5]" />
-                    </button>
-                  </div>
+                  {renderComposerActionRow(true)}
                 </form>
+                {renderAiDisclaimer()}
               </div>
             </div>
           </div>
@@ -3134,8 +3443,8 @@ function formatMarkdown(text: string, isDark: boolean = false): string {
 
   // 7. Executive Callout Quotes: Group contiguous escaped blockquote lines (`^&gt;`) into a cohesive card
   const quoteBoxClass = isDark
-    ? "border-amber-500/80 bg-amber-500/10 text-[#E2E8F0]"
-    : "border-amber-500/80 bg-amber-50/70 text-[#1E293B]";
+    ? "border-[#2B3440] text-[#CBD5E1]"
+    : "border-[#CBD5E1] text-[#334155]";
   clean = clean.replace(
     /(?:^&gt;[ \t]?[^\n]*(?:\r?\n|$))+/gm,
     (block) => {
@@ -3145,17 +3454,15 @@ function formatMarkdown(text: string, isDark: boolean = false): string {
         .map((l) => l.replace(/^&gt;[ \t]?/, ""))
         .join("\n")
         .trim();
-      return `<div class="border-l-2 ${quoteBoxClass} px-3.5 py-2.5 rounded-r-[8px] my-2.5 text-[12.5px] leading-relaxed font-normal">\n${lines}\n</div>`;
+      return `<div class="border-l ${quoteBoxClass} pl-3.5 py-0.5 my-2 text-[13px] leading-relaxed font-normal">\n${lines}\n</div>`;
     }
   );
 
-  // 8. Numbered Step Lists: 1. ... (before bold/italics so inline emphasis inside list items still renders)
-  const numBadgeClass = isDark
-    ? "bg-[#20272F] text-[#94A3B8]"
-    : "bg-[#E5E7EB] text-[#374151]";
+  // 8. Numbered Step Lists: 1. ... (clean tabular numerals, no badge boxes)
+  const numTextClass = isDark ? "text-[#94A3B8]" : "text-[#64748B]";
   clean = clean.replace(
     /^(\d+)\.\s+(.*?)$/gm,
-    `<div class="flex items-start gap-2.5 my-1.5"><span class="flex items-center justify-center w-4 h-4 rounded-full ${numBadgeClass} text-[10px] font-semibold shrink-0 mt-0.5">$1</span><span class="break-words min-w-0 flex-1">$2</span></div>`
+    `<div class="flex items-baseline gap-2 my-1"><span class="tabular-nums ${numTextClass} text-[12.5px] font-semibold shrink-0">$1.</span><span class="break-words min-w-0 flex-1">$2</span></div>`
   );
 
   // 9. Bullet list: •, -, or single * (before bold/italics so `* **Name**: ...` renders cleanly as a bullet)

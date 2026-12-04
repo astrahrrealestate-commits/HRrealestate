@@ -312,8 +312,12 @@ export const DICTIONARY: Translations = {
     nl: "Ik beheer uw wachtrij, portfolio en financiën. Vraag me om een item toe te lichten, een document te zoeken, huurachterstanden te controleren of te bepalen wat als eerste moet gebeuren.",
   },
   "agent.ask_placeholder": {
-    en: "Ask Astra across portfolio, maintenance, arrears...",
-    nl: "Vraag Astra over portfolio, onderhoud, achterstanden...",
+    en: "Ask Astra",
+    nl: "Vraag Astra",
+  },
+  "agent.ai_disclaimer": {
+    en: "Astra is AI and can make mistakes",
+    nl: "Astra is AI en kan fouten maken",
   },
   "agent.listening_en": { en: "Listening (English)...", nl: "Luisteren (Engels)..." },
   "agent.listening_nl": { en: "Listening (Dutch)...", nl: "Luisteren (Nederlands)..." },
