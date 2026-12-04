@@ -130,9 +130,7 @@ class GoogleMailbox:
     def can_modify_labels(self) -> bool:
         return self._can_modify
 
-    def list_spam(
-        self, q: str | None = None, max_results: int = 50, page_token: str | None = None
-    ) -> MessageListPage:
+    def list_spam(self, q: str | None = None, max_results: int = 50, page_token: str | None = None) -> MessageListPage:
         kwargs: dict[str, Any] = {
             "userId": "me",
             "labelIds": ["SPAM"],

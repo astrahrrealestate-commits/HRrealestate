@@ -119,9 +119,7 @@ def list_spam_messages(
             continue
         parsed = parse_email(gm.raw)
         body_text = parsed.text or ""
-        body_html = (
-            sanitize_email_html(parsed.html) if isinstance(parsed.html, str) and parsed.html.strip() else None
-        )
+        body_html = sanitize_email_html(parsed.html) if isinstance(parsed.html, str) and parsed.html.strip() else None
         items.append(
             SpamItem(
                 id=gm.id,

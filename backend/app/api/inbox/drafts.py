@@ -262,9 +262,7 @@ def _gmail_draft_items(deps: IngestDeps, addresses: list[str]) -> tuple[list[Dra
         for entry in page.drafts:
             parsed = parse_email(entry.message.raw)
             body_html = (
-                sanitize_email_html(parsed.html)
-                if isinstance(parsed.html, str) and parsed.html.strip()
-                else None
+                sanitize_email_html(parsed.html) if isinstance(parsed.html, str) and parsed.html.strip() else None
             )
             body_text = parsed.text or ""
             items.append(
@@ -482,9 +480,7 @@ def update_draft(
                 raise HTTPException(status_code=409, detail="Draft is no longer editable")
             if body_text is not None:
                 try:
-                    dashboard_decisions.edit_approval(
-                        session, principal.company_id, approval.id, body_text, at=now
-                    )
+                    dashboard_decisions.edit_approval(session, principal.company_id, approval.id, body_text, at=now)
                 except dashboard_decisions.NotEditableError as exc:
                     raise HTTPException(status_code=409, detail="Draft is no longer editable") from exc
                 payload = {**dict(action.payload), **{k: v for k, v in payload.items() if k != "body_variants"}}

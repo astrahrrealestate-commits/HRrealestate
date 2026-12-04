@@ -14,7 +14,6 @@ from fastapi import HTTPException
 from app.api.inbox import drafts, spam
 from app.api.v1.auth import Principal
 from app.channels.gmail.fake import FakeMailbox, MemoryMailboxStore
-from app.contracts import Urgency
 from app.db.enums import ApprovalStatus
 from app.db.models import Approval
 
@@ -77,7 +76,6 @@ def test_list_drafts_combines_estateos_and_gmail_sources() -> None:
         company_id=principal.company_id,
         action_id=action_id,
         draft_version=1,
-        urgency=Urgency.normal,
         status=ApprovalStatus.pending,
     )
 

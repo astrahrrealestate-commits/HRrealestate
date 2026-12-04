@@ -80,7 +80,9 @@ def _parse_due_date(due_str: str | None) -> datetime | None:
 
 def _to_out(row: TaskRow, today: date) -> ReminderOut:
     due_local = row.due_at.astimezone(BRIXX_TZ).date() if row.due_at else None
-    rec: RecurrenceKind = row.recurrence if row.recurrence in ("none", "monthly", "weekly") else "none"
+    rec: RecurrenceKind = (
+        "monthly" if row.recurrence == "monthly" else ("weekly" if row.recurrence == "weekly" else "none")
+    )
     return ReminderOut(
         id=str(row.id),
         title=row.title,
