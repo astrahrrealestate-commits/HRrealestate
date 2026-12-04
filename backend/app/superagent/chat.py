@@ -32,7 +32,7 @@ log = get_logger(__name__)
 AGENT_NAME = "super_agent_chat"
 PROMPT_VERSION = "code"
 CHAT_MAX_TOKENS = 1500  # Gemini thinking tokens count against the cap; the prompt, not the cap, keeps answers short
-MAX_HISTORY_LINES = 4  # the plain chat answer keeps its old, short history
+MAX_HISTORY_LINES = 12  # up to 6 full user/assistant exchanges for plain chat answers
 TURN_CHARS = 600
 
 

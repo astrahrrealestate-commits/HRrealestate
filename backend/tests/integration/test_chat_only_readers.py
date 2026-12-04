@@ -88,6 +88,7 @@ def test_the_read_only_sql_role_never_sees_a_chat_only_message(db: Session, comp
     """The custom query agent reads `messages` as `estateos_readonly`; Chats-only rows are hidden from that role."""
     count = text("SELECT count(*) FROM messages WHERE company_id = :c")
     assert db.scalar(count, {"c": company.id}) == 2
+    db.execute(text("SELECT set_config('app.company_id', :c, true)"), {"c": str(company.id)})
     db.execute(text("SET LOCAL ROLE estateos_readonly"))
     try:
         assert db.scalar(count, {"c": company.id}) == 1

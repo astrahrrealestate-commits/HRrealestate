@@ -89,6 +89,9 @@ class Ctx:
     timer: TurnTimer = field(default_factory=TurnTimer)  # the turn's stage clock (answer_ms of an owner_qa call)
     needs_research: bool = False  # concierge/v7: the `answer` step asks the research loop (read-only plans only)
     research: Researcher | None = None
+    on_step: Callable[[str], None] | None = (
+        None  # optional live step event callback (`start:<intent>`, `done:<intent>`)
+    )
     plan: ConciergePlan | None = (
         None  # the plan's choices (concierge/v14): handlers read these, never the owner's words
     )

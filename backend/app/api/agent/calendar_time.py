@@ -12,14 +12,14 @@ Missing = Literal["day", "time", "both", "passed"]
 DEFAULT_LENGTH = timedelta(hours=1)
 
 
-def _day(raw: str | None) -> date | None:
+def parse_day(raw: str | None) -> date | None:
     try:
         return date.fromisoformat((raw or "").strip())
     except ValueError:
         return None
 
 
-def _clock(raw: str | None) -> time | None:
+def parse_clock(raw: str | None) -> time | None:
     text = (raw or "").strip()
     if len(text) != len("HH:MM"):  # time.fromisoformat also takes "1500" and "15:00:30"
         return None
@@ -34,12 +34,12 @@ def planned_window(
 ) -> tuple[ExtractedTimeWindow | None, Missing | None]:
     """(window, None) when the plan gave a usable start, else (None, what to ask for). An `until` that is not after
     the start leaves the visit at the default length."""
-    day, start_at = _day(on), _clock(at)
+    day, start_at = parse_day(on), parse_clock(at)
     if day is None or start_at is None:
         return None, "both" if day is None and start_at is None else "day" if day is None else "time"
     start = datetime.combine(day, start_at, tzinfo=AMSTERDAM)
     if start < now:
         return None, "passed"
-    end_at = _clock(until)
+    end_at = parse_clock(until)
     end = datetime.combine(day, end_at, tzinfo=AMSTERDAM) if end_at and end_at > start_at else start + DEFAULT_LENGTH
     return ExtractedTimeWindow(start, end, f"{start:%A %H:%M}", confidence=1.0), None

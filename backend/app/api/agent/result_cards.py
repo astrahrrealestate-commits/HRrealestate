@@ -238,23 +238,139 @@ def _lease_card(row: dict[str, Any]) -> PreviewCardData:
     )
 
 
+def _clean_pill(raw: str) -> str:
+    """Strip stray outer quote marks, whitespace, and trailing commas/semicolons emitted by LLMs."""
+    pill = raw.strip().rstrip(",;").strip()
+    while len(pill) >= 2 and pill[0] == pill[-1] and pill[0] in ("'", '"'):
+        pill = pill[1:-1].strip().rstrip(",;").strip()
+    return pill
+
+
 def suggestions(raw: Sequence[str], cards: Sequence[PreviewCardData]) -> list[str]:
     """The planner's pills without unsupported or channel-mismatched ones, padded to three."""
     channels = {(c.channel or "").lower() for c in cards if c.type == "draft_message" and c.channel}
+    drafted = any(c.type in ("draft_message", "notice") for c in cards)
     kept: list[str] = []
-    for pill in (p.strip() for p in raw):
+    for pill in (_clean_pill(p) for p in raw):
         low = pill.lower()
         mismatched = (channels == {"gmail"} and "whatsapp" in low) or (
             channels == {"whatsapp"} and ("gmail" in low or "email" in low)
         )
+        draft_only = not drafted and low in ("make it shorter", "make reply firmer", "be firmer")
         safe = len(pill) <= MAX_PILL and redact_contact(pill) == pill  # a tap sends it as the owner's own words
-        if pill and safe and not mismatched and not _UNSUPPORTED_PILL_RE.search(low) and pill not in kept:
+        if (
+            pill
+            and safe
+            and not mismatched
+            and not draft_only
+            and not _UNSUPPORTED_PILL_RE.search(low)
+            and pill not in kept
+        ):
             kept.append(pill)
-    drafted = any(c.type in ("draft_message", "notice") for c in cards)
     for pill in _DRAFT_PILLS if drafted else _PILLS:
         if pill not in kept:
             kept.append(pill)
     return kept[:3]
+
+
+_BARE_PRONOUN_QUERY_RE = re.compile(
+    r"^(?:reply|respond|answer|write back|chase|nudge|follow up|send|draft|mark|snooze|close)\b"
+    r"(?:\s+(?:to|it|him|her|them|that|this|a|the|message|mail|email|reply|task|case))*[?.!]*$",
+    re.IGNORECASE,
+)
+_NUMBERED_CHOICE_RE = re.compile(r"(?:^|\n)\s*(?:\d+[.)]|[-•])\s+([^\n]{3,60})")
+_OR_QUESTION_RE = re.compile(
+    r"(?:should i|would you like to|want me to)\s+([^?,\n]{3,42}?)\s+or\s+([^?,\n]{3,42})\?",
+    re.IGNORECASE,
+)
+
+
+def _is_bare_vague_prompt(question: str, entities: Any) -> bool:
+    """True for bare 2-4 word pronoun prompts like 'reply to him' or 'send a message' with no named entities."""
+    has_entities = bool(
+        getattr(entities, "people", ()) or getattr(entities, "cases", ()) or getattr(entities, "units", ())
+    )
+    if has_entities:
+        return False
+    tokens = re.findall(r"\w+", question or "")
+    return len(tokens) <= 4 or bool(_BARE_PRONOUN_QUERY_RE.fullmatch((question or "").strip()))
+
+
+def _safe_query_button(label: str, payload: str, *, primary: bool) -> ActionButtonData | None:
+    clean_label = shown_name(" ".join(label.split()))[:48].strip()
+    clean_payload = " ".join(payload.split())[:140].strip()
+    if not clean_label or not clean_payload:
+        return None
+    if redact_contact(clean_label) != clean_label or redact_contact(clean_payload) != clean_payload:
+        return None
+    return ActionButtonData(label=clean_label, actionType="query", payload=clean_payload, isPrimary=primary)
+
+
+def clarification_buttons(
+    question: str,
+    results: Sequence[StepResult],
+    entities: Any,
+    answer_text: str,
+    *,
+    has_draft_or_data: bool = False,
+) -> list[ActionButtonData]:
+    """Emit clickable option buttons ONLY for complex/multi-option clarifications (never for bare vague prompts)."""
+    if has_draft_or_data:
+        return []
+
+    buttons: list[ActionButtonData] = []
+    # 1. Multi-option `compose_mail` ask-backs (existing open thread vs start a fresh email)
+    for res in results:
+        if res.intent is Intent.compose_mail and isinstance(res.data, dict) and res.data.get("open_cases"):
+            open_cases = res.data["open_cases"]
+            person_name = shown_name(str(res.data.get("person_name") or ""))
+            for idx, item in enumerate(open_cases[:2]):
+                cid = str(item.get("case_id") or "")
+                summary = shown_name(str(item.get("summary") or "open thread"))[:32]
+                if cid:
+                    btn = _safe_query_button(
+                        f"Reply: {summary}",
+                        f"Draft a reply on case #{short_case_ref(cid)}",
+                        primary=(idx == 0),
+                    )
+                    if btn:
+                        buttons.append(btn)
+            new_payload = f"Start a fresh email to {person_name}" if person_name else "Start a fresh email"
+            if new_btn := _safe_query_button("Start a new email", new_payload, primary=not buttons):
+                buttons.append(new_btn)
+            return buttons[:3]
+
+    if _is_bare_vague_prompt(question, entities):
+        return []
+
+    # 2. Complex/specific task matching multiple candidate entities on `clarify`
+    if any(r.intent is Intent.clarify for r in results):
+        q_clean = " ".join((question or "").split())[:75]
+        for group, is_case in (
+            (getattr(entities, "cases", ()), True),
+            (getattr(entities, "people", ()), False),
+            (getattr(entities, "units", ()), False),
+        ):
+            if len(group) >= 2:
+                for idx, ent in enumerate(group[:3]):
+                    lbl = shown_name(str(getattr(ent, "label", "")))[:40]
+                    payload = f"{q_clean} (case #{short_case_ref(str(ent.id))})" if is_case else f"{q_clean} — {lbl}"
+                    if btn := _safe_query_button(lbl, payload, primary=(idx == 0)):
+                        buttons.append(btn)
+                return buttons
+
+    # 3. Complex `clarify` / `research` answer presenting explicit A/B or numbered choices
+    tokens = re.findall(r"\w+", question or "")
+    if len(tokens) > 4 and ("?" in (answer_text or "")):
+        choices_raw = [m.group(1).strip(" .,:;") for m in _NUMBERED_CHOICE_RE.finditer(answer_text or "")]
+        if len(choices_raw) < 2 and (or_match := _OR_QUESTION_RE.search(answer_text or "")):
+            choices_raw = [or_match.group(1).strip(" .,:;"), or_match.group(2).strip(" .,:;")]
+        if 2 <= len(choices_raw) <= 3 and all(len(c.split()) <= 8 for c in choices_raw):
+            for idx, opt in enumerate(choices_raw[:3]):
+                if btn := _safe_query_button(opt, opt, primary=(idx == 0)):
+                    buttons.append(btn)
+            return buttons
+    return []
 
 
 def compose_sentence(card: PreviewCardData, *, nl: bool) -> str:

@@ -43,6 +43,7 @@ from app.api.agent.intent_responses import (
 )
 from app.api.agent.steps import display_steps
 from app.api.agent.turn_budget import TOO_SLOW, TurnBudget
+from app.api.agent.turn_progress import TurnProgress
 from app.api.agent.unit_label import case_unit_label
 from app.api.deps import get_engine, get_settings_dep
 from app.api.v1.access import require_agent
@@ -86,15 +87,18 @@ from app.llm.embeddings import build_embedder
 from app.llm.fakes_concierge import fake_concierge
 from app.llm.page_blocks import PagePrompt
 from app.llm.runtime import describe_model_error
-from app.pipeline import case_repo, owner_commands, understand, work_repo
+from app.pipeline import case_repo, owner_commands, read_turns, understand, work_repo
 from app.pipeline.concierge import StepResult, run_plan
 from app.pipeline.concierge_base import NEED_DETAIL, NOT_FOUND, NOT_SHOWN, Researched, Researcher, ResearchScope
+from app.pipeline.concierge_brief import summarize_if_due
 from app.pipeline.concierge_entities import NO_ENTITIES, Entities, resolve_entities
-from app.pipeline.concierge_outcome import task_brief
+from app.pipeline.concierge_outcome import MAX_HISTORY_TURNS, history_lines, task_brief
 from app.pipeline.concierge_proposals import FROM_CHAT_NOTE, FROM_EARLIER_NOTE, FROM_LOOKUP_NOTE
 from app.pipeline.concierge_reply import prepare_plan, screen_reply
 from app.pipeline.concierge_sanitize import sanitize
 from app.pipeline.page_facts import facts_text, resolve_page_facts
+from app.pipeline.page_state import CLOCK_SLACK, PAGE_TTL, page_key
+from app.pipeline.turn_timings import TurnTimer
 from app.superagent.chat import chat_answer
 from app.superagent.research import ResearchResult, run_research
 from app.superagent.source_links import with_links
@@ -145,6 +149,57 @@ def _resolve_request_page(session: Session, company_id: UUID, req: AskAgentReque
         resolved.thread_case.case_id if resolved.thread_case else None
     )
     return facts_text(resolved), open_case_id
+
+
+def _context_expected_view(context: str | None) -> PageView | None:
+    """Map the frontend's screen label to the PageView stored by `prewarmAgentPage`."""
+    if not context or not context.strip():
+        return None
+    lower = context.lower()
+    if "inbox" in lower:
+        return PageView.inbox
+    if "maintenance" in lower or "ticket" in lower:
+        return PageView.case
+    return PageView.other
+
+
+def _fresh_matching_page_row(page_row: AgentPageState | None, req_context: str | None, now: datetime) -> bool:
+    """Use `AgentPageState` fallback only within `PAGE_TTL` and when its cached view matches the screen."""
+    if page_row is None or not isinstance(getattr(page_row, "resolved", None), dict):
+        return False
+    resolved_at = getattr(page_row, "resolved_at", None)
+    if not isinstance(resolved_at, datetime):
+        return False
+    if resolved_at.tzinfo is None:
+        resolved_at = resolved_at.replace(tzinfo=UTC)
+    if not (-CLOCK_SLACK <= (now - resolved_at) <= PAGE_TTL):
+        return False
+    expected_view = _context_expected_view(req_context)
+    stored_key = getattr(page_row, "page_key", None)
+    if expected_view is not None and isinstance(stored_key, str) and stored_key:
+        return stored_key == page_key(PageContext(view=expected_view))
+    return True
+
+
+def _conversation_history(
+    session: Session,
+    company_id: UUID,
+    conversation_id: UUID,
+    *,
+    before: tuple[datetime, UUID],
+    fallback: Sequence[str] | None,
+) -> list[str]:
+    """Load prior answered turns from Postgres (up to MAX_HISTORY_TURNS), falling back to request history."""
+    exchanges = read_turns.earlier_exchanges(session, company_id, conversation_id, before, MAX_HISTORY_TURNS)
+    valid = [
+        item
+        for item in (exchanges if isinstance(exchanges, Sequence) and not isinstance(exchanges, (str, bytes)) else ())
+        if isinstance(item, tuple) and len(item) == 3 and isinstance(item[0], str) and isinstance(item[2], TurnStatus)
+    ]
+    db_lines = history_lines(valid)
+    if db_lines:
+        return db_lines[-MAX_HISTORY:]
+    return list((fallback or ())[-MAX_HISTORY:])
 
 
 class DebugInfo(BaseModel):
@@ -367,6 +422,9 @@ def _entities(engine: Engine, company_id: UUID, question: str) -> Entities:
 
 _STEP_CALLBACK: contextvars.ContextVar[Callable[[str], None] | None] = contextvars.ContextVar(
     "agent_step_callback", default=None
+)
+_PROGRESS_CALLBACK: contextvars.ContextVar[TurnProgress | None] = contextvars.ContextVar(
+    "agent_progress_callback", default=None
 )
 _ACCEPTED_CALLBACK: contextvars.ContextVar[Callable[[UUID, UUID], None] | None] = contextvars.ContextVar(
     "agent_accepted_callback", default=None
@@ -948,11 +1006,19 @@ def _api_steps(
     rows."""
 
     def remember(step: PlanStep) -> Segment:
-        with Session(engine) as session:
-            return remember_segment(session, company_id, step)
+        _emit_step("start:remember")
+        try:
+            with Session(engine) as session:
+                return remember_segment(session, company_id, step)
+        finally:
+            _emit_step("done:remember")
 
     def calendar(step: PlanStep) -> Segment:
-        return calendar_segment(resolve_calendar(step, engine, company_id))
+        _emit_step("start:calendar")
+        try:
+            return calendar_segment(resolve_calendar(step, engine, company_id))
+        finally:
+            _emit_step("done:calendar")
 
     return {Intent.remember: remember, Intent.calendar: calendar}
 
@@ -1075,7 +1141,11 @@ def _finish_agent_response(
         )
         session.add(agent_turn)
         session.commit()
+        conv_company_id = conv.company_id
+        saved_turn_id = agent_turn.id
         conv_title = conv.title or "New Chat"
+
+    summarize_if_due(engine, conv_company_id, saved_turn_id)
 
     return AskAgentResponse(
         conversation_id=str(conv_id),
@@ -1096,7 +1166,7 @@ def _finish_agent_response(
     )
 
 
-def _status_frames(status: "queue.SimpleQueue[dict[str, str]]") -> Iterator[str]:
+def _status_frames(status: "queue.SimpleQueue[dict[str, Any]]") -> Iterator[str]:
     while not status.empty():
         yield f"event: status\ndata: {json.dumps(status.get_nowait())}\n\n"
 
@@ -1114,12 +1184,14 @@ async def ask_agent_stream(
     principal: Annotated[Principal, Depends(require_session)],
 ) -> StreamingResponse:
     async def _events() -> AsyncIterator[str]:
-        status: queue.SimpleQueue[dict[str, str]] = queue.SimpleQueue()
-        token = _STEP_CALLBACK.set(lambda step: status.put({"stage": "step", "step": step}))
+        status: queue.SimpleQueue[dict[str, Any]] = queue.SimpleQueue()
+        progress = TurnProgress(status.put)
+        token = _STEP_CALLBACK.set(progress.on_step_event)
+        prog_token = _PROGRESS_CALLBACK.set(progress)
         accepted = _ACCEPTED_CALLBACK.set(
             lambda conv, turn: status.put({"stage": "accepted", "conversation_id": str(conv), "turn_id": str(turn)})
         )
-        yield f"event: status\ndata: {json.dumps({'stage': 'thinking'})}\n\n"
+        yield f"event: status\ndata: {json.dumps({'stage': 'thinking', 'label': 'Analyzing request...'})}\n\n"
         budget = TurnBudget(turn_budget.STREAM_TURN_SEC)
         task = asyncio.create_task(run_in_threadpool(_answer_turn, req, engine, settings, principal, budget))
         last_heartbeat = asyncio.get_running_loop().time()
@@ -1135,7 +1207,7 @@ async def ask_agent_stream(
                     last_heartbeat = now_t
                 elif not task.done() and (now_t - last_heartbeat) >= 2.0:
                     last_heartbeat = now_t
-                    yield f"event: status\ndata: {json.dumps({'stage': 'researching'})}\n\n"
+                    yield f"event: status\ndata: {json.dumps({'stage': 'heartbeat'})}\n\n"
             for frame in _status_frames(status):
                 yield frame
             result = await task
@@ -1147,6 +1219,7 @@ async def ask_agent_stream(
             yield f"event: error\ndata: {json.dumps({'status': 500, 'detail': 'Internal error'})}\n\n"
         finally:
             _STEP_CALLBACK.reset(token)
+            _PROGRESS_CALLBACK.reset(prog_token)
             _ACCEPTED_CALLBACK.reset(accepted)
 
     return StreamingResponse(
@@ -1179,6 +1252,8 @@ def _answer_turn(
     req: AskAgentRequest, engine: Engine, settings: Settings, principal: Principal, budget: TurnBudget
 ) -> AskAgentResponse:
     now = datetime.now(UTC)
+    timer = TurnTimer()
+    progress = _PROGRESS_CALLBACK.get()
     user_turn_id, turn_id = new_id(), new_id()  # both named up front: a dropped stream finds this answer
     pipeline_stage = "llm_concierge"
     fallback_reason = None
@@ -1207,7 +1282,9 @@ def _answer_turn(
         conv_id = conv.id
         if accepted := _ACCEPTED_CALLBACK.get():  # a dropped stream can then find this turn again
             accepted(conv_id, turn_id)
-        history = (req.history or [])[-MAX_HISTORY:]
+        if progress is not None:
+            progress.emit_stage("context", "Reading active context & history...")
+        history = _conversation_history(session, company_id, conv_id, before=(now, turn_id), fallback=req.history)
 
         # Pull active owner memory rules (T5)
         approved_memories = list(
@@ -1228,9 +1305,10 @@ def _answer_turn(
             .limit(1)
         ).first()
         page_facts_text = req_facts_text
-        if not page_facts_text and page_row and isinstance(page_row.resolved, dict):
-            page_facts_text = page_row.resolved.get("facts", "") or ""
-            trail_line = page_row.resolved.get("focus_trail", "") or ""
+        if not page_facts_text and page_row is not None and _fresh_matching_page_row(page_row, req.context, now):
+            resolved_dict = page_row.resolved
+            page_facts_text = resolved_dict.get("facts", "") or ""
+            trail_line = resolved_dict.get("focus_trail", "") or ""
             if trail_line:
                 page_facts_text = f"{page_facts_text}\n{trail_line}".strip() if page_facts_text else trail_line
         if not page_facts_text and req.context:
@@ -1327,7 +1405,6 @@ def _answer_turn(
         tasks = [task_brief(t.id, t.title) for t in open_tasks]
 
     # Build prompt using context compiler with active memory rules and page facts
-    history = (req.history or [])[-MAX_HISTORY:]
     entities = _entities(engine, company_id, req.query) if NAMED_BLOCKS else NO_ENTITIES
     summary_line: list[str] = []
     thread_summary = ""
@@ -1384,17 +1461,18 @@ def _answer_turn(
                 )
             )
         fresh_chat_text = new_chat_fact(prior_turns or 0)
-        compiled = compile_concierge_context(
-            question=req.query,
-            recent=[*summary_line, *history],
-            entities=entities.render(),
-            named_blocks=NAMED_BLOCKS,
-            cases=rank_cases(briefs, req.query, focus_cid),
-            open_tasks=tasks,
-            page_facts_text="\n\n".join(t for t in ((page_facts_text or "") + focus_text, fresh_chat_text) if t),
-            owner_preferences=approved_memories,
-        )
-        prompt = compiled.prompt_text
+        with timer.measure("context_ms"):
+            compiled = compile_concierge_context(
+                question=req.query,
+                recent=[*summary_line, *history],
+                entities=entities.render(),
+                named_blocks=NAMED_BLOCKS,
+                cases=rank_cases(briefs, req.query, focus_cid),
+                open_tasks=tasks,
+                page_facts_text="\n\n".join(t for t in ((page_facts_text or "") + focus_text, fresh_chat_text) if t),
+                owner_preferences=approved_memories,
+            )
+            prompt = compiled.prompt_text
         log.info(
             "api.superagent.context",
             prompt_chars=len(prompt),
@@ -1413,7 +1491,10 @@ def _answer_turn(
     # 1. Try running full CONCIERGE agent via LLM
     llm_failed = False
     try:
-        call_res = run_agent(engine, settings, CONCIERGE, prompt, CallContext(company_id, CONCIERGE_PURPOSE))
+        if progress is not None:
+            progress.emit_stage("planning", "Analyzing intent & choosing actions...", 3)
+        with timer.measure("planner_ms"):
+            call_res = run_agent(engine, settings, CONCIERGE, prompt, CallContext(company_id, CONCIERGE_PURPOSE))
         plan = call_res.output
     except Exception as exc:
         llm_failed = True
@@ -1504,15 +1585,21 @@ def _answer_turn(
                             ).first()
                             if not isinstance(existing_und, UnderstandingRow):
                                 msgs_to_understand.append(latest_msg.id)
+                if progress is not None:
+                    progress.set_plan(plan, understand_count=len(msgs_to_understand))
                 for mid in msgs_to_understand:
                     try:
                         understand.understand_message(engine, settings, mid)
+                        if progress is not None:
+                            progress.mark_understood_one()
                     except Exception as und_err:
                         log.warning(
                             "api.superagent.inline_understand_failed",
                             message_id=str(mid),
                             error=str(und_err),
                         )
+            elif progress is not None:
+                progress.set_plan(plan)
 
             def run_rest(rest: ConciergePlan) -> list[StepResult]:
                 results.extend(
@@ -1523,10 +1610,13 @@ def _answer_turn(
                         rest,
                         question=req.query,
                         now=now,
+                        page=PagePrompt(facts=page_facts_text),
                         brief_cases=known_cases_list,
                         turn_id=turn_id,
                         research=_budgeted_researcher(engine, settings, budget),
+                        on_step=_STEP_CALLBACK.get(),
                         history=[*summary_line, *history],
+                        timer=timer,
                     )
                 )
                 return results
@@ -1539,6 +1629,8 @@ def _answer_turn(
                 plan = rest_plan(plan, api_steps)
         else:
             # out of scope is refused; a plan with nothing to do is answered below, inside what is left of the turn
+            if progress is not None and plan is not None:
+                progress.set_plan(plan)
             ans_text = REFUSAL_ANSWER if plan and not plan.in_scope else ""
     except Exception as exec_err:
         log.warning("api.superagent.run_plan_failed", error=str(exec_err))
@@ -1546,6 +1638,7 @@ def _answer_turn(
 
     if plan and segments and rest_at is None:  # the API layer answered every step: run_plan had nothing to do
         whole = merge(segments)
+        log.info("api.superagent.timings", conversation_id=str(conv_id), turn_id=str(turn_id), **timer.final())
         return _finish_agent_response(
             engine=engine,
             conv_id=conv_id,
@@ -1591,6 +1684,12 @@ def _answer_turn(
     beside_api_answers = len(segments) > 1  # research prose never sits beside a rule or a visit the API layer answered
     if needs_fallback and not beside_api_answers:
         pipeline_stage = "domain_fallback"
+        if progress is not None:
+            progress.emit_stage(
+                "executing",
+                "Searching records & writing reply...",
+                10 if (plan and plan.deep) else 6,
+            )
         fallback_reason = fallback_reason or "Empty or placeholder response"
         system_prompt = _system_prompt(
             req.query,
@@ -1601,7 +1700,7 @@ def _answer_turn(
             focus_case_id=focus_cid,
         )
         researched, chat_resp = _fallback_answer(
-            req.query, settings, engine, company_id, system_prompt, req.history, budget
+            req.query, settings, engine, company_id, system_prompt, history, budget
         )
         if researched is not None:
             research_steps = researched.steps
@@ -1835,6 +1934,18 @@ def _answer_turn(
     if draft_msg_cards:
         action_buttons = [b for b in action_buttons if "approval" not in b.label.lower()]
 
+    target_cards = preview_cards_list if preview_cards_list else ([preview_card] if preview_card else [])
+    if not action_buttons and not draft_msg_cards:
+        action_buttons.extend(
+            result_cards.clarification_buttons(
+                req.query,
+                results,
+                entities,
+                ans_text,
+                has_draft_or_data=bool(draft_msg_cards or target_cards),
+            )
+        )
+
     step_descriptions = display_steps(step_descriptions, has_draft_card=bool(draft_msg_cards))
 
     suggested_action = action_buttons[0].label if action_buttons else None
@@ -1853,7 +1964,6 @@ def _answer_turn(
         ans_text = f"{ans_text}\n\n{note}".strip()
 
     # Build polymorphic AssistantCardData list and 3 safe, executable workflow suggestions
-    target_cards = preview_cards_list if preview_cards_list else ([preview_card] if preview_card else [])
     raw_suggestions = (
         [s.strip() for s in plan.suggestions if s.strip()] if (plan and getattr(plan, "suggestions", None)) else []
     )
@@ -1867,6 +1977,8 @@ def _answer_turn(
         ans_text, cards_list, action_buttons, step_descriptions = whole.text, whole.cards, whole.actions, whole.steps
         preview_card, target_cards = whole.preview_card, [*preview_cards(before), *target_cards, *preview_cards(after)]
         suggested_action = action_buttons[0].label if action_buttons else None
+
+    log.info("api.superagent.timings", conversation_id=str(conv_id), turn_id=str(turn_id), **timer.final())
 
     return _finish_agent_response(
         engine=engine,

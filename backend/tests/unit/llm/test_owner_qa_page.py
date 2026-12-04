@@ -80,7 +80,7 @@ def test_spec_uses_v4_only_when_a_page_is_present() -> None:
     assert owner_qa_spec(PagePrompt(filters="filters: status=open")) is OWNER_QA_PAGE
 
 
-@pytest.mark.parametrize("version", ["v1", "v2", "v3", "v4", "v5"])
+@pytest.mark.parametrize("version", ["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9"])
 def test_every_owner_qa_version_still_loads(version: str) -> None:
     assert load_prompt(PromptRef(name="owner_qa", version=version)).text.strip()
 

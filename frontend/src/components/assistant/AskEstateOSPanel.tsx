@@ -1,6 +1,7 @@
 "use client";
 
 import { sendOutcome } from "@/lib/delivery";
+import { formatEtaLabel } from "@/lib/askStatus";
 import type { SendRecipients } from "@/lib/emailRecipients";
 import React, { useState, useEffect, useRef } from "react";
 import {
@@ -93,14 +94,6 @@ import { useLanguage } from "@/context/LanguageContext";
 import { FlagUK, FlagNL } from "@/components/ui/FlagIcons";
 import { BACKEND_BASE_URL, apiFetch } from "@/lib/backend";
 import { ResizeHandle, usePersistedPaneSize } from "@/components/ui/ResizableSplit";
-
-const THINKING_PHRASES = [
-  "Thinking...",
-  "Searching database...",
-  "Checking records & emails...",
-  "Analyzing documents...",
-  "Synthesizing answer...",
-];
 
 interface AskEstateOSPanelProps {
   isOpen?: boolean;
@@ -196,9 +189,9 @@ export function AskEstateOSPanel({
   };
 
   const [sendingCardId, setSendingCardId] = useState<string | null>(null);
-  const liveStage = superAgent.liveStage;
   const liveSteps = superAgent.liveSteps;
-  const [activeStageIdx, setActiveStageIdx] = useState(0);
+  const liveStatus = superAgent.liveStatus;
+  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
   const [expandedSourcesMsgIds, setExpandedSourcesMsgIds] = useState<Set<string>>(new Set());
 
   const toggleSources = (msgId: string) => {
@@ -211,15 +204,15 @@ export function AskEstateOSPanel({
   };
 
   useEffect(() => {
-    if (!isTyping) {
-      setActiveStageIdx(0);
+    if (!isTyping || liveStatus.etaSeconds === null) {
       return;
     }
+    setNowTickMs(Date.now());
     const interval = setInterval(() => {
-      setActiveStageIdx((prev) => (prev + 1) % THINKING_PHRASES.length);
-    }, 2000);
+      setNowTickMs(Date.now());
+    }, 1000);
     return () => clearInterval(interval);
-  }, [isTyping]);
+  }, [isTyping, liveStatus.etaSeconds, liveStatus.updatedAtMs]);
   const [approvingCalendarId, setApprovingCalendarId] = useState<string | null>(null);
   const [calendarProblems, setCalendarProblems] = useState<Record<string, string>>({});
   const [approvedCalendarIds, setApprovedCalendarIds] = useState<Set<string>>(new Set());
@@ -1814,13 +1807,19 @@ export function AskEstateOSPanel({
 
   const renderLiveThinking = () => {
     if (!isTyping) return null;
-    const phrase = THINKING_PHRASES[activeStageIdx % THINKING_PHRASES.length];
+    const phrase = liveStatus.label || "Analyzing request...";
+    const etaText = formatEtaLabel(liveStatus, nowTickMs);
 
     return (
       <div className="flex flex-col gap-1 py-1.5 px-0.5 select-none animate-in fade-in duration-200">
         <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
           <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-400 dark:text-zinc-500 shrink-0" />
           <span className="font-sans font-normal">{phrase}</span>
+          {etaText && (
+            <span className="font-mono text-[11px] text-zinc-400 dark:text-zinc-500 shrink-0">
+              · {etaText}
+            </span>
+          )}
         </div>
         {liveSteps.length > 0 && (
           <div className="ml-5 space-y-1 border-l border-zinc-200 dark:border-zinc-700/60 pl-2 text-[11px] text-zinc-500 dark:text-zinc-400">

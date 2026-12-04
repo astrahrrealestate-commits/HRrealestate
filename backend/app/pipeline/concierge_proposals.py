@@ -50,18 +50,27 @@ from app.pipeline.draft_guidance import (
 from app.pipeline.named_records import people_matching
 
 NOTHING_TO_REPLY = "nothing to reply to on that case"
-NOT_UNDERSTOOD = "The latest message on that case is still being processed. Try again in a minute."
-NO_REPLY_NEEDED = "The latest message on that case does not need a reply, so I did not draft one."
-ALREADY_WAITING = f"A reply for that case is already waiting for your approval. {READY}"
-ALREADY_DECIDED = "The latest message on that case was already handled (its proposal was decided)."
-HELD = "The draft was held for your review (paused or flagged). Look at the case before replying."
-PROPOSER_FAILED = "I could not draft a reply. A notice is waiting in Approvals so you can handle it yourself."
-DRAFTED = f"Reply drafted. {READY}"
-REDRAFTED = f"New draft ready: it replaces the one that was waiting for your approval. {READY}"
-FRESH_DRAFT = f"The earlier reply on that case was already decided, so I drafted a new one. {READY}"
+NOT_UNDERSTOOD = (
+    "I'm still reading through the latest message on that case — check back in a moment and I'll have it ready."
+)
+NO_REPLY_NEEDED = (
+    "Good news — the latest message on that case doesn't look like it needs a reply, so I held off on drafting one. "
+    "Let me know if you'd still like to start a fresh email!"
+)
+ALREADY_WAITING = f"There's already a reply waiting for your approval on that thread. {READY}"
+ALREADY_DECIDED = "It looks like the latest message on that case was already handled and decided."
+HELD = "I held the draft for your review (paused or flagged). Take a quick look at the case before replying."
+PROPOSER_FAILED = (
+    "I couldn't put together a draft right now — a notice is waiting in Approvals so you can handle it directly."
+)
+DRAFTED = f"Done — I've put together a draft reply for you below. {READY}"
+REDRAFTED = f"Updated! Here's the new draft replacing the previous pending one. {READY}"
+FRESH_DRAFT = (
+    f"Since the earlier reply on that thread was already decided, I drafted a fresh follow-up for you below. {READY}"
+)
 EXISTING_DRAFT_PROMPT = (
-    "A drafted reply is already waiting for your approval below. Tell me what you want to add, remove, "
-    "or make better (e.g. 'add the lease clause' or 'make it shorter') and I'll redraft it."
+    "Your drafted reply is already waiting below for approval. Tell me what you'd like changed "
+    "(e.g. 'make it shorter' or 'mention the lease clause') and I'll update it."
 )
 
 
@@ -849,13 +858,13 @@ def _format_open_cases_prompt(person_name: str, open_cases: Sequence[tuple[UUID,
     person_name = shown_name(person_name)
     if len(open_cases) == 1:
         return (
-            f"{person_name} already has an open thread ({open_cases[0][1]}). "
-            "Should I draft a reply to that thread, or start a new email (and what should it say)?"
+            f"I see {person_name} already has an open thread ({open_cases[0][1]}). "
+            "Would you like to reply there, or start a fresh email — and what should it say?"
         )
     lines = "\n".join(f"{idx}. {summary}" for idx, (_, summary) in enumerate(open_cases, 1))
     return (
-        f"{person_name} has {len(open_cases)} open threads:\n{lines}\n"
-        "Which thread should I reply to, or should I start a new email (and what should it say)?"
+        f"{person_name} currently has {len(open_cases)} open threads:\n{lines}\n"
+        "Which thread should I reply to, or would you prefer to start a new email (and what should it cover)?"
     )
 
 
@@ -930,7 +939,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
                     f"I found {shown_name(unclassified.display_name)} as an unclassified sender. "
                     "Classify them in Contacts first, or type their email address directly so I can draft it.",
                 )
-            return _ask(step, "Who should this email go to? Name one saved contact, with their full name.")
+            return _ask(step, "Who should I send this email to? Just share their name or email address.")
 
         context_sources: list[Source] = []
         includes_chat = False
@@ -943,16 +952,16 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
                 if open_cases and not choices(ctx).new_mail:
                     extra: dict[str, Any] = {
                         "person_id": str(person.id),
+                        "person_name": shown_name(person.display_name),
                         "case_id": str(open_cases[0][0]),
+                        "open_cases": [{"case_id": str(cid), "summary": csum} for cid, csum in open_cases[:3]],
                     }
-                    if len(open_cases) > 1:
-                        extra["open_cases"] = [{"case_id": str(cid), "summary": csum} for cid, csum in open_cases]
                     return _ask(step, _format_open_cases_prompt(person.display_name, open_cases), **extra)
                 ask_text = (
-                    f"What should the new email to {person.display_name} say (main details and preferred subject)?"
+                    f"Happy to write a new email to {person.display_name} — what details and subject should I include?"
                     if choices(ctx).new_mail
-                    else f"There's no open thread with {person.display_name}. "
-                    "What should the whole email say (main details and preferred subject)?"
+                    else f"I checked, and there's no open thread with {person.display_name} yet. "
+                    "Tell me what you'd like the email to say and I'll draft it for you."
                 )
                 return _ask(step, ask_text, person_id=str(person.id))
             email_addr = _person_email(session, ctx.company_id, person.id)
@@ -982,7 +991,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
             compose_to = None
             suggested_to = typed_email
         else:
-            return _ask(step, "Who should this email go to? Name one saved contact, with their full name.")
+            return _ask(step, "Who should I send this email to? Just share their name or email address.")
 
         includes_chat = bool(used_chat_summary and agent_summaries)
         if used_chat_summary and agent_summaries:

@@ -45,8 +45,8 @@ OWNER_QA = AgentSpec(
 OWNER_QA_HISTORY = AgentSpec(  # v6: v5 plus the chat so far
     name="owner_qa", prompt=PromptRef(name="owner_qa", version="v6"), output_type=OwnerAnswer, finalize=_unchanged
 )
-OWNER_QA_PAGE_HISTORY = AgentSpec(  # v7: v4 plus the chat so far
-    name="owner_qa", prompt=PromptRef(name="owner_qa", version="v7"), output_type=OwnerAnswer, finalize=_unchanged
+OWNER_QA_PAGE_HISTORY = AgentSpec(  # v9: v8 plus warm conversational teammate tone
+    name="owner_qa", prompt=PromptRef(name="owner_qa", version="v9"), output_type=OwnerAnswer, finalize=_unchanged
 )
 OWNER_QA_PAGE = AgentSpec(  # v4: page rules + match Harjot's message language
     name="owner_qa", prompt=PromptRef(name="owner_qa", version="v4"), output_type=OwnerAnswer, finalize=_unchanged

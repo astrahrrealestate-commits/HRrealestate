@@ -12,12 +12,12 @@ from sqlalchemy.orm import Session
 
 from app.api.agent import calendar_find
 from app.api.agent.calendar_match import open_case_on
-from app.api.agent.calendar_time import planned_window
+from app.api.agent.calendar_time import DEFAULT_LENGTH, parse_clock, parse_day, planned_window
 from app.api.agent.cards import ActionButtonData, PreviewCardData
 from app.api.agent.verify import MAX_SUGGESTED, close_matches, which_one
-from app.channels.calendar import CalendarUnavailableError, get_calendar_client
+from app.channels.calendar import CalendarUnavailableError, TimeSlot, get_calendar_client
 from app.contracts import Channel, PlanStep
-from app.core.localtime import to_local
+from app.core.localtime import AMSTERDAM, to_local
 from app.db.enums import PersonKind
 from app.db.models import Case, ChannelIdentity, Person, Unit
 from app.db.models.calendar import CalendarEventRow
@@ -26,21 +26,45 @@ from app.pipeline.concierge_sanitize import shown_name
 from app.pipeline.named_records import people_matching, people_of_trade, units_matching
 
 OWN_TIME = "self"  # the plan's `person` for a block of the owner's own time
-LOOK_OR_BOOK = "Should I show your visits, or book one? If booking, tell me who, where, the day and the time."
-WHICH_DAY = "Which day should the visit{who} at {where} be? I do not guess a meeting date."
-WHAT_TIME = "What time should the visit{who} at {where} be? I do not guess a meeting time."
-WHICH_DAY_TIME = "Which day and time should the visit{who} at {where} be? I do not guess either."
-PASSED = "That time has passed. Which day and time should the visit{who} at {where} be?"
+LOOK_OR_BOOK = (
+    "Would you like me to show your upcoming visits, or help book a new one? "
+    "Pick an option below, or let me know who it's with, which property, and when."
+)
+WHICH_DAY = "Which day works best for the visit{who} at {where}? Pick an open date below or tell me your preference."
+WHAT_TIME = "What time works best for the visit{who} at {where}? Pick an open slot below or share another time."
+WHICH_DAY_TIME = "Which day and time works best for the visit{who} at {where}? Let me know and I'll get it lined up."
+PASSED = "That slot has already passed. Which day and time works better for the visit{who} at {where}?"
 ASK = {"day": WHICH_DAY, "time": WHAT_TIME, "both": WHICH_DAY_TIME, "passed": PASSED}
-WHO_AND_WHEN = "Who is this meeting or visit with (and which property if applicable), plus the day and time?"
-NOT_ON_FILE = "I don't have “{name}” in your records, so I booked nothing. Tell me the name as it is on file."
+WHO_AND_WHEN = "Who should this visit be with (or which property), and what day and time works best?"
+NOT_ON_FILE = (
+    "I couldn't find “{name}” in your contacts yet, so I booked nothing for now. "
+    "Could you share the name as it appears on file?"
+)
 
 Resolved = tuple[str | None, PreviewCardData | None, list[ActionButtonData], list[str]]
 
 
 def resolve_calendar(step: PlanStep, engine: Engine, company_id: UUID) -> Resolved:
     if step.calendar_action is None:
-        return LOOK_OR_BOOK, None, [], ["Awaiting appointment details"]
+        return (
+            LOOK_OR_BOOK,
+            None,
+            [
+                ActionButtonData(
+                    label="Show upcoming visits",
+                    actionType="query",
+                    payload="Show my upcoming calendar visits",
+                    isPrimary=True,
+                ),
+                ActionButtonData(
+                    label="Book a visit",
+                    actionType="query",
+                    payload="Book a calendar visit",
+                    isPrimary=False,
+                ),
+            ],
+            ["Awaiting appointment details"],
+        )
     with Session(engine) as session:
         if step.calendar_action == "show":
             return _upcoming(session, company_id)
@@ -73,18 +97,18 @@ def _propose(session: Session, company_id: UUID, step: PlanStep) -> Resolved:
     units = units_matching(session, company_id, step.place) if step.place else []
     if step.place and len(units) != 1:
         if units:
-            return _ambiguous([u.address or u.label for u in units])
+            return _ambiguous([u.address or u.label for u in units], step.text)
         return _missing(step.place, _addresses(session, company_id))
     people = people_matching(session, company_id, named_person) if named_person else []
     if named_person and len(people) != 1:
         if people:
-            return _ambiguous([p.display_name for p in people])
+            return _ambiguous([p.display_name for p in people], step.text)
         return _missing(named_person, _names(session, company_id))
     if step.trade and not people:  # "the plumber": the contacts whose recorded trade it is
         people = people_of_trade(session, company_id, step.trade)
         if len(people) != 1:
             return (
-                _ambiguous([p.display_name for p in people])
+                _ambiguous([p.display_name for p in people], step.text)
                 if people
                 else _missing(step.trade, _trades(session, company_id))
             )
@@ -98,8 +122,112 @@ def _trades(session: Session, company_id: UUID) -> list[str]:
     return sorted({p.trade for p in people if p.trade and p.kind != PersonKind.other})
 
 
-def _ambiguous(labels: list[str]) -> Resolved:
-    return which_one(labels[:MAX_SUGGESTED], "en"), None, [], ["Several records match that name"]
+def _ambiguous(labels: list[str], step_text: str | None = None) -> Resolved:
+    shown = [shown_name(lbl) for lbl in labels[:MAX_SUGGESTED] if shown_name(lbl)]
+    base = " ".join((step_text or "Book visit").split())[:60]
+    btns = [
+        ActionButtonData(
+            label=lbl[:45],
+            actionType="query",
+            payload=f"{base} ({lbl})",
+            isPrimary=(idx == 0),
+        )
+        for idx, lbl in enumerate(shown)
+    ]
+    return which_one(labels[:MAX_SUGGESTED], "en"), None, btns, ["Several records match that name"]
+
+
+_WORK_HOURS = (9, 10, 11, 13, 14, 15, 16)
+_CONNECTIONS_BUTTON = ActionButtonData(
+    label="Connect Google in Connections",
+    actionType="navigate",
+    payload="/settings?group=channels",
+    isPrimary=True,
+)
+
+
+def _aware_local(dt: datetime) -> datetime:
+    return dt.astimezone(AMSTERDAM) if dt.tzinfo else dt.replace(tzinfo=AMSTERDAM)
+
+
+def _is_slot_free(start: datetime, end: datetime, busy: list[TimeSlot]) -> bool:
+    return all(start >= _aware_local(slot.end_time) or end <= _aware_local(slot.start_time) for slot in busy)
+
+
+def _candidate_starts(step: PlanStep, missing: str | None, now_utc: datetime) -> list[datetime]:
+    """Candidate Amsterdam-time appointment starts for `missing`, never in the past."""
+    now_local = now_utc.astimezone(AMSTERDAM)
+    cutoff = now_local + timedelta(minutes=15)
+    if missing == "time" and (day := parse_day(step.on)):
+        return [
+            dt for h in _WORK_HOURS if (dt := datetime(day.year, day.month, day.day, h, 0, tzinfo=AMSTERDAM)) > cutoff
+        ]
+    if missing == "day" and (clock := parse_clock(step.at)):
+        starts: list[datetime] = []
+        for offset in range(14):
+            d = now_local.date() + timedelta(days=offset)
+            if d.weekday() < 5 and (dt := datetime.combine(d, clock, tzinfo=AMSTERDAM)) > cutoff:
+                starts.append(dt)
+        return starts
+    starts = []
+    for offset in range(12):
+        d = now_local.date() + timedelta(days=offset)
+        if d.weekday() < 5:
+            for h in _WORK_HOURS:
+                if (dt := datetime(d.year, d.month, d.day, h, 0, tzinfo=AMSTERDAM)) > cutoff:
+                    starts.append(dt)
+    return starts
+
+
+def _booking_target(contractor_name: str | None, own_time: bool, addr: str) -> str:
+    has_addr = bool(addr and addr != "HR Real Estate / General")
+    if contractor_name and has_addr:
+        return f"visit with {contractor_name} at {addr}"
+    if contractor_name:
+        return f"visit with {contractor_name}"
+    if own_time:
+        return f"own time at {addr}" if has_addr else "own time"
+    return f"visit at {addr}" if has_addr else "visit"
+
+
+def _open_slot_buttons(
+    step: PlanStep,
+    missing: str | None,
+    contractor_name: str | None,
+    own_time: bool,
+    addr: str,
+) -> list[ActionButtonData]:
+    """Query Google Calendar availability for real open slots; raises `CalendarUnavailableError` when disconnected."""
+    candidates = _candidate_starts(step, missing, datetime.now(UTC))
+    if not candidates:
+        return []
+    busy = get_calendar_client().check_free_busy(min(candidates), max(candidates) + DEFAULT_LENGTH)
+    free = [s for s in candidates if _is_slot_free(s, s + DEFAULT_LENGTH, busy)]
+    if missing == "time":
+        chosen = free[:3]
+    else:
+        chosen, seen_days = [], set()
+        for slot in free:
+            if slot.date() not in seen_days:
+                chosen.append(slot)
+                seen_days.add(slot.date())
+                if len(chosen) == 3:
+                    break
+        for slot in free:
+            if len(chosen) == 3:
+                break
+            if slot not in chosen:
+                chosen.append(slot)
+    target = _booking_target(contractor_name, own_time, addr)
+    return [
+        ActionButtonData(
+            label=f"{s:%a %d %b · %H:%M}",
+            actionType="query",
+            payload=f"Book {target} on {s:%Y-%m-%d} at {s:%H:%M}",
+            isPrimary=(idx == 0),
+        )
+        for idx, s in enumerate(chosen)
+    ]
 
 
 def invitee_label(name: str | None, trade: str | None) -> str:
@@ -143,8 +271,22 @@ def _book(
 
     window, missing = planned_window(step.on, step.at, step.until, datetime.now(UTC))
     if window is None or missing:
+        try:
+            slot_buttons = _open_slot_buttons(step, missing, contractor_name, own_time, addr)
+        except CalendarUnavailableError as exc:
+            return (
+                f"I cannot check your availability or book yet. {exc}",
+                None,
+                [_CONNECTIONS_BUTTON],
+                ["Google Calendar unavailable"],
+            )
         asked = ASK[missing or "both"]
-        return asked.format(who=with_whom, where=addr), None, [], ["Awaiting appointment time"]
+        return (
+            asked.format(who=with_whom, where=addr),
+            None,
+            slot_buttons,
+            ["Awaiting appointment time"],
+        )
     try:
         proposal = propose_calendar_event(
             message_text=step.text or "",
@@ -159,7 +301,7 @@ def _book(
         return (
             f"I cannot check your availability or book. {exc}",
             None,
-            [],
+            [_CONNECTIONS_BUTTON],
             ["Google Calendar unavailable"],
         )
 
@@ -203,11 +345,11 @@ def _book(
     )
     status_note = f"collision: {proposal.conflict_reason}" if proposal.has_conflict else "no calendar conflicts"
     ans = (
-        f"I have checked your schedule and prepared {what} at **{addr}** on **{time_window_str}**.\n\n"
+        f"All set — I checked your calendar and prepared {what} at **{addr}** for **{time_window_str}**.\n\n"
         f"• **Status**: Proposed ({status_note})\n"
         f"{access_line}"
         f"• {invite}\n\n"
-        f"Tap **Approve & Add to Google Calendar** below to sync."
+        f"Whenever you're ready, tap **Approve & Add to Google Calendar** below to add it."
     )
 
     who_line = f"Contractor: {contractor_name}\n" if contractor_name else ""

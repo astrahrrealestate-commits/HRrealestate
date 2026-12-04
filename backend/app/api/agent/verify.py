@@ -10,19 +10,24 @@ from app.api.agent.turn_budget import TOO_SLOW
 from app.llm.agents.owner_qa import CaseBrief
 from app.pipeline.concierge_sanitize import shown_name
 
-PLAN_UNREADABLE = "I could not process that, so nothing was done. Please ask it again, perhaps in other words."
-MODEL_DOWN = "I couldn't reach the AI model just now, so nothing was done. Please ask again in a minute."
+PLAN_UNREADABLE = (
+    "Sorry, I couldn't quite catch what to do with that one, so nothing was changed. Could you rephrase it?"
+)
+MODEL_DOWN = "I had trouble reaching the AI service just now, so nothing was changed. Try asking again in a moment."
 CANNOT_ANSWER = "I can't answer that reliably right now. No actions were performed."
 REST_UNANSWERED = "I couldn't answer the rest of your question."
 LIMIT_REACHED = "The AI limit for now is reached, so nothing was done. Inbox, approvals and your tasks still work."
 CLOSE_SCORE = 70.0
 MAX_SUGGESTED = 3
 _NOT_FOUND = {
-    "en": "I don't have “{name}” in your records.",
-    "nl": "Ik heb “{name}” niet in uw gegevens.",
+    "en": "I couldn't find “{name}” in your records.",
+    "nl": "Ik heb “{name}” niet in uw gegevens gevonden.",
 }
 _MEANT = {"en": " Did you mean: {options}?", "nl": " Bedoelde u: {options}?"}
-_WHICH = {"en": "Which one do you mean?", "nl": "Welke bedoelt u?"}
+_WHICH = {
+    "en": "I found a few matches — Which one do you mean?",
+    "nl": "Ik heb meerdere matches gevonden — Welke bedoelt u?",
+}
 _DUTCH = {
     PLAN_UNREADABLE: "Ik kon dit niet verwerken, dus er is niets gedaan. Vraag het opnieuw, eventueel anders.",
     MODEL_DOWN: "Ik kon het AI-model zojuist niet bereiken, dus er is niets gedaan. Vraag het over een minuut opnieuw.",
