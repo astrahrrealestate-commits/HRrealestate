@@ -50,7 +50,15 @@ _sender_override: SenderDeps | None = None
 def get_sender_deps() -> SenderDeps:
     if _sender_override is not None:
         return _sender_override
-    return _default_sender()
+    from app.sender.deps import gmail_send_is_configured
+
+    deps = _default_sender()
+    configured = gmail_send_is_configured(get_settings())
+    if (deps.gmail_sender is None) == configured:
+        _default_sender.cache_clear()
+        _default_drive.cache_clear()
+        deps = _default_sender()
+    return deps
 
 
 @lru_cache(maxsize=1)

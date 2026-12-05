@@ -123,12 +123,21 @@ def _has_key(message: dict[str, Any], token: str) -> bool:
     return any(h.get("name", "").lower() == KEY_HEADER.lower() and h.get("value") == token for h in headers)
 
 
+def _http_reason(exc: HttpError) -> str:
+    try:
+        raw = str(getattr(exc, "_get_reason", lambda: "")() or "")
+    except Exception:
+        return ""
+    cleaned = " ".join(raw.split()).strip()[:100]
+    return f" ({cleaned})" if cleaned else ""
+
+
 def _lookup_error(exc: Exception) -> GmailDraftError:
     """The pre-send lookup failed: nothing was sent, so transient failures may be retried."""
     if isinstance(exc, HttpError):
         status = int(getattr(exc.resp, "status", 0) or 0)
         retryable = status >= 500 or is_rate_limited(exc)
-        return GmailDraftError(f"reply lookup failed: HTTP {status}", retryable=retryable)
+        return GmailDraftError(f"reply lookup failed: HTTP {status}{_http_reason(exc)}", retryable=retryable)
     return GmailDraftError(f"reply lookup failed: {type(exc).__name__}", retryable=True)
 
 
@@ -136,11 +145,12 @@ def _send_error(exc: Exception) -> GmailDraftError:
     """429 → nothing sent, retry; other 4xx → rejected, nothing sent; 5xx/transport after the request → ambiguous."""
     if isinstance(exc, HttpError):
         status = int(getattr(exc.resp, "status", 0) or 0)
+        detail = _http_reason(exc)
         if is_rate_limited(exc):
-            return GmailDraftError(f"sending reply rate-limited: HTTP {status}", retryable=True)
+            return GmailDraftError(f"sending reply rate-limited: HTTP {status}{detail}", retryable=True)
         if 400 <= status < 500:
-            return GmailDraftError(f"sending reply rejected: HTTP {status}", retryable=False)
-        return GmailDraftError(f"sending reply failed: HTTP {status}", retryable=False, maybe_sent=True)
+            return GmailDraftError(f"sending reply rejected: HTTP {status}{detail}", retryable=False)
+        return GmailDraftError(f"sending reply failed: HTTP {status}{detail}", retryable=False, maybe_sent=True)
     return GmailDraftError(f"sending reply failed: {type(exc).__name__}", retryable=False, maybe_sent=True)
 
 

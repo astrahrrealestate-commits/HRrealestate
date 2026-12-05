@@ -592,6 +592,12 @@ export function AskEstateOSPanel({
       next.delete(cardId);
       return next;
     });
+    setSendProblems((prev) => {
+      if (!(cardId in prev)) return prev;
+      const next = { ...prev };
+      delete next[cardId];
+      return next;
+    });
     try {
       const targetId = actionId || caseId;
       if (!targetId) {
@@ -1686,8 +1692,41 @@ export function AskEstateOSPanel({
                           ) : unconfirmed[cardStateKey] ? (
                             <div className="text-[11.5px] font-medium py-1">{unconfirmed[cardStateKey]}</div>
                           ) : sendProblems[cardStateKey] ? (
-                            <div className={cn("text-[11px] py-1", cardDark ? "text-rose-400" : "text-rose-600")}>
-                              {sendProblems[cardStateKey]}
+                            <div className="flex flex-wrap items-center gap-2 py-1">
+                              <span className={cn("text-[11px]", cardDark ? "text-rose-400" : "text-rose-600")}>
+                                {sendProblems[cardStateKey]}
+                              </span>
+                              {/gmail|GMAIL_REPLY_SEND_CREDENTIALS_FILE|not configured/i.test(sendProblems[cardStateKey]) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleNavigate("/settings?group=connections")}
+                                  className="text-[11px] text-[#1a73e8] hover:underline cursor-pointer font-semibold"
+                                >
+                                  Connect Google
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPendingDraftConfirm({
+                                    cardStateKey,
+                                    actionId: pCard?.actionId,
+                                    caseId: pCard?.caseId,
+                                    choiceKey,
+                                    body: activeDraftBody,
+                                    channel: pCard?.channel || "whatsapp",
+                                    recipient: pCard?.recipient || "",
+                                    recipientsEditable: pCard?.recipientsEditable,
+                                    subject: pCard?.subject || undefined,
+                                    initialCc: effectiveCc,
+                                    initialBcc: baseDefaultBcc,
+                                    replyAllCc: cardReplyAllCc,
+                                  })
+                                }
+                                className="text-[11px] text-[#1a73e8] hover:underline cursor-pointer font-semibold"
+                              >
+                                Retry
+                              </button>
                             </div>
                           ) : draftSavedCardIds.has(cardStateKey) ? (
                             <div className={cn("flex items-center gap-1.5 text-[11.5px] font-medium py-1", cardDark ? "text-slate-300" : "text-slate-700")}>

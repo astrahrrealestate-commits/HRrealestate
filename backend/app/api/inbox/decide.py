@@ -98,6 +98,15 @@ def resolve(session: Session, ref: str, company_id: UUID) -> Target:
     return Target(_live_approval(session, action), action, _owned(session, Case, company_id, action.case_id))
 
 
+def _matches_current_variant(action: ActionRow, choice: ButtonChoice, text: str) -> bool:
+    variants = (action.payload or {}).get("body_variants") or []
+    if not variants:
+        return False
+    idx_map = {ButtonChoice.d1: 0, ButtonChoice.d2: 1, ButtonChoice.d3: 2, ButtonChoice.ok: 0}
+    idx = min(idx_map.get(choice, 0), len(variants) - 1)
+    return str(variants[idx]).strip() == text.strip()
+
+
 def decide(session: Session, target: Target, choice: ButtonChoice, text: str | None, at: datetime) -> Outcome:
     """Edit first when text was given (a new draft version and approval), then decide the live approval.
     Raises dashboard_decisions.SuspiciousNeedsConfirmError / NotEditableError for the caller to answer 409."""
@@ -105,7 +114,13 @@ def decide(session: Session, target: Target, choice: ButtonChoice, text: str | N
     if approval is None or action is None:
         return Outcome(None, False)
     approval_id = approval.id
-    if text and text.strip() and choice is not ButtonChoice.rej:
+    already_approved_retry = approval.status is ApprovalStatus.approved and action.status is ActionStatus.approved
+    if (
+        text
+        and text.strip()
+        and choice is not ButtonChoice.rej
+        and not (already_approved_retry and _matches_current_variant(action, choice, text))
+    ):
         approval_id = dashboard_decisions.edit_approval(
             session, approval.company_id, approval_id, text, at=at
         ).approval_id
