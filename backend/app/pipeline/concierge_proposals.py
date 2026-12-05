@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.contracts import ActionType, Category, Channel, Direction, Intent, PlanStep, ReplyDraftPayload, Urgency
 from app.contracts.sourced_answer import Source
+from app.core.language import detect_language
 from app.db.enums import ActionStatus, ApprovalStatus, DocLinkKind, PersonKind
 from app.db.models import (
     ActionRow,
@@ -649,8 +650,24 @@ _COMPOSE_FILLER = frozenset(
         "at",
         "cc",
         "bcc",
+        "hmm",
+        "hm",
+        "um",
+        "uh",
+        "erm",
+        "oh",
+        "ah",
+        "ok",
+        "okay",
+        "maybe",
+        "perhaps",
+        "probably",
+        "hey",
+        "hi",
     }
 )
+_HESITATION_PHRASE_RE = re.compile(r"\b(?:hmm+|hm+|uh+|um+|erm+|may\s+be)\b", re.IGNORECASE)
+_LOWERCASE_SUBJ_WORDS = frozenset({"a", "an", "and", "at", "for", "from", "in", "of", "on", "or", "the", "to", "with"})
 _EMAIL_TOKEN_RE = re.compile(r"\S+@\S+")
 _VALID_EMAIL_RE = re.compile(r"^[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;]+$")
 _COPY_SEGMENT_RE = re.compile(
@@ -881,7 +898,7 @@ def _extract_owner_email(words: str) -> str | None:
 
 
 def _extract_compose_topic(words: str, person_name: str) -> str:
-    cleaned = _EMAIL_TOKEN_RE.sub("", words)
+    cleaned = _HESITATION_PHRASE_RE.sub("", _EMAIL_TOKEN_RE.sub("", words))
     name_parts = {p.casefold() for p in re.findall(r"\w+", person_name)}
     kept = [
         tok
@@ -889,6 +906,24 @@ def _extract_compose_topic(words: str, person_name: str) -> str:
         if tok.casefold() not in _COMPOSE_FILLER and tok.casefold() not in name_parts
     ]
     return " ".join(kept).strip()
+
+
+def _format_compose_subject(subject_topic: str, recipient_name: str) -> str:
+    raw = " ".join(_HESITATION_PHRASE_RE.sub("", subject_topic or "").split()).strip()
+    if not raw:
+        return f"HR Real Estate — {recipient_name}"
+    words = raw[:60].split()
+    formatted: list[str] = []
+    for idx, word in enumerate(words):
+        if word.isupper() and len(word) >= 2:
+            formatted.append(word)
+        elif idx > 0 and word.lower() in _LOWERCASE_SUBJ_WORDS:
+            formatted.append(word.lower())
+        elif word[0].islower():
+            formatted.append(word[0].upper() + word[1:])
+        else:
+            formatted.append(word)
+    return f"HR Real Estate — {' '.join(formatted)}"
 
 
 def _open_person_cases(session: Session, company_id: UUID, person_id: UUID, limit: int = 5) -> list[tuple[UUID, str]]:
@@ -970,7 +1005,8 @@ def _ai_compose_variants(
     """(variants, whether the lookup's text reached the writer): the template fallback never carries it."""
     if ctx.settings.llm_model == "fake":
         return fallback, False
-    instruction = f"Write a concise, direct email from Harjot Singh to {person_name} about: {topic}"
+    lang_name = "Dutch" if fallback and fallback[0].startswith("Beste ") else "English"
+    instruction = f"Write a concise, direct {lang_name} email from Harjot Singh to {person_name} about: {topic}"
     if dossier:
         instruction += f"\nUse relevant verified context only:\n{dossier}"
     prompt = enhance_style_prompt(instruction[:200], fallback[0], channel="gmail", lookup=ctx.handover)
@@ -1203,13 +1239,20 @@ def _create_compose_action(
 ) -> tuple[UUID, list[str], str, str, bool]:
     first_name = (recipient_name or "there").split()[0]
     subject_topic = ctx.handover_topic if ctx.handover_topic and not choices(ctx).draft_change else topic
-    subject = f"HR Real Estate — {subject_topic[:60]}" if subject_topic else f"HR Real Estate — {recipient_name}"
+    subject = _format_compose_subject(subject_topic, recipient_name)
     note = agent_summaries[0][:350] if used_chat_summary and agent_summaries else (guidance.text or topic)[:350]
-    fallback = [
-        f"Beste {first_name},\n\n{note}\n\nGroet,\n\nHarjot Singh",
-        f"Hi {first_name},\n\n{note}\n\nBest regards,\n\nHarjot Singh",
-    ]
     asked = f"{topic}. He asked: {guidance.text}" if includes_chat else topic
+    lang = detect_language(asked or ctx.question)
+    if lang == "nl":
+        fallback = [
+            f"Beste {first_name},\n\n{note}\n\nGroet,\n\nHarjot Singh",
+            f"Hi {first_name},\n\n{note}\n\nBest regards,\n\nHarjot Singh",
+        ]
+    else:
+        fallback = [
+            f"Hi {first_name},\n\n{note}\n\nBest regards,\n\nHarjot Singh",
+            f"Beste {first_name},\n\n{note}\n\nGroet,\n\nHarjot Singh",
+        ]
     variants, used_lookup = _ai_compose_variants(ctx, recipient_name, asked, dossier, fallback)
     payload = ReplyDraftPayload(
         kind="reply_draft",
@@ -1247,6 +1290,11 @@ def _create_compose_action(
     )
     session.add(action)
     session.flush()
+    case_row = session.get(Case, case_id) if hasattr(session, "get") else None
+    if case_row is not None and not (case_row.summary or "").strip():
+        target_label = shown_name(suggested_to or compose_to or recipient_name)
+        subj_clean = subject.removeprefix("HR Real Estate — ").strip()
+        case_row.summary = f"Outbound draft to {target_label}: {subj_clean}"[:200]
     approval_id = approvals.open_approval(
         session, ctx.company_id, action.id, 1, urgency=Urgency.normal, now=datetime.now(UTC)
     )

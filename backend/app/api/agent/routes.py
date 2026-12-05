@@ -1409,10 +1409,44 @@ def _answer_turn(
             else {}
         )
 
+        action_meta_map: dict[UUID, tuple[str | None, str | None]] = {}
+        missing_meta_ids = [c.id for c in cases if c.primary_person_id is None or not (c.summary or "").strip()]
+        if missing_meta_ids:
+            try:
+                act_rows = session.scalars(
+                    select(ActionRow)
+                    .where(ActionRow.company_id == company_id, ActionRow.case_id.in_(missing_meta_ids))
+                    .order_by(ActionRow.created_at.desc(), ActionRow.id.desc())
+                ).all()
+                for act in act_rows:
+                    if act.case_id in action_meta_map or not isinstance(act.payload, dict):
+                        continue
+                    rec = (
+                        act.payload.get("owner_to")
+                        or act.payload.get("suggested_to")
+                        or act.payload.get("compose_to")
+                    )
+                    subj = act.payload.get("subject")
+                    rec_str = str(rec).strip() if isinstance(rec, str) and rec.strip() else None
+                    subj_str = str(subj).strip() if isinstance(subj, str) and subj.strip() else None
+                    if rec_str or subj_str:
+                        action_meta_map[act.case_id] = (rec_str, subj_str)
+            except Exception as exc:
+                log.warning("api.superagent.case_action_meta_failed", error=type(exc).__name__)
+
         briefs = []
+        compose_only_ids: set[UUID] = set()
         for c in cases:
             recent_lines = case_msgs_map.get(c.id, [])
+            rec_addr, act_subj = action_meta_map.get(c.id, (None, None))
+            label = _case_label(session, c, units_by_id=units_by_id, people_by_id=people_by_id)
+            if c.primary_person_id is None and rec_addr:
+                label = label.replace("Unknown sender", f"Draft to {rec_addr}", 1)
+                compose_only_ids.add(c.id)
             summary = c.summary or ""
+            if not summary.strip() and act_subj:
+                subj_short = act_subj.removeprefix("HR Real Estate — ").strip()
+                summary = f"Outbound draft to {rec_addr}: {subj_short}" if rec_addr else subj_short
             if getattr(c, "brixx_ref", None):
                 summary = f"[Linked to BRIXX Work Order #{c.brixx_ref}] {summary}".strip()
             if recent_lines:
@@ -1420,7 +1454,7 @@ def _answer_turn(
             briefs.append(
                 CaseBrief(
                     c.id,
-                    _case_label(session, c, units_by_id=units_by_id, people_by_id=people_by_id),
+                    label,
                     c.state.value,
                     c.urgency.value,
                     summary,
@@ -1428,12 +1462,13 @@ def _answer_turn(
                 )
             )
 
-        # Order briefs by urgency tier first, then awaiting-our-reply before waiting-on-others
+        # Order briefs by urgency tier first, then awaiting-our-reply, with outbound compose drafts last
         _urgency_weights = {"emergency": 0, "high": 1, "normal": 2, "low": 3}
         briefs.sort(
             key=lambda b: (
                 _urgency_weights.get((b.urgency or "").lower(), 4),
                 0 if b.awaiting_reply else 1,
+                1 if b.case_id in compose_only_ids else 0,
             )
         )
         open_tasks = work_repo.open_tasks(session, company_id, now=now)[:20]
@@ -2019,9 +2054,7 @@ def _answer_turn(
     if shown and not preview_cards_list:
         with Session(engine) as card_session:
             preview_cards_list = [
-                result_cards.case_card(
-                    card_session, company_id, b, _clean_card_body(b.summary or "Active case in queue.")
-                )
+                result_cards.case_card(card_session, company_id, b, _clean_card_body(b.summary or ""))
                 for b in shown
             ]
         preview_card = preview_cards_list[0]

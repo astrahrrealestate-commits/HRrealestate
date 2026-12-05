@@ -26,7 +26,7 @@ import { cn } from "@/lib/utils";
 import type { MoneyTransaction } from "@/data/moneyMockData";
 import { TransactionDetailSheet } from "@/components/money/TransactionDetailSheet";
 import { RentAnalyticsLineChart } from "@/components/money/RentAnalyticsLineChart";
-import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
+import { AstraDockSlot } from "@/components/assistant/AstraDockSlot";
 import { useSuperAgent } from "@/context/SuperAgentContext";
 import { useLanguage } from "@/context/LanguageContext";
 import {
@@ -910,7 +910,7 @@ function MoneyContent() {
           </div>
 
           {/* Ask EstateOS Side Panel (40% width on right side) */}
-          <AskEstateOSPanel
+          <AstraDockSlot
             currentPageName="Money"
             selectedContext={
               selectedTx

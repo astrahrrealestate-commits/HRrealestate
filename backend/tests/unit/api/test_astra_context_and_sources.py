@@ -505,3 +505,108 @@ def test_enhance_compose_supports_suggested_to_external_recipient() -> None:
     assert res is not None
     assert res.ok is True
     assert res.preview is True
+
+
+def test_compose_subject_strips_hesitation_filler_and_defaults_to_english(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.pipeline import concierge_proposals as cp
+    from app.pipeline.concierge_base import Ctx
+
+    added: list[ActionRow] = []
+
+    class _FakeSession:
+        def __enter__(self) -> _FakeSession:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            pass
+
+        def begin(self) -> _FakeSession:
+            return self
+
+        def get_bind(self) -> object:
+            return object()
+
+        def scalar(self, *_a: object, **_k: object) -> None:
+            return None
+
+        def get(self, *_a: object, **_k: object) -> None:
+            return None
+
+        def add(self, obj: object) -> None:
+            if isinstance(obj, ActionRow):
+                added.append(obj)
+
+        def flush(self) -> None:
+            for obj in added:
+                if getattr(obj, "id", None) is None:
+                    obj.id = uuid4()
+
+    insp = MagicMock()
+    insp.has_table.return_value = True
+    monkeypatch.setattr(cp, "inspect", lambda *_a: insp)
+    monkeypatch.setattr(cp, "Session", lambda _engine: _FakeSession())
+    monkeypatch.setattr(cp, "_ai_compose_variants", lambda _c, _r, _t, _d, fb: (fb, False))
+    monkeypatch.setattr(cp.approvals, "open_approval", lambda *_a, **_k: uuid4())
+    monkeypatch.setattr(cp.case_repo, "create_case", lambda *_a, **_k: uuid4())
+    monkeypatch.setattr(cp, "people_matching", lambda *_a, **_k: [])
+    monkeypatch.setattr(cp, "_named_contacts_all", lambda *_a, **_k: [])
+    monkeypatch.setattr(cp, "_named_contact", lambda *_a, **_k: None)
+
+    step = PlanStep(intent=Intent.compose_mail, case_id=None, task_ref=None, text=None, view=None)
+    res = cp.compose_mail(
+        Ctx(
+            engine=MagicMock(spec=Engine),
+            settings=SETTINGS,
+            company_id=COMPANY,
+            now=NOW,
+            question="Email advaith.g@fwc.co.in hmm may be warm invite nexora event",
+            plan=ConciergePlan(in_scope=True, steps=[step], reply=None, draft_change=True),
+        ),
+        step,
+    )
+    assert res.ok is True
+    assert len(added) == 1
+    assert added[0].payload["subject"] == "HR Real Estate — Warm Invite Nexora Event"
+    assert str(added[0].payload["body_variants"][0]).startswith("Hi advaith.g,")
+
+
+def test_case_cards_and_thread_links_avoid_vague_placeholders() -> None:
+    from app.api.agent import portfolio_facts, result_cards
+
+    draft_brief = CaseBrief(
+        case_id=uuid4(),
+        label="Draft to advaith@example.com · General (administration)",
+        state="open",
+        urgency="normal",
+        summary="",
+    )
+    card = result_cards.case_card(MagicMock(), COMPANY, draft_brief, "")
+    assert card.badgeLabel == "DRAFT"
+    assert "General (administration)" not in (card.title or "")
+    assert "Active case in queue" not in (card.body or "")
+
+    unknown_brief = CaseBrief(
+        case_id=uuid4(),
+        label="Unknown sender · General (administration)",
+        state="open",
+        urgency="normal",
+        summary="Nexora event invitation draft",
+    )
+    btns = result_cards.thread_link_buttons([unknown_brief])
+    assert len(btns) == 1
+    assert "Unknown sender" not in btns[0].label
+
+    snap = portfolio_facts.PortfolioSnapshot(
+        total_open=3,
+        open_by_category={"administration": 3},
+        total_needs_reply=0,
+        needs_reply_by_category={},
+        awaiting_reply_case_ids=frozenset(),
+        pending_approvals=3,
+        overdue_tasks=0,
+        overdue_waits=0,
+    )
+    rendered = portfolio_facts.render_portfolio_facts(snap)
+    assert "No inbound tenant or contractor messages need a reply" in rendered

@@ -4,7 +4,7 @@ import React, { useEffect } from "react";
 import { setPageNeedsYou } from "@/lib/needsYou";
 import { TopCommandBar } from "@/components/layout/TopCommandBar";
 import { MobileTabBar } from "@/components/layout/MobileTabBar";
-import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
+import { AstraDockSlot } from "@/components/assistant/AstraDockSlot";
 import { cn } from "@/lib/utils";
 
 export interface WorkspaceShellProps {
@@ -75,7 +75,7 @@ export function WorkspaceShell({
             {children}
           </div>
 
-          <AskEstateOSPanel
+          <AstraDockSlot
             currentPageName={agentPageName || pageTitle}
             selectedContext={agentContext}
             onActionTriggered={onAgentAction}

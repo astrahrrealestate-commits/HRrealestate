@@ -120,20 +120,34 @@ def case_card(session: Session, company_id: UUID, brief: CaseBrief, body: str) -
     case_id = str(brief.case_id)
     maintenance = is_maintenance(brief)
     parts = [p.strip() for p in (brief.label or "").split("·") if p.strip()]
-    unit = parts[1] if len(parts) > 1 else (brief.label or "")
+    who = parts[0] if parts else ""
+    loc = parts[1] if len(parts) > 1 else ""
+    is_draft_case = who.lower().startswith("draft to ")
+    if loc and not loc.lower().startswith("general"):
+        unit = loc
+    elif who and who != "Unknown sender":
+        unit = who
+    else:
+        unit = "Pending draft" if is_draft_case else brief.state.replace("_", " ").capitalize()
     urgent = (brief.urgency or "").lower() in ("emergency", "high")
+    clean_body = body.strip()
+    if not clean_body:
+        summary_text = shown_name((brief.summary or "").strip())
+        clean_body = summary_text[:180] if summary_text else "Open thread to review details."
     try:
         contractor = _contractor_on(session, company_id, brief.case_id) if maintenance else None
     except Exception as exc:  # the card shows without the contractor rather than not at all
         log.warning("api.superagent.case_contractor_lookup_failed", error=type(exc).__name__)
         contractor = None
+    badge = "URGENT" if urgent else ("TICKET" if maintenance else ("DRAFT" if is_draft_case else "CASE"))
+    kind_title = "Ticket" if maintenance else ("Draft" if is_draft_case else "Case")
     return PreviewCardData(
         type="case_summary",
-        badgeLabel="URGENT" if urgent else ("TICKET" if maintenance else "CASE"),
+        badgeLabel=badge,
         badgeColor="rose" if urgent else "blue",
         unitLabel=unit,
-        title=f"{'Ticket' if maintenance else 'Case'} #{short_case_ref(case_id)} · {unit}",
-        body=body,
+        title=f"{kind_title} #{short_case_ref(case_id)} · {unit}",
+        body=clean_body,
         contractor=contractor,
         status=brief.state.replace("_", " "),
         caseId=case_id,
@@ -337,6 +351,9 @@ def thread_link_buttons(
         seen_paths.add(path)
         parts = [p.strip() for p in (brief.label or "").split("·") if p.strip()]
         who = shown_name(parts[0]) if parts else ("Ticket" if maintenance else "Thread")
+        if who == "Unknown sender":
+            summary_hint = shown_name((brief.summary or "").split(" | ")[0].strip())
+            who = summary_hint[:28].strip() if summary_hint else ("Ticket" if maintenance else "Pending draft")
         prefix = f"Ticket #{short_case_ref(cid)}" if maintenance else f"Thread #{short_case_ref(cid)}"
         label = f"{prefix}: {who}"[:46].strip()
         buttons.append(ActionButtonData(label=label, actionType="navigate", payload=path, isPrimary=False))

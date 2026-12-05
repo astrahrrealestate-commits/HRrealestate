@@ -102,6 +102,7 @@ interface AskEstateOSPanelProps {
   currentPageName?: string;
   selectedContext?: string;
   onActionTriggered?: (actionType: string, payload?: any) => void;
+  persistentShell?: boolean;
 }
 
 export function AskEstateOSPanel({
@@ -110,6 +111,7 @@ export function AskEstateOSPanel({
   currentPageName: propPageName,
   selectedContext: propContext,
   onActionTriggered,
+  persistentShell = false,
 }: AskEstateOSPanelProps) {
   const router = useRouter();
   const superAgent = useSuperAgent();
@@ -125,10 +127,13 @@ export function AskEstateOSPanel({
   const currentPageName =
     (hasActiveItemContext && superAgent.currentPageName) ||
     propPageName ||
+    superAgent.bridgePageName ||
     superAgent.currentPageName ||
     "Today";
   const selectedContext =
-    (hasActiveItemContext ? superAgent.selectedContext : propContext || superAgent.selectedContext) ||
+    (hasActiveItemContext
+      ? superAgent.selectedContext
+      : propContext || superAgent.bridgeSelectedContext || superAgent.selectedContext) ||
     "The whole page";
   const panelMode = superAgent.panelMode || "center";
   const togglePanelMode = superAgent.togglePanelMode;
@@ -137,13 +142,19 @@ export function AskEstateOSPanel({
 
   const [inputQuery, setInputQuery] = useState("");
   const isTyping = superAgent.isTyping;
-  const [isFullScreen, setIsFullScreen] = useState(false);
+  const isFullScreen = superAgent.isFullScreen;
+  const setIsFullScreen = superAgent.setIsFullScreen;
   const {
     size: agentWidth,
     applyDelta: resizeAgentBy,
     commitSize: commitAgentSize,
     resetSize: resetAgentSize,
   } = usePersistedPaneSize("estateos_agent_width_v2", 480, 340, 760);
+
+  useEffect(() => {
+    if (!persistentShell) return;
+    superAgent.setDockWidthPx(isOpen && !isFullScreen ? agentWidth + 10 : 0);
+  }, [persistentShell, isOpen, isFullScreen, agentWidth, superAgent.setDockWidthPx]);
   const [showFewerSuggestions, setShowFewerSuggestions] = useState(false);
   const { resolved: appTheme } = useAppTheme();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -173,10 +184,22 @@ export function AskEstateOSPanel({
   const [expandedSourcesMsgIds, setExpandedSourcesMsgIds] = useState<Set<string>>(new Set());
   const [showCompanionStage, setShowCompanionStage] = useState<boolean>(false);
   const [voiceStageOpen, setVoiceStageOpen] = useState<boolean>(false);
+  const wasListeningRef = useRef<boolean>(false);
   const [editingDraftCards, setEditingDraftCards] = useState<Set<string>>(new Set());
   const [editingDraftBodies, setEditingDraftBodies] = useState<Record<string, string>>({});
   const [activeOtherMsgId, setActiveOtherMsgId] = useState<string | null>(null);
   const [otherInputText, setOtherInputText] = useState<string>("");
+
+  useEffect(() => {
+    if (isListening) {
+      wasListeningRef.current = true;
+      return;
+    }
+    if (wasListeningRef.current || voiceError) {
+      wasListeningRef.current = false;
+      setVoiceStageOpen(false);
+    }
+  }, [isListening, voiceError]);
 
   const toggleVoiceInput = () => {
     if (voiceStageOpen || isListening) {
@@ -645,6 +668,8 @@ export function AskEstateOSPanel({
     }
     if (onActionTriggered) {
       onActionTriggered(action.actionType, action.payload);
+    } else {
+      superAgent.triggerPageAction(action.actionType, action.payload);
     }
   };
 
@@ -2821,11 +2846,15 @@ export function AskEstateOSPanel({
         id="aiSidePanel"
         style={!isFullScreen ? { width: agentWidth } : undefined}
         className={cn(
-          "hidden md:flex flex-col justify-between font-sans shrink-0 overflow-hidden relative transition-colors animate-astra-drawer-open",
+          "hidden md:flex flex-col justify-between font-sans shrink-0 overflow-hidden transition-colors animate-astra-drawer-open",
           isDark ? "bg-[#0E1113]" : "bg-white",
-          isFullScreen
-            ? "absolute inset-0 z-30 m-0 mr-[10px] mb-[10px] h-[calc(100%-10px)] rounded-[14px] border border-[#162B45] shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
-            : "fixed inset-0 z-50 md:relative md:inset-auto md:z-10 shrink-0 m-0 md:mr-[10px] md:mb-[10px] h-full md:h-[calc(100%-10px)] rounded-[14px] border border-[#162B45] shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
+          persistentShell
+            ? isFullScreen
+              ? "md:absolute md:inset-0 md:top-[58px] md:z-40 m-0 md:mr-[10px] md:mb-[10px] md:h-[calc(100%-68px)] rounded-[14px] border border-[#162B45] shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
+              : "md:absolute md:top-[58px] md:right-0 md:bottom-0 md:z-20 m-0 md:mr-[10px] md:mb-[10px] md:h-[calc(100%-68px)] rounded-[14px] border border-[#162B45] shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
+            : isFullScreen
+              ? "absolute inset-0 z-30 m-0 mr-[10px] mb-[10px] h-[calc(100%-10px)] rounded-[14px] border border-[#162B45] shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
+              : "fixed inset-0 z-50 md:relative md:inset-auto md:z-10 shrink-0 m-0 md:mr-[10px] md:mb-[10px] h-full md:h-[calc(100%-10px)] rounded-[14px] border border-[#162B45] shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
         )}
       >
         {/* Flying Hero Layer (GPU-composited arc flight from center stage into top-left header slot) */}

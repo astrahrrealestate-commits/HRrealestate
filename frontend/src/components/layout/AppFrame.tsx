@@ -3,10 +3,11 @@
 import React from "react";
 import { usePathname } from "next/navigation";
 import { Sidebar } from "@/components/layout/Sidebar";
+import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
 
 /**
- * The part of the screen that stays put between pages: the left navigation is mounted once here, so moving to
- * another page swaps only the content beside it (ADR 0018). The login page has no navigation.
+ * The part of the screen that stays put between pages: the left navigation and Astra assistant panel are mounted
+ * once here, so moving between sections swaps only the page content with zero Astra remount or hard refresh.
  */
 export function AppFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname() || "/";
@@ -15,7 +16,10 @@ export function AppFrame({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-[#0A1B2F]">
       <Sidebar />
-      <div className="flex-1 min-w-0 h-dvh overflow-hidden">{children}</div>
+      <div className="flex-1 min-w-0 h-dvh overflow-hidden relative">
+        {children}
+        <AskEstateOSPanel persistentShell />
+      </div>
     </div>
   );
 }
