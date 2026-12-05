@@ -39,6 +39,49 @@ export function replySubject(subject: string | undefined): string {
   return /^re:/i.test(s) ? s : `Re: ${s}`;
 }
 
+/** The subject a forward goes out with: the original subject with one "Fwd:" in front. */
+export function forwardSubject(subject: string | undefined): string {
+  const s = (subject ?? "").trim().replace(/^(?:re:\s*)+/i, "").trim();
+  if (!s) return "Fwd:";
+  return /^fwd:/i.test(s) ? s : `Fwd: ${s}`;
+}
+
+/** Formats a Gmail-style forwarded message block for the email body. */
+export function formatForwardedBlock(msg: {
+  senderName?: string;
+  senderContact?: string;
+  sentAt?: string;
+  timeFormatted?: string;
+  subject?: string;
+  to?: readonly string[];
+  cc?: readonly string[];
+  body?: string;
+}): string {
+  const from =
+    msg.senderContact && msg.senderName && msg.senderName !== msg.senderContact
+      ? `${msg.senderName} <${msg.senderContact}>`
+      : msg.senderContact || msg.senderName || "Unknown sender";
+  const dateStr = msg.sentAt
+    ? (() => {
+        const d = new Date(msg.sentAt);
+        return Number.isNaN(d.getTime()) ? msg.timeFormatted || msg.sentAt : d.toUTCString();
+      })()
+    : msg.timeFormatted || "";
+  const lines = [
+    "",
+    "",
+    "---------- Forwarded message ---------",
+    `From: ${from}`,
+    ...(dateStr ? [`Date: ${dateStr}`] : []),
+    ...(msg.subject ? [`Subject: ${msg.subject}`] : []),
+    ...(msg.to && msg.to.length > 0 ? [`To: ${msg.to.join(", ")}`] : []),
+    ...(msg.cc && msg.cc.length > 0 ? [`Cc: ${msg.cc.join(", ")}`] : []),
+    "",
+    (msg.body ?? "").trim(),
+  ];
+  return lines.join("\n");
+}
+
 /**
  * Reads the fields into what the send API takes. `typedTo` is null while he has not edited To: the address he saw is
  * then reported as `shownTo`, so the sender sends nothing if the thread would go elsewhere (ADR 0022).

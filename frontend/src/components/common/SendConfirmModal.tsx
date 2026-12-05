@@ -83,7 +83,8 @@ export function SendConfirmModal({
   if (!isOpen) return null;
 
   const isGmail = channel.toLowerCase() === "gmail" || channel.toLowerCase() === "email";
-  const channelLabel = isGmail ? "Email (Gmail)" : "WhatsApp";
+  const isForward = Boolean(lockedRecipients?.forward);
+  const channelLabel = isForward ? "Forward (Gmail)" : isGmail ? "Email (Gmail)" : "WhatsApp";
 
   const showFields = isGmail && editableRecipient && !lockedRecipients;
 
@@ -281,9 +282,10 @@ export function SendConfirmModal({
             </div>
           )}
 
-          {isGmail && subject && (
-            <div className="text-[11.5px] text-[var(--ink-3)] truncate" title={subject}>
-              Thread: <span className="text-[var(--ink-2)] font-medium">{subject}</span>
+          {isGmail && (lockedRecipients?.subject || subject) && (
+            <div className="text-[11.5px] text-[var(--ink-3)] truncate" title={lockedRecipients?.subject || subject}>
+              {isForward ? "Subject: " : "Thread: "}
+              <span className="text-[var(--ink-2)] font-medium">{lockedRecipients?.subject || subject}</span>
             </div>
           )}
 

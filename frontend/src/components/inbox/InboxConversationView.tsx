@@ -5,40 +5,34 @@ import React, { useState, useEffect, useRef } from "react";
 import {
   ArrowLeft,
   Check,
-  CheckCheck,
   Clock,
   ExternalLink,
-  List,
   MoreHorizontal,
-  ChevronDown,
   ChevronRight,
   Ticket,
-  Reply,
-  ReplyAll,
   FileText,
   AlertTriangle,
   Link2,
   Mail,
   RotateCcw,
 } from "lucide-react";
+import { AstraIcon } from "@/components/ui/AstraBrand";
 import { InboxThread, ThreadMessage } from "@/types/inbox";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { UrgentLabel } from "@/components/ui/UrgentLabel";
 import { formatCategoryLabel } from "@/components/ui/ThreadRow";
 import { AiInsight } from "@/components/inbox/AiInsight";
-import { MessageRecipients } from "@/components/inbox/MessageRecipients";
+import { buildAstraBriefingData } from "@/lib/astraBriefing";
 import { Composer } from "@/components/inbox/Composer";
+import { ThreadMessageCard } from "@/components/inbox/ThreadMessageCard";
 import { isUrgent } from "@/lib/selectors";
-import { format } from "date-fns";
 import { useLanguage } from "@/context/LanguageContext";
 import { cn } from "@/lib/utils";
 import { formatClock, localDayNumber, localParts } from "@/lib/clock";
 import { EditTicketModal } from "@/components/maintenance/EditTicketModal";
-import { TranslationToggle } from "@/components/inbox/TranslationToggle";
 import { MaintenanceTicket, updateMaintenanceTicket, linkThreadTenant } from "@/lib/api";
 import { BACKEND_BASE_URL } from "@/lib/backend";
-import { ExpandableMessageBody } from "@/components/inbox/ExpandableMessageBody";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -72,11 +66,6 @@ interface InboxConversationViewProps {
   onSnooze?: (threadId: string) => void;
   onMarkUnread?: (threadId: string) => void;
   onTenantLinked?: (threadId: string, tenantName: string) => void;
-  showThreadsButton?: boolean;
-  showBackOnDesktop?: boolean;
-  threadCount?: number;
-  isThreadsDrawerOpen?: boolean;
-  onToggleThreadsDrawer?: () => void;
   className?: string;
 }
 
@@ -94,11 +83,6 @@ export function InboxConversationView({
   onSnooze,
   onMarkUnread,
   onTenantLinked,
-  showThreadsButton = false,
-  showBackOnDesktop = false,
-  threadCount = 0,
-  isThreadsDrawerOpen = false,
-  onToggleThreadsDrawer,
   className,
 }: InboxConversationViewProps) {
   const { t } = useLanguage();
@@ -117,7 +101,11 @@ export function InboxConversationView({
     replyAll?: boolean;
     replyAllCc?: string[];
   } | null>(null);
+  const [forwardTarget, setForwardTarget] = useState<{ nonce: number; message: ThreadMessage } | null>(null);
+  const forwardNonceRef = useRef(0);
+  const timelineScrollRef = useRef<HTMLDivElement>(null);
   const timelineEndRef = useRef<HTMLDivElement>(null);
+  const prevMsgCountRef = useRef<number>(0);
   useEffect(() => {
     shownThreadRef.current = thread?.id ?? "";
   }, [thread?.id]);
@@ -195,11 +183,16 @@ export function InboxConversationView({
 
     if (prevThreadIdRef.current !== thread.id) {
       prevThreadIdRef.current = thread.id;
+      prevMsgCountRef.current = msgs.length;
       setIsSent(false);
       const lastMsgId = msgs[msgs.length - 1]?.id;
       setExpandedMsgIds(lastMsgId ? new Set([lastMsgId]) : new Set());
       setLinkSuccessName(null);
       setReplyingTo(null);
+      setForwardTarget(null);
+      if (timelineScrollRef.current) {
+        timelineScrollRef.current.scrollTop = 0;
+      }
     }
 
     const preferredDrafts =
@@ -217,9 +210,12 @@ export function InboxConversationView({
     setStagedDraftText(initialDraft || draft);
   }, [thread?.id, thread?.status, thread?.messages?.length, thread?.draftProposal, initialDraft]);
 
-  // Scroll only the message pane container (never outer window/body)
+  // Scroll only when a new message or outgoing reply is added to the active thread
   useEffect(() => {
-    const container = timelineEndRef.current?.parentElement;
+    const grew = localMessages.length > prevMsgCountRef.current;
+    prevMsgCountRef.current = localMessages.length;
+    if (!grew && !isSent) return;
+    const container = timelineScrollRef.current;
     if (container) {
       container.scrollTo({ top: container.scrollHeight, behavior: "smooth" });
     }
@@ -246,7 +242,8 @@ export function InboxConversationView({
     return (
       <div className={cn("h-full flex flex-col bg-[var(--pane)] overflow-hidden", className)}>
         {/* Loading Header */}
-        <div className="h-14 px-3 sm:px-4 border-b border-[var(--line)] flex items-center justify-between gap-3 shrink-0">
+        <div className="h-14 px-4 sm:px-6 border-b border-[var(--line)] flex items-center shrink-0">
+          <div className="w-full max-w-[760px] mx-auto flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             {onBack && (
               <button
@@ -268,10 +265,13 @@ export function InboxConversationView({
             <div className="h-7 w-16 bg-[var(--selected)]/50 rounded-md animate-pulse hidden sm:block" />
             <div className="h-7 w-7 bg-[var(--selected)]/50 rounded-md animate-pulse" />
           </div>
+          </div>
         </div>
 
         {/* Loading Message Area */}
-        <div className="flex-1 p-4 sm:p-6 space-y-5 overflow-hidden">
+        <div className="flex-1 p-4 sm:p-6 overflow-hidden">
+          <div className="w-full max-w-[760px] mx-auto space-y-5">
+          <div className="h-24 w-full rounded-xl bg-[#F3F7FC] border border-[#DCE6F2] animate-pulse" />
           <div className="flex items-start gap-3 max-w-xl">
             <div className="w-8 h-8 rounded-full bg-[var(--selected)]/60 animate-pulse shrink-0" />
             <div className="flex-1 space-y-2">
@@ -283,11 +283,12 @@ export function InboxConversationView({
               </div>
             </div>
           </div>
+          </div>
         </div>
 
         {/* Loading Bottom Composer placeholder */}
-        <div className="p-3 sm:p-4 border-t border-[var(--line)] shrink-0">
-          <div className="h-10 w-full rounded-xl border border-[var(--line)] bg-[var(--bg)]/40 animate-pulse flex items-center px-4">
+        <div className="p-4 sm:px-6 border-t border-[var(--line)] shrink-0">
+          <div className="w-full max-w-[760px] mx-auto h-10 rounded-xl border border-[var(--line)] bg-[var(--bg)]/40 animate-pulse flex items-center px-4">
             <span className="text-[12px] text-[var(--ink-3)] font-medium">Loading conversation...</span>
           </div>
         </div>
@@ -382,6 +383,8 @@ export function InboxConversationView({
       if (isDraftSave) return "draft_saved";
       // Another thread is open now: its timeline must not get this bubble; the reload shows it on its own thread.
       if (shownThreadRef.current !== sendingThread) return true;
+      const isForwardSend = Boolean(recipients?.forward);
+      if (isForwardSend) return true;
       setLocalMessages((prev) => [...prev, newOutgoingMsg]);
       setIsSent(true);
       setReplyingTo(null);
@@ -442,6 +445,7 @@ export function InboxConversationView({
               className="rounded-xl overflow-hidden border border-[var(--line)] bg-[var(--pane)] shadow-2xs"
             >
               {isImage ? (
+                <>
                 <a
                   href={att.driveUrl || fileUrl}
                   target="_blank"
@@ -469,6 +473,15 @@ export function InboxConversationView({
                     <span className="text-[11px] text-[var(--ink-3)] font-mono">{att.size}</span>
                   </div>
                 </a>
+                {att.photoRead && (
+                  <div className="px-3 py-1.5 border-t border-[var(--line)]/70 bg-[var(--bg)]/50 flex items-start gap-1.5 text-[12px] text-[var(--ink-2)]">
+                    <AstraIcon className="w-3.5 h-3.5 text-[var(--ink-3)] shrink-0 mt-0.5" />
+                    <span className="leading-snug">
+                      <span className="font-medium text-[var(--ink)]">Photo read:</span> {att.photoRead}
+                    </span>
+                  </div>
+                )}
+              </>
               ) : (
                 <a
                   href={att.driveUrl || fileUrl}
@@ -626,42 +639,10 @@ export function InboxConversationView({
         </div>
       </div>
 
-      {/* Desktop Header (>= 640px) — slim 2-line header without duplicate contact/ticket pills */}
-      <div className="hidden sm:flex min-h-12 px-4 lg:px-5 py-2 border-b border-[var(--line)] bg-[var(--pane)] items-center justify-between gap-3 shrink-0 z-10">
+      {/* Desktop Header (>= 640px) — centered reading column matching timeline & composer */}
+      <div className="hidden sm:flex px-4 sm:px-6 py-2.5 border-b border-[var(--line)] bg-[var(--pane)] items-center shrink-0 z-10">
+        <div className="w-full max-w-[760px] mx-auto flex items-center justify-between gap-3 min-w-0">
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          {showBackOnDesktop && onBack && (
-            <>
-              <button
-                type="button"
-                onClick={onBack}
-                className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-ctl)] border border-[var(--line)] bg-[var(--bg)] hover:bg-[var(--selected)] text-[var(--ink)] text-[12px] font-medium transition-colors cursor-pointer shrink-0"
-                title="Back to all conversations"
-              >
-                <ArrowLeft className="w-3.5 h-3.5 text-[var(--ink-2)]" />
-                <span>{t("All conversations", "Alle gesprekken")}</span>
-              </button>
-              <span className="hidden lg:inline-block h-5 w-px bg-[var(--line)] shrink-0" />
-            </>
-          )}
-          {showThreadsButton && onToggleThreadsDrawer && (
-            <>
-              <button
-                type="button"
-                onClick={onToggleThreadsDrawer}
-                className={cn(
-                  "hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-[var(--radius-ctl)] border text-[12px] font-semibold transition-colors cursor-pointer shrink-0",
-                  isThreadsDrawerOpen
-                    ? "bg-[var(--ink)] text-[var(--pane)] border-[var(--ink)]"
-                    : "bg-[var(--bg)] hover:bg-[var(--selected)] text-[var(--ink)] border-[var(--line)]"
-                )}
-                title={isThreadsDrawerOpen ? "Hide threads list" : "Switch conversation thread"}
-              >
-                <List className="w-3.5 h-3.5" />
-                <span>Threads ({threadCount})</span>
-              </button>
-              <span className="hidden lg:inline-block h-5 w-px bg-[var(--line)] shrink-0" />
-            </>
-          )}
           <Avatar name={thread.senderName} channel={thread.channel} size="sm" className="shrink-0" />
 
           <div className="min-w-0 flex-1">
@@ -821,10 +802,12 @@ export function InboxConversationView({
             )}
           </div>
         </div>
+        </div>
       </div>
 
-      {/* 2. Timeline (The only scrolling part, Section 5.2 & 6.2) */}
-      <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-3 sm:py-4 space-y-3 sm:space-y-4">
+      {/* 2. Timeline (Centered reading column inside full-width scrollable pane) */}
+      <div ref={timelineScrollRef} className="flex-1 overflow-y-auto px-3 sm:px-6 py-3 sm:py-5">
+        <div className="w-full max-w-[760px] mx-auto space-y-3 sm:space-y-4">
         {/* Unregistered Sender Warning Banner */}
         {thread.isUnregisteredSender && thread.matchedTenant && !linkSuccessName && (
           <div className="mb-3 p-3 rounded-[var(--radius-ctl)] bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 shadow-2xs">
@@ -857,6 +840,10 @@ export function InboxConversationView({
             <span>Successfully linked <span className="font-mono">{thread.senderContact}</span> as a secondary contact to <strong>{linkSuccessName}</strong>.</span>
           </div>
         )}
+
+        {/* Top-of-Email Structured Astra Briefing Card */}
+        <AiInsight data={buildAstraBriefingData(thread)} />
+
         {/* Gmail-style Expand/Collapse All strip for multi-message threads */}
         {localMessages.length > 1 && (
           <div className="flex items-center justify-between gap-2 pb-1">
@@ -955,249 +942,34 @@ export function InboxConversationView({
                 </div>
               )}
 
-              {localMessages.length > 1 && index < localMessages.length - 1 && (
-                <button
-                  type="button"
-                  onClick={() => toggleMsgExpanded(msg.id)}
-                  className="text-[11px] text-[var(--ink-3)] hover:text-[var(--ink)] inline-flex items-center gap-1 cursor-pointer mb-0.5"
-                >
-                  <ChevronDown className="w-3 h-3" />
-                  <span>Collapse {isOwner ? "your reply" : (msg.senderName || "message")} · {displayTime}</span>
-                </button>
-              )}
-
-              {msg.channel === "gmail" ? (
-                <article className="border-b border-[var(--line)] pb-4 pt-1 min-w-0">
-                  <div className="py-2 space-y-1">
-                    <div className="flex items-start justify-between gap-2 min-w-0">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <Avatar
-                          name={isOwner ? "Harjot Singh" : (msg.senderName || thread.senderName)}
-                          channel={msg.channel}
-                          size="sm"
-                          className="shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap text-[12.5px]">
-                            <bdi className="font-semibold text-[var(--ink)] truncate">
-                              {isOwner ? "Harjot Singh" : msg.senderName}
-                            </bdi>
-                            {msg.senderContact && msg.senderContact !== msg.senderName && (
-                              <bdi className="text-[11.5px] text-[var(--ink-3)] font-mono break-all">
-                                &lt;{msg.senderContact}&gt;
-                              </bdi>
-                            )}
-                            {isOwner && (
-                              <span className="inline-flex items-center px-1.5 py-0.2 rounded border border-emerald-200 bg-emerald-50 text-[10px] font-semibold text-emerald-700">
-                                Sent
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2.5 shrink-0 text-[11px] font-mono text-[var(--ink-3)] pt-0.5">
-                        <span>{currentDayLabel} · {displayTime}</span>
-                        {!isOwner && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setReplyingTo({
-                                id: msg.id,
-                                text: msg.body?.replace(/^["']|["']$/g, "").slice(0, 80) || "",
-                                sender: msg.senderName || thread.senderName || "Sender",
-                              });
-                            }}
-                            className="inline-flex items-center gap-1 font-sans font-medium text-[var(--ink-3)] hover:text-[var(--accent-ink)] transition-colors cursor-pointer"
-                            title="Reply to this email"
-                          >
-                            <Reply className="w-3.5 h-3.5" />
-                            <span>Reply</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="pl-9">
-                      <MessageRecipients
-                        from={
-                          msg.senderContact && msg.senderContact !== msg.senderName
-                            ? `${isOwner ? "Harjot Singh" : msg.senderName} <${msg.senderContact}>`
-                            : isOwner ? "Harjot Singh" : msg.senderName
-                        }
-                        to={msg.to}
-                        cc={msg.cc}
-                        date={`${currentDayLabel} · ${displayTime}`}
-                        subject={
-                          msg.subject && (index === 0 || (prevMsg?.subject && msg.subject !== prevMsg.subject))
-                            ? msg.subject
-                            : undefined
-                        }
-                      />
-                    </div>
-                  </div>
-
-                  <div className="pt-2 space-y-2.5 min-w-0">
-                    {msg.replyTo && (
-                      <div className="pl-2.5 py-1 border-l-2 border-[var(--accent)] bg-[var(--selected)]/70 rounded-r text-xs">
-                        <span className="font-semibold text-[11px] text-[var(--accent-ink)] block truncate">
-                          Replying to {msg.replyTo.sender}
-                        </span>
-                        <p className="text-[11.5px] text-[var(--ink-2)] line-clamp-2 italic truncate">
-                          &ldquo;{msg.replyTo.text}&rdquo;
-                        </p>
-                      </div>
-                    )}
-                    <ExpandableMessageBody body={msg.body} bodyHtml={msg.bodyHtml} isOwner={false} />
-                    {renderAttachments(msg.attachments)}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <div className="flex items-center gap-3 text-[11px] text-[var(--ink-3)]">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setReplyingTo({
-                              id: msg.id,
-                              text: msg.body?.replace(/^["']|["']$/g, "").slice(0, 80) || "",
-                              sender: msg.senderName || thread.senderName || "Sender",
-                              replyAll: false,
-                              replyAllCc: msg.replyAllCc,
-                            })
-                          }
-                          className="inline-flex items-center gap-1 hover:text-[var(--ink)] transition-colors cursor-pointer"
-                          title="Reply to sender"
-                        >
-                          <Reply className="w-3 h-3" />
-                          <span>Reply</span>
-                        </button>
-                        {msg.replyAllCc && msg.replyAllCc.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setReplyingTo({
-                                id: msg.id,
-                                text: msg.body?.replace(/^["']|["']$/g, "").slice(0, 80) || "",
-                                sender: msg.senderName || thread.senderName || "Sender",
-                                replyAll: true,
-                                replyAllCc: msg.replyAllCc,
-                              })
-                            }
-                            className="inline-flex items-center gap-1 hover:text-[var(--ink)] transition-colors cursor-pointer"
-                            title={`Reply All (Cc: ${msg.replyAllCc.join(", ")})`}
-                          >
-                            <ReplyAll className="w-3 h-3" />
-                            <span>Reply All ({msg.replyAllCc.length})</span>
-                          </button>
-                        )}
-                      </div>
-                      <TranslationToggle text={msg.body} language={msg.language} cachedEnglish={msg.bodyEnglish} cachedDutch={msg.bodyDutch} />
-                    </div>
-                  </div>
-                </article>
-              ) : isOwner ? (
-                // Outgoing WhatsApp bubble (right, vibrant blue on mobile per mockup, crisp white with border on desktop)
-                <div className="flex flex-col items-end space-y-1 min-w-0">
-                  <div className="bg-[#1a73e8] sm:bg-[var(--pane)] sm:border sm:border-[var(--line)] text-white sm:text-[var(--ink)] rounded-2xl rounded-tr-xs px-3.5 sm:px-4 py-2.5 max-w-[85%] sm:max-w-[75%] min-w-0 overflow-hidden shadow-2xs">
-                    {msg.replyTo && (
-                      <div className="mb-2 pl-2.5 py-1 border-l-2 border-white/60 sm:border-[var(--accent)] bg-white/15 sm:bg-[var(--selected)]/70 rounded-r text-xs text-left">
-                        <span className="font-semibold text-[11px] text-white sm:text-[var(--accent-ink)] block truncate">
-                          Replying to {msg.replyTo.sender}
-                        </span>
-                        <p className="text-[11.5px] text-white/90 sm:text-[var(--ink-2)] line-clamp-2 italic truncate">
-                          "{msg.replyTo.text}"
-                        </p>
-                      </div>
-                    )}
-                    <ExpandableMessageBody body={msg.body} bodyHtml={msg.bodyHtml} isOwner={true} />
-                    {renderAttachments(msg.attachments)}
-                    <div className="flex items-center justify-end gap-1 mt-1 text-[11px] font-mono text-white/80 sm:text-[var(--ink-3)]">
-                      <span>{displayTime}</span>
-                      <CheckCheck className="w-3.5 h-3.5 text-sky-200 sm:text-[var(--ink-3)]" />
-                    </div>
-                  </div>
-
-                  <TranslationToggle text={msg.body} language={msg.language} cachedEnglish={msg.bodyEnglish} cachedDutch={msg.bodyDutch} align="right" />
-                </div>
-              ) : (
-                // Incoming WhatsApp bubble (left, --selected fill, no border)
-                <div className="flex flex-col items-start space-y-1 group min-w-0">
-                  {/* The name is sender-chosen: it truncates on its own line box and never pushes the address away. */}
-                  <div className="flex flex-wrap items-baseline gap-x-1.5 px-1 max-w-[85%] sm:max-w-[75%] text-[11px] text-[var(--ink-3)]">
-                    <bdi className="min-w-0 max-w-full truncate font-semibold text-[var(--ink-2)]">{msg.senderName}</bdi>
-                    {msg.senderContact && msg.senderContact !== msg.senderName && (
-                      <bdi className="max-w-full break-all">&lt;{msg.senderContact}&gt;</bdi>
-                    )}
-                  </div>
-                  <div
-                    className={cn(
-                      "relative bg-[var(--selected)] text-[var(--ink)] rounded-2xl rounded-tl-xs px-4 py-2.5 min-w-0 overflow-hidden",
-                      msg.bodyHtml ? "w-full max-w-[92%] sm:max-w-[85%]" : "max-w-[85%] sm:max-w-[75%]"
-                    )}
-                  >
-                    <ExpandableMessageBody body={msg.body} bodyHtml={msg.bodyHtml} isOwner={false} />
-                    {renderAttachments(msg.attachments)}
-                    <div className="flex items-center justify-between gap-3 text-[11px] font-mono text-[var(--ink-3)] mt-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setReplyingTo({
-                            id: msg.id,
-                            text: msg.body?.replace(/^["']|["']$/g, "").slice(0, 80) || "",
-                            sender: msg.senderName || thread.senderName || "Tenant",
-                          });
-                        }}
-                        className="inline-flex items-center gap-1 text-[var(--ink-3)] hover:text-[var(--accent-ink)] transition-colors cursor-pointer"
-                        title="Quote and reply to this message"
-                      >
-                        <Reply className="w-3 h-3" />
-                        <span>Reply</span>
-                      </button>
-                      <span>{displayTime}</span>
-                    </div>
-                  </div>
-
-                  <TranslationToggle text={msg.body} language={msg.language} cachedEnglish={msg.bodyEnglish} cachedDutch={msg.bodyDutch} />
-                </div>
-              )}
+              <ThreadMessageCard
+                msg={msg}
+                prevMsg={prevMsg}
+                index={index}
+                threadSenderName={thread.senderName}
+                currentDayLabel={currentDayLabel}
+                displayTime={displayTime}
+                canCollapse={localMessages.length > 1 && index < localMessages.length - 1}
+                onCollapse={() => toggleMsgExpanded(msg.id)}
+                renderAttachments={renderAttachments}
+                onReply={setReplyingTo}
+                onForward={(m) => {
+                  forwardNonceRef.current += 1;
+                  setForwardTarget({ nonce: forwardNonceRef.current, message: m });
+                }}
+              />
             </React.Fragment>
           );
         })}
 
-        {/* AiInsight Block (Section 5.2: single block after last incoming message) */}
-        <div className="pt-2">
-          <AiInsight
-            data={
-              thread.aiUnderstanding
-                ? {
-                  urgency: thread.urgency,
-                  contractorName: thread.aiUnderstanding.suggestedContractor || undefined,
-                  facts: thread.aiUnderstanding.customFacts
-                    ?.filter((f) => f.label !== "Ticket" || !f.value?.startsWith("#"))
-                    ?.map((f) => ({
-                      label: f.label,
-                      value: f.value,
-                      isAlert: f.isAlert,
-                    })),
-                }
-                : {
-                  urgency: thread.urgency,
-                  facts: [
-                    { label: "Category", value: thread.category.toUpperCase() },
-                    { label: "Priority", value: (thread.urgency || "normal").toUpperCase(), isAlert: thread.urgency === "emergency" || thread.urgency === "high" },
-                    ...(thread.unitLabel ? [{ label: "Unit", value: thread.unitLabel }] : []),
-                    { label: "Tenant", value: thread.senderName },
-                    { label: "Channel", value: thread.channel.toUpperCase() },
-                  ],
-                }
-            }
-          />
-        </div>
-
         <div ref={timelineEndRef} />
+        </div>
       </div>
 
       {/* 3. Sticky Composer (Section 5.2 & 6.2) */}
       {sendingThreadId === thread.id && (
-        <div role="status" className="shrink-0 border-t border-[var(--line)] px-4 py-1.5 text-[12px] text-[var(--ink-3)]">
-          Sending…
+        <div role="status" className="shrink-0 border-t border-[var(--line)] px-4 sm:px-6 py-1.5 text-[12px] text-[var(--ink-3)]">
+          <div className="w-full max-w-[760px] mx-auto">Sending…</div>
         </div>
       )}
       <Composer
@@ -1241,6 +1013,13 @@ export function InboxConversationView({
         }
         initialReplyAll={Boolean(replyingTo?.replyAll)}
         isReply={Boolean(replyingTo || (thread.messages && thread.messages.length > 0))}
+        defaultForwardMessage={
+          [...localMessages].reverse().find((m) => m.channel === "gmail") ??
+          localMessages[localMessages.length - 1] ??
+          null
+        }
+        forwardTarget={forwardTarget}
+        onClearForwardTarget={() => setForwardTarget(null)}
         replyingTo={replyingTo}
         onClearReplyingTo={() => setReplyingTo(null)}
         onAcceptAndSend={(text, channel, replyId, attachmentIds, sendMode, recipients) =>

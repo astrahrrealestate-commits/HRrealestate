@@ -1,6 +1,6 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { commitEnhancedDraft, enhanceThreadDraft, undoEnhancedDraft } from "@/lib/api";
-import type { DraftOption } from "@/types/dashboard";
+import type { DraftCheck, DraftOption } from "@/types/dashboard";
 import { getDraftKey } from "./composerUtils";
 
 export interface EnhanceSession {
@@ -88,6 +88,7 @@ export function createEnhanceActions(ctx: EnhanceContext) {
     variants: string[],
     draftVersion: number | null | undefined,
     commitmentsByVariant: string[][] | undefined,
+    checksByVariant: DraftCheck[][] | undefined,
     fallbackCommitments: string[] | undefined,
     fallbackDraft: DraftOption | undefined
   ): DraftOption[] =>
@@ -101,6 +102,7 @@ export function createEnhanceActions(ctx: EnhanceContext) {
       recipientType: fallbackDraft?.recipientType ?? "tenant",
       recipientName: fallbackDraft?.recipientName ?? "",
       commitments: commitmentsByVariant?.[idx] ?? fallbackCommitments,
+      checks: checksByVariant?.[idx] ?? fallbackDraft?.checks,
     }));
 
   const restorePreviousDraftState = (session: EnhanceSession) => {
@@ -168,6 +170,7 @@ export function createEnhanceActions(ctx: EnhanceContext) {
       nextVariants,
       res.draftVersion,
       res.commitmentsByVariant,
+      res.checksByVariant,
       res.commitments,
       drafts[0]
     );
@@ -221,6 +224,7 @@ export function createEnhanceActions(ctx: EnhanceContext) {
       nextVariants,
       res.draftVersion,
       res.commitmentsByVariant,
+      res.checksByVariant,
       res.commitments,
       drafts[0]
     );

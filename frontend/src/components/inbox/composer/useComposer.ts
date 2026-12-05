@@ -2,9 +2,11 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import type { SendRecipients } from "@/lib/emailRecipients";
+import { formatForwardedBlock, forwardSubject } from "@/lib/recipientFields";
 import type { DraftOption } from "@/types/dashboard";
+import type { ThreadMessage } from "@/types/inbox";
 import { forgetComposerDraft, readComposerDraft, saveComposerDraft } from "@/lib/composerDrafts";
-import { translateText } from "@/lib/api";
+import { translateText, type UploadedThreadAttachment } from "@/lib/api";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { useLanguage } from "@/context/LanguageContext";
 import {
@@ -20,7 +22,7 @@ import { useComposerAttachments } from "./useComposerAttachments";
 import { REPLY_SHORTCUT_EVENT } from "@/lib/inboxSearch";
 import { useMobileEnglish } from "./useMobileEnglish";
 import { useRecipients } from "./useRecipients";
-import type { ComposerProps } from "./types";
+import type { ComposeMode, ComposerProps } from "./types";
 
 interface PendingConfirm {
   mode: "accept" | "manual";
@@ -46,6 +48,9 @@ export function useComposer({
   replyAllCc = [],
   initialReplyAll = false,
   isReply = true,
+  defaultForwardMessage = null,
+  forwardTarget = null,
+  onClearForwardTarget,
   replyingTo = null,
   onClearReplyingTo,
   onAcceptAndSend,
@@ -95,12 +100,17 @@ export function useComposer({
   const typedByThread = useRef<Record<string, string>>({});
   const selectedDraftByThread = useRef<Record<string, string>>({});
   const desktopCollapsedByThread = useRef<Record<string, boolean>>({});
+  const savedReplyBeforeForward = useRef<Record<string, { text: string; attachments: UploadedThreadAttachment[] }>>({});
   const key = threadKey ?? "";
   const threadKeyRef = useRef(key);
   const isEditingFullRef = useRef(isEditingFull);
   const attach = useComposerAttachments(caseId, key);
   const { setAttachments, setAttachError, attachments } = attach;
   const recipients = useRecipients({ threadKey: key, recipientEmail, replyAllCc, initialReplyAll });
+  const [composeMode, setComposeMode] = useState<ComposeMode>(() => (initialReplyAll ? "reply_all" : "reply"));
+  const [previewLangOverride, setPreviewLangOverride] = useState<{ key: string; lang: "nl" | "en" } | null>(null);
+  const [previewTranslations, setPreviewTranslations] = useState<Record<string, string | null>>({});
+  const [previewLoadingKey, setPreviewLoadingKey] = useState<string | null>(null);
 
   useEffect(() => {
     threadKeyRef.current = key;
@@ -188,10 +198,14 @@ export function useComposer({
     setIsTranslating(false);
   };
   const selectDraft = (d: DraftOption, idx: number) => {
+    if (composeMode === "forward") {
+      switchComposeMode("reply");
+    }
     const draftKey = getDraftKey(d, idx);
     selectedDraftByThread.current[key] = draftKey;
     setSelectedDraftId(draftKey);
     editContent(d.text ?? "");
+    setPreviewLangOverride(null);
     setIsSent(false);
     for (const ref of [collapsedTextareaRef, mobileExpandedTextareaRef, desktopTextareaRef]) {
       if (ref.current) ref.current.scrollTop = 0;
@@ -205,7 +219,62 @@ export function useComposer({
   };
   const mobileEn = useMobileEnglish(content, drafts);
   const { setIsMobileEnOpen } = mobileEn;
+
+  const toForwardAttachments = (msg: ThreadMessage | null | undefined): UploadedThreadAttachment[] =>
+    (msg?.attachments ?? [])
+      .filter((att) => Boolean(att.id))
+      .map((att) => ({
+        ok: true,
+        attachmentId: att.id as string,
+        filename: att.name || "Attachment",
+        mimeType: att.mimeType || att.type || "application/octet-stream",
+        sizeBytes: 0,
+        gmailAllowed: true,
+        whatsappAllowed: true,
+        driveQueued: Boolean(att.driveUrl),
+      }));
+
+  const switchComposeMode = (nextMode: ComposeMode, msgOverride?: ThreadMessage | null) => {
+    if (nextMode === "forward") {
+      const targetMsg = msgOverride ?? defaultForwardMessage;
+      if (composeMode !== "forward") {
+        savedReplyBeforeForward.current[key] = { text: content, attachments };
+      }
+      setComposeMode("forward");
+      setPreviewLangOverride(null);
+      recipients.enterForward(forwardSubject(targetMsg?.subject || subject));
+      setAttachments(toForwardAttachments(targetMsg));
+      setContent(targetMsg ? formatForwardedBlock(targetMsg) : "");
+      desktopCollapsedByThread.current[key] = false;
+      setIsDesktopExpanded(true);
+      setTimeout(() => {
+        const el = desktopTextareaRef.current;
+        if (el) {
+          el.scrollTop = 0;
+          el.setSelectionRange(0, 0);
+        }
+      }, 40);
+      return;
+    }
+
+    if (composeMode === "forward") {
+      const saved = savedReplyBeforeForward.current[key];
+      delete savedReplyBeforeForward.current[key];
+      setContent(saved?.text ?? (draftText || (hasDrafts ? firstDraftText || "" : "")));
+      setAttachments(saved?.attachments ?? []);
+      recipients.exitForward(nextMode === "reply_all");
+      onClearForwardTarget?.();
+    } else {
+      recipients.setReplyAll(nextMode === "reply_all");
+    }
+    setComposeMode(nextMode);
+  };
+
   const handleRejectClick = () => {
+    if (composeMode === "forward") {
+      switchComposeMode("reply");
+      return;
+    }
     if (canSend && !canSend()) return;
     enhanceAbortRef.current?.abort();
     enhanceEpochRef.current += 1;
@@ -238,6 +307,8 @@ export function useComposer({
     setEnhanceError(null);
     setEnhanceSources([]);
     setLastEnhance(null);
+    setComposeMode(initialReplyAll ? "reply_all" : "reply");
+    setPreviewLangOverride(null);
     const typed = typedByThread.current[key] ?? readComposerDraft(key);
     const rememberedDraft = selectedDraftByThread.current[key];
     if (!initialSent && hasDrafts) {
@@ -268,11 +339,23 @@ export function useComposer({
 
   useEffect(() => {
     if (replyingTo) {
+      if (composeMode === "forward") {
+        switchComposeMode(initialReplyAll ? "reply_all" : "reply");
+      } else {
+        setComposeMode(initialReplyAll ? "reply_all" : "reply");
+      }
       desktopCollapsedByThread.current[key] = false;
       setIsDesktopExpanded(true);
       desktopTextareaRef.current?.focus();
     }
-  }, [replyingTo, key]);
+  }, [replyingTo, initialReplyAll, key]);
+
+  const seenForwardNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!forwardTarget || seenForwardNonceRef.current === forwardTarget.nonce) return;
+    seenForwardNonceRef.current = forwardTarget.nonce;
+    switchComposeMode("forward", forwardTarget.message);
+  }, [forwardTarget]);
 
   // Handle sent state countdown
   useEffect(() => {
@@ -298,6 +381,10 @@ export function useComposer({
   };
 
   const handleAccept = () => {
+    if (composeMode === "forward") {
+      handleSendNormal();
+      return;
+    }
     if (!content.trim()) return;
     if (canSend && !canSend()) return;
     if (!onAcceptAndSend) return;
@@ -389,11 +476,19 @@ export function useComposer({
       setIsSent(true);
       setUndoSeconds(30);
     } else if (mode === "manual" && onSendManualReply) {
+      const wasForward = Boolean(pendingConfirm.recipients?.forward);
       const result = await onSendManualReply(text, targetChannel, replyId, attachmentIds, sendMode, recipients);
       if (isDraftSave || result === "draft_saved") return;
       if (result === false || result === "unconfirmed") {
-        typedByThread.current[key] = text;
-        saveComposerDraft(key, text);
+        if (!wasForward) {
+          typedByThread.current[key] = text;
+          saveComposerDraft(key, text);
+        }
+        return;
+      }
+      if (wasForward) {
+        if (threadKeyRef.current !== key) return;
+        switchComposeMode("reply");
         return;
       }
       forgetTyped();
@@ -410,11 +505,54 @@ export function useComposer({
     }
   };
 
-  // State 1: AI draft available or matching draft text (only if not already sent)
-  const hasDraft = !isSent && (Boolean(draftText) || Boolean(content.trim() && effectiveDrafts.length > 0));
+  // State 1: AI draft available or matching draft text (only if not already sent or forwarding)
+  const hasDraft =
+    !isSent &&
+    composeMode !== "forward" &&
+    (Boolean(draftText) || Boolean(content.trim() && effectiveDrafts.length > 0));
   const isMobileDraftsOpen = hasDraft && expandedDraftThreadKey === key;
   const activeDraft = effectiveDrafts.find((d, idx) => getDraftKey(d, idx) === selectedDraftId) ?? effectiveDrafts[0];
+  const draftSourceLang: "nl" | "en" =
+    activeDraft?.language === "en" || activeDraft?.language === "nl"
+      ? activeDraft.language
+      : isDutchThread
+        ? "nl"
+        : "en";
+  const previewLang: "nl" | "en" =
+    previewLangOverride && previewLangOverride.key === `${key}|${selectedDraftId}`
+      ? previewLangOverride.lang
+      : draftSourceLang;
+  const isPreviewingTranslation = composeMode !== "forward" && previewLang !== draftSourceLang;
+  const previewCacheKey = `${previewLang}|${content}`;
+  const matchesActiveDraft = Boolean(activeDraft && (activeDraft.text ?? "").trim() === content.trim());
+  const cachedDraftMeaning =
+    previewLang === "en" && matchesActiveDraft
+      ? activeDraft?.englishMeaning
+      : previewLang === "nl" && matchesActiveDraft
+        ? activeDraft?.dutchMeaning
+        : undefined;
+  const previewTranslationText = cachedDraftMeaning ?? previewTranslations[previewCacheKey] ?? null;
+  const previewTranslationLoading = previewLoadingKey === previewCacheKey;
+  const previewTranslationFailed =
+    !previewTranslationLoading && !previewTranslationText && previewCacheKey in previewTranslations;
+
+  const handleSelectPreviewLang = async (target: "nl" | "en") => {
+    setPreviewLangOverride({ key: `${key}|${selectedDraftId}`, lang: target });
+    if (target === draftSourceLang) return;
+    const reqCacheKey = `${target}|${content}`;
+    const hasCached =
+      (target === "en" && matchesActiveDraft && Boolean(activeDraft?.englishMeaning)) ||
+      (target === "nl" && matchesActiveDraft && Boolean(activeDraft?.dutchMeaning)) ||
+      Boolean(previewTranslations[reqCacheKey]);
+    if (hasCached || !content.trim()) return;
+    setPreviewLoadingKey(reqCacheKey);
+    const res = await translateText(content, target);
+    setPreviewTranslations((prev) => ({ ...prev, [reqCacheKey]: res?.text ?? null }));
+    setPreviewLoadingKey((curr) => (curr === reqCacheKey ? null : curr));
+  };
+
   const activeCommitments = hasDraft ? (activeDraft?.commitments ?? []) : [];
+  const activeChecks = hasDraft ? (activeDraft?.checks ?? []) : [];
   const currentSources = React.useMemo(() => {
     if (enhanceSources && enhanceSources.length > 0) {
       return enhanceSources;
@@ -571,10 +709,22 @@ export function useComposer({
     handleSendNormal,
     handleConfirmSend,
     hasDraft,
+    hasPendingAiDraft: !isSent && (Boolean(draftText) || effectiveDrafts.length > 0),
     isMobileDraftsOpen,
     activeDraft,
     activeCommitments,
+    activeChecks,
     currentSources,
+    composeMode,
+    switchComposeMode,
+    canForward: activeChannel === "gmail" && Boolean(defaultForwardMessage || forwardTarget),
+    draftSourceLang,
+    previewLang,
+    isPreviewingTranslation,
+    previewTranslationText,
+    previewTranslationLoading,
+    previewTranslationFailed,
+    handleSelectPreviewLang,
     ...attach,
     ...mobileEn,
     ...enhance,

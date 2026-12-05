@@ -225,6 +225,7 @@ export async function getInboxThreads(
                 subject: m.subject,
                 to: Array.isArray(m.to) ? m.to : undefined,
                 cc: Array.isArray(m.cc) ? m.cc : undefined,
+                replyAllCc: Array.isArray(m.replyAllCc) ? m.replyAllCc : undefined,
                 replyTo: m.replyTo,
                 attachments: m.attachments || [],
               }))
@@ -426,6 +427,8 @@ export async function sendThreadReply(
         shown_to: recipients?.shownTo ?? null,
         cc: recipients?.cc ?? [],
         bcc: recipients?.bcc ?? [],
+        subject: recipients?.subject ?? null,
+        forward: Boolean(recipients?.forward),
       }),
       signal: AbortSignal.timeout(25000),
     });
@@ -2443,6 +2446,7 @@ export interface EnhanceDraftResult {
   commitments: string[];
   rawCommitments?: string[];
   commitmentsByVariant?: string[][];
+  checksByVariant?: import("@/types/dashboard").DraftCheck[][];
   approvalId?: string | null;
   draftVersion?: number | null;
   sourcesUsed?: string[];

@@ -1,10 +1,9 @@
 "use client";
 
 import React from "react";
-import { ChevronDown, MessageSquare, Mail, Maximize2, X, UserCheck } from "lucide-react";
-import { TranslationToggle } from "@/components/inbox/TranslationToggle";
-import { DraftCommitments } from "@/components/inbox/DraftCommitments";
-import { DraftSourcesToggle } from "@/components/inbox/DraftSourcesToggle";
+import { ChevronDown, Forward, Loader2, Maximize2, MessageSquare, Paperclip, X } from "lucide-react";
+import { AstraIcon } from "@/components/ui/AstraBrand";
+import { DraftChecksBanner } from "@/components/inbox/DraftChecksBanner";
 import { cn } from "@/lib/utils";
 import { renderEnhanceStatusBanner, renderEnhanceBar, renderAttachmentChips } from "./composerPanels";
 import { DesktopActionRow } from "./DesktopActionRow";
@@ -12,94 +11,162 @@ import { getDraftKey } from "./composerUtils";
 import { ComposerRecipientHeader } from "./RecipientHeader";
 import type { ComposerController } from "./useComposer";
 
-/** Desktop, expanded: channel and draft tabs, the reply box with translation and attachments, enhance, actions. */
+/** Desktop, expanded: unified bordered draft card matching the Astra draft specification. */
 export function DesktopReplyPanel({ c }: { c: ComposerController }) {
-  const { t, className, key, caseId, draftPersona, detectedLanguage, replyingTo, onClearReplyingTo, content, selectedDraftId, activeChannel, collapseDesktopReply, isEnhanceOpen, setIsPersonaModalOpen, desktopTextareaRef, handleFocusField, effectiveDrafts, editContent, selectDraft, handleAccept, handleOpenFullEdit, handleSendNormal, hasDraft, activeCommitments, currentSources, isDraggingFile, setIsDraggingFile, handleFilesSelected } = c;
+  const {
+    t,
+    className,
+    key,
+    caseId,
+    replyingTo,
+    onClearReplyingTo,
+    content,
+    selectedDraftId,
+    activeChannel,
+    collapseDesktopReply,
+    desktopTextareaRef,
+    handleFocusField,
+    effectiveDrafts,
+    editContent,
+    selectDraft,
+    handleAccept,
+    handleOpenFullEdit,
+    handleSendNormal,
+    hasDraft,
+    hasPendingAiDraft,
+    activeCommitments,
+    activeChecks,
+    currentSources,
+    isDraggingFile,
+    setIsDraggingFile,
+    handleFilesSelected,
+    fileInputRef,
+    isUploadingAttachment,
+    composeMode,
+    switchComposeMode,
+    draftSourceLang,
+    previewLang,
+    isPreviewingTranslation,
+    previewTranslationText,
+    previewTranslationLoading,
+    previewTranslationFailed,
+    handleSelectPreviewLang,
+  } = c;
+
+  const isGmail = activeChannel === "gmail";
+  const isForward = composeMode === "forward";
+
   return (
+    <div
+      className={cn(
+        "hidden sm:flex shrink-0 px-4 sm:px-6 pt-2 pb-[max(1.25rem,env(safe-area-inset-bottom))] bg-transparent flex-col select-none",
+        className
+      )}
+    >
+      <div className="w-full max-w-[760px] mx-auto">
         <div
+          onDragOver={(e) => {
+            if (!caseId && !key) return;
+            if (e.dataTransfer?.types?.includes("Files")) {
+              e.preventDefault();
+              setIsDraggingFile(true);
+            }
+          }}
+          onDragLeave={() => setIsDraggingFile(false)}
+          onDrop={(e) => {
+            setIsDraggingFile(false);
+            if (!caseId && !key) return;
+            if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+              e.preventDefault();
+              void handleFilesSelected(e.dataTransfer.files);
+            }
+          }}
           className={cn(
-            "hidden sm:flex shrink-0 px-4 pt-1.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] bg-transparent flex-col gap-2 select-none",
-            className
+            "rounded-2xl border bg-[var(--pane)] shadow-[0_8px_28px_rgba(10,27,47,0.08)] transition-all overflow-hidden flex flex-col",
+            isDraggingFile
+              ? "border-[#1a73e8] ring-2 ring-[#1a73e8]/30 bg-[#EFF6FF]/30"
+              : "border-[var(--line)]"
           )}
         >
-          {/* Clean Top Strip: Channel + Borderless Draft Tabs + Commitments + Persona + Ghost Controls */}
-          <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-[var(--ink-3)] px-1">
+          {/* Card Header: Astra draft + Draft 1/2 pills on left; NL/EN + Expand/Collapse on right */}
+          <div className="px-4 py-2.5 border-b border-[var(--line)]/80 flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2.5 flex-wrap min-w-0">
-              {/* Locked Channel Label (borderless) */}
-              <span className="inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-[var(--ink-2)] shrink-0">
-                {activeChannel === "gmail" ? (
-                  <>
-                    <Mail className="w-3.5 h-3.5 text-[var(--ink-3)]" />
-                    <span>Gmail</span>
-                  </>
-                ) : (
-                  <>
+              {isForward ? (
+                <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--ink)]">
+                  <Forward className="w-3.5 h-3.5 text-[var(--ink-2)]" />
+                  <span>Forward message</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--ink-2)] shrink-0">
+                  {isGmail ? (
+                    <AstraIcon className="w-3.5 h-3.5 text-[var(--ink-2)]" />
+                  ) : (
                     <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>WhatsApp</span>
-                  </>
-                )}
-              </span>
+                  )}
+                  <span>{hasDraft ? "Astra draft" : isGmail ? "Email reply" : "WhatsApp reply"}</span>
+                </span>
+              )}
 
-              {/* Clean Segmented AI Draft Tabs (no outer box) */}
-              {effectiveDrafts && effectiveDrafts.length > 0 && (
+              {!isForward && effectiveDrafts && effectiveDrafts.length > 0 && (
                 <div className="flex items-center gap-1">
                   {effectiveDrafts.map((d, idx) => {
                     const draftKey = getDraftKey(d, idx);
                     const isSelected = selectedDraftId === draftKey;
-                    const label = `Draft ${idx + 1}`;
                     return (
                       <button
                         key={`draft-${draftKey}`}
                         type="button"
                         onClick={() => selectDraft(d, idx)}
                         className={cn(
-                          "px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-colors cursor-pointer whitespace-nowrap",
+                          "px-2.5 py-1 rounded-lg text-[12px] transition-colors cursor-pointer whitespace-nowrap",
                           isSelected
-                            ? "bg-[var(--accent)]/12 text-[var(--accent-ink)] font-semibold"
-                            : "text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--selected)]/60"
+                            ? "border border-[var(--line)] bg-[var(--pane)] text-[var(--ink)] font-semibold shadow-2xs"
+                            : "text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--selected)]/50 font-medium"
                         )}
                         title={d.text}
                       >
-                        {label}
+                        {`Draft ${idx + 1}`}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {!isForward && (
+                <div
+                  role="group"
+                  aria-label="Draft language preview"
+                  className="inline-flex items-center rounded-lg border border-[var(--line)] p-0.5 bg-[var(--pane)]"
+                >
+                  {(["nl", "en"] as const).map((lang) => {
+                    const active = previewLang === lang;
+                    return (
+                      <button
+                        key={lang}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => void handleSelectPreviewLang(lang)}
+                        title={
+                          lang === draftSourceLang
+                            ? `Show editable ${lang.toUpperCase()} draft`
+                            : `Preview ${lang.toUpperCase()} translation`
+                        }
+                        className={cn(
+                          "px-2.5 py-0.5 rounded-md text-[11.5px] font-semibold transition-colors cursor-pointer uppercase",
+                          active
+                            ? "bg-[#0F172A] text-white"
+                            : "text-[var(--ink-2)] hover:text-[var(--ink)]"
+                        )}
+                      >
+                        {lang.toUpperCase()}
                       </button>
                     );
                   })}
                 </div>
               )}
 
-              {/* Click-to-open floating Commitments pill (opens upward) */}
-              <DraftCommitments commitments={activeCommitments} dropUp={true} align="left" />
-
-              {/* Single unified See sources button for latest drafted message (opens downward so both can be open without overlapping) */}
-              {hasDraft && (
-                <DraftSourcesToggle sources={currentSources} dropUp={false} align="left" />
-              )}
-            </div>
-
-            <div className="flex items-center gap-1 shrink-0">
-              {effectiveDrafts && effectiveDrafts.length > 0 && draftPersona && (
-                <button
-                  type="button"
-                  onClick={() => setIsPersonaModalOpen(true)}
-                  title={`Drafted using "${draftPersona.name}" (v${draftPersona.version}). Click to view or edit persona & knowledge base.`}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--selected)] px-2 py-1 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <UserCheck className="w-3 h-3 text-[var(--ink-2)] shrink-0" />
-                  <span>Acting as <strong className="font-semibold text-[var(--ink)]">{draftPersona.actingAs}</strong></span>
-                </button>
-              )}
-              {detectedLanguage && (
-                <span
-                  className="text-[10.5px] font-semibold text-[var(--ink-3)] px-1.5 py-0.5 rounded whitespace-nowrap"
-                  title={detectedLanguage}
-                >
-                  {detectedLanguage.toLowerCase().includes("nl") || detectedLanguage.toLowerCase().includes("dutch")
-                    ? "NL"
-                    : detectedLanguage.toLowerCase().includes("en")
-                      ? "EN"
-                      : detectedLanguage}
-                </span>
-              )}
               <button
                 type="button"
                 onClick={handleOpenFullEdit}
@@ -121,33 +188,17 @@ export function DesktopReplyPanel({ c }: { c: ComposerController }) {
             </div>
           </div>
 
-          {/* Floating Draft Writing + Translation Card (independently scrollable so nothing clips) */}
-          <div
-            onDragOver={(e) => {
-              if (!caseId && !key) return;
-              if (e.dataTransfer?.types?.includes("Files")) {
-                e.preventDefault();
-                setIsDraggingFile(true);
-              }
-            }}
-            onDragLeave={() => setIsDraggingFile(false)}
-            onDrop={(e) => {
-              setIsDraggingFile(false);
-              if (!caseId && !key) return;
-              if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-                e.preventDefault();
-                void handleFilesSelected(e.dataTransfer.files);
-              }
-            }}
-            className={cn(
-              "rounded-2xl border bg-[var(--pane)] shadow-[0_10px_30px_rgba(10,27,47,0.10)] focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/15 transition-all max-h-[38vh] min-h-[112px] overflow-y-auto",
-              isDraggingFile ? "border-[#1a73e8] ring-2 ring-[#1a73e8]/30 bg-[#EFF6FF]/30" : "border-[var(--line)]"
-            )}
-          >
-            <ComposerRecipientHeader c={c} className="mx-3.5 pt-1 border-b border-[var(--line)]/70" />
+          {/* Scrollable middle area so long emails/quotes never overflow the viewport */}
+          <div className="max-h-[44vh] overflow-y-auto">
+            {/* Inline To / Cc / Bcc (+ Subject when forwarding) */}
+            <ComposerRecipientHeader
+              c={c}
+              inlineAllFields={isGmail}
+              className="px-4 border-b border-[var(--line)]/70"
+            />
 
-            {replyingTo && (
-              <div className="mx-3 mt-2.5 flex items-start justify-between gap-2 p-2 px-3 rounded-xl bg-[var(--selected)] border-l-2 border-l-[var(--accent)] border border-[var(--line)] text-xs">
+            {replyingTo && !isForward && (
+              <div className="mx-4 mt-2.5 flex items-start justify-between gap-2 p-2 px-3 rounded-xl bg-[var(--selected)] border-l-2 border-l-[var(--accent)] border border-[var(--line)] text-xs">
                 <div className="min-w-0">
                   <span className="font-semibold text-[var(--ink)] block truncate">
                     Replying to {replyingTo.sender}:
@@ -169,51 +220,112 @@ export function DesktopReplyPanel({ c }: { c: ComposerController }) {
               </div>
             )}
 
-            <textarea
-              ref={desktopTextareaRef}
-              rows={4}
-              value={content}
-              onFocus={() => handleFocusField("draft")}
-              onChange={(e) => editContent(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (activeChannel === "gmail" ? (e.metaKey || e.ctrlKey) : !e.shiftKey)) {
-                  e.preventDefault();
-                  if (hasDraft) {
-                    handleAccept();
-                  } else {
-                    handleSendNormal();
+            {/* Draft Body or Translation Preview */}
+            {isPreviewingTranslation ? (
+              <div className="px-4 py-3 space-y-2 min-h-[120px]">
+                <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--ink-3)]">
+                  <span>
+                    {previewLang === "en"
+                      ? "English preview (your Dutch draft will be sent)"
+                      : "Nederlandse voorvertoning (Engelse tekst wordt verzonden)"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleSelectPreviewLang(draftSourceLang)}
+                    className="font-semibold text-[#1a73e8] hover:underline cursor-pointer"
+                  >
+                    Edit {draftSourceLang.toUpperCase()} draft
+                  </button>
+                </div>
+                <div className="text-[13.5px] leading-relaxed text-[var(--ink)] whitespace-pre-wrap select-text">
+                  {previewTranslationLoading
+                    ? "Translating..."
+                    : previewTranslationFailed
+                      ? "Translation is not available right now."
+                      : previewTranslationText || "No translation available."}
+                </div>
+              </div>
+            ) : (
+              <textarea
+                ref={desktopTextareaRef}
+                rows={5}
+                value={content}
+                onFocus={() => handleFocusField("draft")}
+                onChange={(e) => editContent(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (isGmail ? (e.metaKey || e.ctrlKey) : !e.shiftKey)) {
+                    e.preventDefault();
+                    if (isForward || !hasDraft) {
+                      handleSendNormal();
+                    } else {
+                      handleAccept();
+                    }
                   }
+                }}
+                placeholder={
+                  isForward
+                    ? "Add a note above the forwarded message... (⌘/Ctrl+Enter to send)"
+                    : isGmail
+                      ? "Type an email reply... (⌘/Ctrl+Enter to send)"
+                      : t("inbox.reply_placeholder", "Type a reply... (Press Enter to send)")
                 }
-              }}
-              placeholder={
-                activeChannel === "gmail"
-                  ? "Type an email reply... (⌘/Ctrl+Enter to send)"
-                  : t("inbox.reply_placeholder", "Type a reply... (Press Enter to send)")
-              }
-              className="w-full min-h-[100px] text-[13.5px] px-3.5 py-2.5 bg-transparent border-0 text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none resize-y leading-relaxed"
-            />
-
-            <div className="px-3 pb-2">
-              <TranslationToggle
-                text={content}
-                language={
-                  effectiveDrafts.find((d) => d.text.trim() === content.trim())?.language
-                  ?? (effectiveDrafts.some((d) => d.language === "nl") ? "nl" : undefined)
-                }
-                cachedEnglish={effectiveDrafts.find((d) => d.text.trim() === content.trim())?.englishMeaning}
-                cachedDutch={effectiveDrafts.find((d) => d.text.trim() === content.trim())?.dutchMeaning}
-                panelClassName="max-w-full max-h-[150px] overflow-y-auto"
+                className="w-full min-h-[120px] text-[13.5px] px-4 py-3 bg-transparent border-0 text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none resize-y leading-relaxed select-text"
               />
-            </div>
+            )}
 
+            {/* Attachment Chips + Attach file link */}
             {renderAttachmentChips(c)}
+            {(caseId || key) && (
+              <div className="px-4 pb-2.5">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isUploadingAttachment}
+                  className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--ink-2)] hover:text-[var(--ink)] cursor-pointer disabled:opacity-60 py-0.5"
+                >
+                  {isUploadingAttachment ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1a73e8]" />
+                  ) : (
+                    <Paperclip className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isUploadingAttachment ? "Uploading…" : "Attach file"}</span>
+                </button>
+              </div>
+            )}
           </div>
 
-          {/* Floating Enhance / Redraft Prompt Bar (only open when Enhance button is clicked) */}
-          {renderEnhanceStatusBanner(c)}
-          {isEnhanceOpen && renderEnhanceBar(c, false)}
+          {/* Checks Banner + Enhance Bar + Footer */}
+          <div className="px-4 pb-3.5 space-y-2.5">
+            {!isForward && (
+              <DraftChecksBanner
+                checks={activeChecks}
+                commitments={activeCommitments}
+                sources={currentSources}
+              />
+            )}
 
-          <DesktopActionRow c={c} />
+            {!isForward && renderEnhanceStatusBanner(c)}
+            {!isForward && renderEnhanceBar(c, false)}
+
+            {isForward && (
+              <div className="flex items-center justify-between text-[11.5px] text-[var(--ink-3)]">
+                <span>Sends as a separate forwarded email (keeps the tenant reply draft untouched).</span>
+                {hasPendingAiDraft && (
+                  <button
+                    type="button"
+                    onClick={() => switchComposeMode("reply")}
+                    className="font-semibold text-[#1a73e8] hover:underline cursor-pointer"
+                  >
+                    Back to draft
+                  </button>
+                )}
+              </div>
+            )}
+
+            <DesktopActionRow c={c} />
+          </div>
         </div>
+      </div>
+    </div>
   );
 }

@@ -14,8 +14,8 @@ interface RecipientsInput {
 export type CopyField = "cc" | "bcc";
 
 /**
- * To / Cc / Bcc of the email reply, shown and edited in the reply box itself (Gmail-style) and checked before the send
- * confirmation opens. Starts again for each thread, and when he picks Reply or Reply all on a message.
+ * To / Cc / Bcc of the email reply or forward, shown and edited in the reply box itself (Gmail-style) and checked
+ * before the send confirmation opens.
  */
 export function useRecipients({ threadKey, recipientEmail, replyAllCc, initialReplyAll }: RecipientsInput) {
   const prefilledTo = addressIn(recipientEmail);
@@ -27,9 +27,11 @@ export function useRecipients({ threadKey, recipientEmail, replyAllCc, initialRe
   const [showBcc, setShowBcc] = useState(false);
   const [showCc, setShowCc] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
+  const [isForward, setIsForward] = useState(false);
+  const [forwardSubjectText, setForwardSubjectText] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  // A new thread, or Reply vs Reply all on a message, starts the fields again (same moments as the old toggle).
+  // A new thread, or Reply vs Reply all on a message, starts the fields again.
   const resetKey = `${threadKey}|${initialReplyAll}`;
   const [seenKey, setSeenKey] = useState(resetKey);
   if (seenKey !== resetKey) {
@@ -42,12 +44,14 @@ export function useRecipients({ threadKey, recipientEmail, replyAllCc, initialRe
     setShowBcc(false);
     setShowCc(false);
     setIsExpanded(false);
+    setIsForward(false);
+    setForwardSubjectText("");
     setError(null);
   }
 
-  const to = typedTo ?? prefilledTo;
-  const toIsDefault = typedTo === null;
-  const replyAllOn = hasReplyAll(cc, replyAllCc);
+  const to = isForward ? (typedTo ?? "") : (typedTo ?? prefilledTo);
+  const toIsDefault = !isForward && typedTo === null;
+  const replyAllOn = !isForward && hasReplyAll(cc, replyAllCc);
 
   const setTo = (value: string) => {
     setTypedTo(value.trim());
@@ -65,13 +69,42 @@ export function useRecipients({ threadKey, recipientEmail, replyAllCc, initialRe
     setCc((prev) => toggleReplyAll(prev, replyAllCc));
     setError(null);
   };
+  const setReplyAll = (enabled: boolean) => {
+    setCc((prev) => {
+      const currentlyOn = hasReplyAll(prev, replyAllCc);
+      if (enabled === currentlyOn) return prev;
+      return toggleReplyAll(prev, replyAllCc);
+    });
+    setError(null);
+  };
+  const enterForward = (subjectValue: string) => {
+    setIsForward(true);
+    setTypedTo("");
+    setToDraft("");
+    setCc([]);
+    setBcc([]);
+    setDrafts({ cc: "", bcc: "" });
+    setForwardSubjectText(subjectValue);
+    setIsExpanded(true);
+    setError(null);
+  };
+  const exitForward = (replyAllEnabled = false) => {
+    setIsForward(false);
+    setTypedTo(null);
+    setToDraft("");
+    setCc(replyAllEnabled ? [...replyAllCc] : []);
+    setBcc([]);
+    setDrafts({ cc: "", bcc: "" });
+    setForwardSubjectText("");
+    setError(null);
+  };
 
   /** What goes to the send API, counting text still in the inputs (as Gmail does); null and an error when wrong. */
   const read = (): SendRecipients | null => {
     const typedNow = toDraft.trim() ? toDraft.trim() : typedTo;
     const checked = readRecipientFields({
-      prefilled: prefilledTo,
-      typedTo: typedNow,
+      prefilled: isForward ? "" : prefilledTo,
+      typedTo: isForward ? (typedNow ?? "") : typedNow,
       cc: addAddresses(cc, drafts.cc),
       bcc: addAddresses(bcc, drafts.bcc),
     });
@@ -79,6 +112,16 @@ export function useRecipients({ threadKey, recipientEmail, replyAllCc, initialRe
       setError(checked.error ?? "Check the recipients.");
       setIsExpanded(true);
       return null;
+    }
+    if (isForward) {
+      const cleanSub = forwardSubjectText.trim();
+      if (!cleanSub) {
+        setError("Enter a subject for the forwarded email.");
+        setIsExpanded(true);
+        return null;
+      }
+      setError(null);
+      return { ...checked.recipients, forward: true, subject: cleanSub };
     }
     setError(null);
     return checked.recipients;
@@ -102,10 +145,16 @@ export function useRecipients({ threadKey, recipientEmail, replyAllCc, initialRe
     setShowBcc,
     isExpanded,
     setIsExpanded,
+    isForward,
+    forwardSubjectText,
+    setForwardSubjectText,
+    enterForward,
+    exitForward,
     error,
     replyAllCc,
     replyAllOn,
     flipReplyAll,
+    setReplyAll,
     read,
   };
 }

@@ -1,7 +1,8 @@
 "use client";
 
 import React from "react";
-import { Check, RotateCcw, ArrowRight, X, Loader2, Sparkles, FileText } from "lucide-react";
+import { Check, RotateCcw, ArrowRight, X, Loader2, Sparkles, FileText, Mic, MicOff } from "lucide-react";
+import { AstraIcon } from "@/components/ui/AstraBrand";
 import { DraftSourcesToggle } from "@/components/inbox/DraftSourcesToggle";
 import { cn } from "@/lib/utils";
 import type { ComposerController } from "./useComposer";
@@ -120,14 +121,128 @@ export function renderAttachmentChips(c: ComposerController) {
 
 /** The Enhance / Create AI Draft prompt with quick chips. */
 export function renderEnhanceBar(c: ComposerController, compact = false) {
-  const { key, caseId, content, enhancePrompt, setEnhancePrompt, isEnhancing, enhanceError, setEnhanceError, lastEnhance, setLastEnhance, enhanceTextareaRef, handleFocusField, editContent, hasDraft, currentSources, handleEnhance } = c;
-    if (!caseId && !key) return null;
+  const {
+    key,
+    caseId,
+    content,
+    enhancePrompt,
+    setEnhancePrompt,
+    isEnhancing,
+    enhanceError,
+    setEnhanceError,
+    lastEnhance,
+    setLastEnhance,
+    enhanceTextareaRef,
+    handleFocusField,
+    editContent,
+    hasDraft,
+    currentSources,
+    handleEnhance,
+    isListening,
+    speechLang,
+    handleToggleVoice,
+  } = c;
+  if (!caseId && !key) return null;
+
+  const chips = hasDraft
+    ? (["Shorter", "Warmer", "More formal", "Add a deadline"] as const)
+    : (["Follow-up", "Request info", "Confirm inspection"] as const);
+
+  if (!compact) {
     return (
+      <div className="space-y-2">
+        <div className="rounded-xl border border-[var(--line)] bg-[var(--pane)] focus-within:border-[#0F172A]/40 px-3 py-1.5 flex items-center gap-2 transition-colors">
+          <AstraIcon className="w-4 h-4 text-[var(--ink-2)] shrink-0" />
+          <textarea
+            ref={enhanceTextareaRef}
+            rows={1}
+            value={enhancePrompt}
+            onFocus={() => handleFocusField("prompt")}
+            onChange={(e) => {
+              setEnhancePrompt(e.target.value);
+              setEnhanceError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void handleEnhance();
+              }
+            }}
+            placeholder={
+              !hasDraft
+                ? "Ask Astra to draft a reply, for example: confirm plumber visit"
+                : "Ask Astra to change this draft, for example: make it shorter"
+            }
+            disabled={isEnhancing}
+            className="flex-1 min-w-0 min-h-[24px] max-h-[96px] bg-transparent text-[13px] leading-snug py-0.5 text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none resize-none overflow-y-auto"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              handleFocusField("prompt");
+              handleToggleVoice();
+            }}
+            className={cn(
+              "p-1.5 rounded-lg transition-colors cursor-pointer shrink-0",
+              isListening
+                ? "bg-[#1a73e8] text-white animate-pulse"
+                : "text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--selected)]"
+            )}
+            title={
+              isListening
+                ? "Listening... click to stop"
+                : `Dictate (${speechLang === "nl" ? "Dutch" : "English"})`
+            }
+            aria-label="Voice input"
+          >
+            {isListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleEnhance()}
+            disabled={isEnhancing}
+            className="px-3.5 py-1.5 rounded-lg text-[12px] font-semibold bg-[#0F172A] hover:bg-[#1E293B] text-white disabled:opacity-45 cursor-pointer inline-flex items-center gap-1.5 shrink-0 transition-colors"
+          >
+            {isEnhancing && <Loader2 className="w-3 h-3 animate-spin" />}
+            <span>{isEnhancing ? (hasDraft ? "Applying..." : "Drafting...") : "Apply"}</span>
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+            {chips.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                disabled={isEnhancing}
+                onClick={() => void handleEnhance(chip)}
+                className="text-[12px] font-medium px-3 py-1 rounded-full bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[var(--ink-2)] hover:text-[var(--ink)] cursor-pointer whitespace-nowrap transition-colors disabled:opacity-50"
+              >
+                {chip}
+              </button>
+            ))}
+            {lastEnhance && content === lastEnhance.to && (
+              <button
+                type="button"
+                onClick={() => {
+                  editContent(lastEnhance.from);
+                  setLastEnhance(null);
+                }}
+                className="text-[11.5px] text-[var(--ink-3)] underline hover:text-[var(--ink)] cursor-pointer shrink-0 ml-1"
+              >
+                Undo enhance
+              </button>
+            )}
+          </div>
+          {enhanceError && <span className="text-[11.5px] text-red-600 font-medium">{enhanceError}</span>}
+        </div>
+      </div>
+    );
+  }
+
+  return (
       <div
-        className={cn(
-          "rounded-xl border border-[var(--line)]/80 bg-[var(--bg)]/70 focus-within:border-[#1a73e8] focus-within:bg-[var(--pane)] transition-all space-y-1.5",
-          compact ? "px-2.5 py-2" : "px-3 py-2"
-        )}
+        className="rounded-xl border border-[var(--line)]/80 bg-[var(--bg)]/70 focus-within:border-[#1a73e8] focus-within:bg-[var(--pane)] transition-all space-y-1.5 px-2.5 py-2"
       >
         <div className="flex items-start gap-2 w-full">
           <Sparkles className="w-3.5 h-3.5 text-[#1a73e8] shrink-0 mt-1" />
@@ -149,9 +264,7 @@ export function renderEnhanceBar(c: ComposerController, compact = false) {
             placeholder={
               !hasDraft
                 ? "Optional instructions (or leave blank to auto-draft)..."
-                : compact
-                  ? "Enhance draft (e.g. shorter, check lease)..."
-                  : "Enhance draft (e.g. shorter, check lease, add WWS rule)..."
+                : "Enhance draft (e.g. shorter, check lease)..."
             }
             disabled={isEnhancing}
             className="w-full min-h-[24px] max-h-[120px] bg-transparent text-[12.5px] leading-snug py-0.5 text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none resize-none overflow-y-auto"
@@ -162,10 +275,7 @@ export function renderEnhanceBar(c: ComposerController, compact = false) {
           <div className="flex items-center gap-1 flex-wrap min-w-0">
             {!enhancePrompt.trim() && !isEnhancing && (
               <>
-                {(hasDraft
-                  ? (["Shorter", "Firmer", "More polite"] as const)
-                  : (["Follow-up", "Request info", "Confirm inspection"] as const)
-                ).map((chip) => (
+                {chips.map((chip) => (
                   <button
                     key={chip}
                     type="button"
@@ -203,10 +313,10 @@ export function renderEnhanceBar(c: ComposerController, compact = false) {
               className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#1a73e8] text-white hover:bg-[#1557b0] disabled:opacity-45 cursor-pointer inline-flex items-center gap-1 shrink-0"
             >
               {isEnhancing ? <Loader2 className="w-3 h-3 animate-spin" /> : <ArrowRight className="w-3 h-3" />}
-              <span>{isEnhancing ? (hasDraft ? "Enhancing..." : "Drafting...") : (hasDraft ? "Enhance" : "Create AI Draft")}</span>
+              <span>{isEnhancing ? (hasDraft ? "Enhancing..." : "Drafting...") : (hasDraft ? "Apply" : "Create AI Draft")}</span>
             </button>
           </div>
         </div>
       </div>
-    );
+  );
 }
