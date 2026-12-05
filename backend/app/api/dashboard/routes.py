@@ -517,12 +517,15 @@ def _category(c: Case) -> str:
     return c.category.value.capitalize() if hasattr(c.category, "value") else str(c.category)
 
 
+_BRIEFING_DETAIL_LIMIT = 350
+
+
 def _decision_section(act: ActionRow, c: Case, name: str | None) -> BriefingSection:
     kind = act.type.value.replace("_", " ").capitalize() if hasattr(act.type, "value") else str(act.type)
     return BriefingSection(
         category="Needs Your Call",
         headline=f"{kind} · {name or 'Contact'} ({_category(c)})",
-        details=(c.summary or act.rationale or "Draft reply awaiting sign-off")[:180],
+        details=(c.summary or act.rationale or "Draft reply awaiting sign-off")[:_BRIEFING_DETAIL_LIMIT],
         urgency="high",
         threadId=str(c.id),
         actionLabel="Review draft",
@@ -534,7 +537,7 @@ def _urgent_section(c: Case, name: str | None, category: str = "Urgent Triage") 
     return BriefingSection(
         category=category,
         headline=f"[{label}] {name or 'Matter'} · {_category(c)}",
-        details=(c.summary or "Urgent case needs attention")[:180],
+        details=(c.summary or "Urgent case needs attention")[:_BRIEFING_DETAIL_LIMIT],
         urgency="emergency" if c.urgency == "emergency" else "high",
         threadId=str(c.id),
         actionLabel="Open case",
