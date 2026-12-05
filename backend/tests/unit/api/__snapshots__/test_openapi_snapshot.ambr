@@ -3273,6 +3273,65 @@
           ]
         }
       },
+      "/api/v1/persona/signature": {
+        "put": {
+          "operationId": "put_signature_api_v1_persona_signature_put",
+          "parameters": [
+            {
+              "in": "header",
+              "name": "x-estateos-client",
+              "required": false,
+              "schema": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "X-Estateos-Client"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignatureIn"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/PersonaOut"
+                  }
+                }
+              },
+              "description": "Successful Response"
+            },
+            "422": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/HTTPValidationError"
+                  }
+                }
+              },
+              "description": "Validation Error"
+            }
+          },
+          "summary": "Put Signature",
+          "tags": [
+            "persona"
+          ]
+        }
+      },
       "/api/v1/search": {
         "get": {
           "operationId": "search_api_v1_search_get",
@@ -3861,6 +3920,13 @@
             },
             "title": "Stats",
             "type": "object"
+          },
+          "timeline_overview": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Timeline Overview",
+            "type": "array"
           },
           "urgent": {
             "items": {
@@ -5966,6 +6032,17 @@
             "title": "Content",
             "type": "string"
           },
+          "email_signature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Signature"
+          },
           "filename": {
             "anyOf": [
               {
@@ -5986,9 +6063,30 @@
             "title": "Max Chars",
             "type": "integer"
           },
+          "max_signature_chars": {
+            "default": 1000,
+            "title": "Max Signature Chars",
+            "type": "integer"
+          },
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "signature_enabled": {
+            "default": true,
+            "title": "Signature Enabled",
+            "type": "boolean"
+          },
+          "suggested_signature": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Signature"
           },
           "updated_at": {
             "format": "date-time",
@@ -7740,6 +7838,29 @@
           "id_token"
         ],
         "title": "SessionRequest",
+        "type": "object"
+      },
+      "SignatureIn": {
+        "properties": {
+          "email_signature": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Signature"
+          },
+          "signature_enabled": {
+            "default": true,
+            "title": "Signature Enabled",
+            "type": "boolean"
+          }
+        },
+        "title": "SignatureIn",
         "type": "object"
       },
       "SnapshotBasis": {

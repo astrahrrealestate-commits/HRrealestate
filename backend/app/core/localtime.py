@@ -36,7 +36,7 @@ def local_timeline_bounds(now: datetime, tz: ZoneInfo = AMSTERDAM) -> tuple[date
 
 def timeline_bucket(moment: datetime | None, today_start: datetime, thirty_days_ago: datetime) -> str:
     """Classify a timestamp into 'today', 'past_30d', or 'older'."""
-    if moment is None:
+    if not isinstance(moment, datetime):
         return "today"
     ts = as_utc(moment)
     if ts >= today_start:

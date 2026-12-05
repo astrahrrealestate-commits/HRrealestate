@@ -157,9 +157,7 @@ def gmail_draft(session: Session, action: ActionRow, body: str, key: str) -> Pla
         origin = latest_inbound(session, action.company_id, action.case_id, Channel.gmail)
         mailbox = thread_mailbox(session, origin) if origin is not None else None
         subject = str((action.payload or {}).get("subject") or "").strip() or "Fwd:"
-        return email_plan(
-            session, action, None, forward_recipient(action), subject, signed_body, key, mailbox=mailbox
-        )
+        return email_plan(session, action, None, forward_recipient(action), subject, signed_body, key, mailbox=mailbox)
     msg: MessageRow | None = None
     if is_new_mail(action):
         derive = partial(new_mail_contact, session, action)
