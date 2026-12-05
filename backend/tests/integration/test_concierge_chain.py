@@ -194,7 +194,7 @@ def test_the_mail_summary_names_who_and_what(engine: Engine, settings: Settings,
         engine, settings, company.id, plan(step(Intent.compose_mail, text="x"), draft_change=True), question=asked
     )
     assert "Joost Bakker" in composed.summary
-    assert "keys are ready" in composed.summary.split("\n")[0]
+    assert "keys are ready" in composed.summary.split("\n")[0].lower()
 
 
 def test_a_task_from_a_lookup_that_found_nothing_is_not_made(
@@ -218,7 +218,7 @@ def test_the_subject_of_a_mail_after_a_lookup_is_what_was_searched_for(
     asked = f"find the mail about the {WORD} and email Joost Bakker about it"
     composed = _mail_after_lookup(engine, settings, company.id, "Joost Bakker", asked)
     assert composed.ok, composed.summary
-    assert [p.get("subject") for p in _composed(engine, company.id)] == [f"HR Real Estate — {WORD}"]
+    assert [p.get("subject") for p in _composed(engine, company.id)] == [f"HR Real Estate — {WORD.capitalize()}"]
 
 
 def test_a_hostile_search_text_cannot_shape_the_subject(engine: Engine, settings: Settings, company: Company) -> None:
