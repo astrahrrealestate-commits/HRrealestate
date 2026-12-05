@@ -5,6 +5,7 @@ export const todayTranslations = {
   "today.hey": { en: "Hey", nl: "Hoi" },
   "today.weekly_review": { en: "Weekly executive review", nl: "Wekelijks overzicht" },
   "today.sent_this_week": { en: "sent this week", nl: "deze week verzonden" },
+  "today.astra_briefing": { en: "Astra briefing", nl: "Astra-briefing" },
   "today.breakdown": { en: "Breakdown", nl: "Details" },
   "today.hide_breakdown": { en: "Hide breakdown", nl: "Verberg details" },
   "today.morning_memo": { en: "Morning Executive Memo", nl: "Ochtendmemo" },
@@ -25,15 +26,6 @@ export const todayTranslations = {
   "today.are_urgent": { en: "are urgent", nl: "zijn urgent" },
   "today.reminders_due": { en: "reminders due", nl: "herinneringen vervallen" },
   "today.reminder_due": { en: "reminder due", nl: "herinnering vervalt" },
-  "today.emergency_singular": {
-    en: "critical incident requires immediate action",
-    nl: "kritiek incident vereist directe actie",
-  },
-  "today.emergency_plural": {
-    en: "critical incidents require immediate action",
-    nl: "kritieke incidenten vereisen directe actie",
-  },
-  "today.review_now": { en: "Review now", nl: "Nu bekijken" },
   "today.reminders_title": {
     en: "Reminders & Monthly Bills",
     nl: "Herinneringen & Maandelijkse Facturen",

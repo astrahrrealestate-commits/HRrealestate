@@ -16,7 +16,8 @@ import { RemindersCard } from "@/components/today/RemindersCard";
 import { BrixxAttentionCard } from "@/components/today/BrixxAttentionCard";
 import { CalendarApprovalsCard } from "@/components/today/CalendarApprovalsCard";
 import { UpcomingBillingsCard } from "@/components/today/UpcomingBillingsCard";
-import { EmergencyStrip } from "@/components/today/EmergencyStrip";
+import { DashboardHeader } from "@/components/today/DashboardHeader";
+import { pickPriorityBriefItems } from "@/lib/dashboardFormat";
 import { DraftCommitments } from "@/components/inbox/DraftCommitments";
 import { UnresponsiveRadarCard } from "@/components/today/UnresponsiveRadarCard";
 import { Composer } from "@/components/inbox/Composer";
@@ -268,7 +269,7 @@ describe("Today Category Desk", () => {
     expect(html).toContain("Load more commitments &amp; waits");
   });
 
-  it("renders RemindersCard (monthly AWS/Gemini bills), BRIXX, Calendar, UpcomingRent, and EmergencyStrip", () => {
+  it("renders RemindersCard (monthly AWS/Gemini bills), BRIXX, Calendar, and UpcomingRent", () => {
     const reminders: DashboardReminder[] = [
       {
         id: "rem-1",
@@ -369,15 +370,6 @@ describe("Today Category Desk", () => {
       )
     );
     expect(calHtml).toContain("All visits approved and synced");
-
-    const stripHtml = renderToStaticMarkup(
-      React.createElement(
-        LanguageProvider,
-        null,
-        React.createElement(EmergencyStrip, { emergencyCount: 1, href: "/maintenance" })
-      )
-    );
-    expect(stripHtml).toContain('data-testid="emergency-strip"');
   });
 });
 
@@ -453,5 +445,110 @@ describe("category desk load failure", () => {
     expect(html).toContain("Could not load");
     expect(html).not.toContain("Nothing waiting");
     expect(html).not.toContain("No open finance messages");
+  });
+});
+
+describe("DashboardHeader priority brief", () => {
+  it("prioritizes emergency and high urgency items in the Astra briefing card and places Breakdown after it", () => {
+    const sections = [
+      {
+        category: "Backlog",
+        headline: "4 older decisions waiting",
+        details: "Open backlog to review.",
+        urgency: "normal",
+        href: "/inbox?tab=needs_you",
+      },
+      {
+        category: "Needs Your Call",
+        headline: "Reply · Smit & Partners",
+        details: "Notary draft deed differs from memorandum.",
+        urgency: "high",
+        threadId: "case-2",
+      },
+      {
+        category: "Urgent Triage",
+        headline: "2 urgent items",
+        details: "Leak at Kerkstraat 12-2.",
+        urgency: "emergency",
+        threadId: "case-1",
+      },
+      {
+        category: "Follow-ups Due",
+        headline: "Contractor follow-up",
+        details: "Boiler quote check.",
+        urgency: "high",
+        threadId: "case-3",
+      },
+    ];
+
+    const picked = pickPriorityBriefItems(sections, 3);
+    expect(picked.map((s) => s.headline)).toEqual([
+      "2 urgent items",
+      "Reply · Smit & Partners",
+      "Contractor follow-up",
+    ]);
+
+    const html = renderToStaticMarkup(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(DashboardHeader, {
+          clientDay: "Friday 27 November 2026",
+          syncedTime: "09:15",
+          firstName: "Harjot",
+          briefingKind: "daily",
+          onChangeBriefingKind: () => {},
+          briefingData: {
+            headline: "Morning Pulse",
+            summarySentence: "2 urgent items today.",
+            sections,
+          },
+          countsKnown: true,
+          needsYouCount: 8,
+          urgentCount: 2,
+          urgentHref: "/inbox?tab=needs_you&urgency=urgent",
+          dueRemindersCount: 1,
+          sentThisWeekKnown: true,
+          sentThisWeekCount: 5,
+        })
+      )
+    );
+
+    const cardPos = html.indexOf('data-testid="astra-briefing-card"');
+    const breakdownPos = html.indexOf("Breakdown");
+    expect(cardPos).toBeGreaterThan(-1);
+    expect(breakdownPos).toBeGreaterThan(cardPos);
+    expect(html).toContain("Astra briefing");
+    expect(html).toContain("2 urgent items");
+    expect(html).toContain("Leak at Kerkstraat 12-2.");
+    expect(html).not.toContain("4 older decisions waiting");
+  });
+
+  it("shows live action counts inside the brief card when no briefing sections exist", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(DashboardHeader, {
+          clientDay: "Friday 27 November 2026",
+          syncedTime: null,
+          firstName: "Harjot",
+          briefingKind: "daily",
+          onChangeBriefingKind: () => {},
+          briefingData: null,
+          countsKnown: true,
+          needsYouCount: 3,
+          urgentCount: 1,
+          urgentHref: "/inbox?tab=needs_you&urgency=urgent",
+          dueRemindersCount: 0,
+          sentThisWeekKnown: false,
+          sentThisWeekCount: 0,
+        })
+      )
+    );
+
+    expect(html).toContain('data-testid="astra-briefing-card"');
+    expect(html).toContain("3 emails need reply");
+    expect(html).not.toContain("Breakdown");
   });
 });

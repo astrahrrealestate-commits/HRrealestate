@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ChevronDown, Sparkles } from "lucide-react";
 import type { BriefingPayload } from "@/hooks/useDashboardData";
 import { useLanguage } from "@/context/LanguageContext";
+import { pickPriorityBriefItems } from "@/lib/dashboardFormat";
 import { cn } from "@/lib/utils";
 
 interface DashboardHeaderProps {
@@ -40,6 +41,8 @@ export function DashboardHeader({
 }: DashboardHeaderProps) {
   const { t } = useLanguage();
   const [isExpanded, setIsExpanded] = useState(false);
+  const priorityItems = pickPriorityBriefItems(briefingData?.sections, 3);
+  const hasSections = Boolean(briefingData?.sections && briefingData.sections.length > 0);
 
   return (
     <header className="space-y-3 border-b border-[var(--line)] pb-4">
@@ -101,59 +104,99 @@ export function DashboardHeader({
         </div>
       </div>
 
-      {/* Live AI Briefing Sentence + Inline Action Counts */}
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
-        <p className="text-[13.5px] sm:text-[14px] text-[var(--ink-2)] leading-relaxed">
-          <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] inline-block mr-1.5 -mt-0.5 stroke-[1.5]" />
-          {briefingData?.summarySentence ? (
-            <span>{briefingData.summarySentence} </span>
-          ) : (
-            <span>{t("today.live_desk_prefix")} </span>
-          )}
-          {countsKnown ? (
-            <Link
-              href="/inbox?tab=needs_you"
-              className="font-semibold text-[var(--ink)] hover:underline underline-offset-4 whitespace-nowrap tabular-nums"
-            >
-              {needsYouCount} {t("today.emails_need_reply")}
-            </Link>
-          ) : (
-            <span className="text-[var(--ink-3)] whitespace-nowrap">{t("today.counting")}</span>
-          )}
-          {countsKnown && urgentCount > 0 ? (
-            <>
-              ,{" "}
-              <Link
-                href={urgentHref}
-                className="font-semibold text-[var(--accent-ink)] hover:underline underline-offset-4 whitespace-nowrap tabular-nums"
-              >
-                {urgentCount} {urgentCount === 1 ? t("today.is_urgent") : t("today.are_urgent")}
-              </Link>
-            </>
-          ) : null}
-          {dueRemindersCount > 0 ? (
-            <>
-              ,{" "}
-              <span className="font-semibold text-[var(--ink)] whitespace-nowrap tabular-nums">
-                {dueRemindersCount}{" "}
-                {dueRemindersCount === 1 ? t("today.reminder_due") : t("today.reminders_due")}
-              </span>
-            </>
-          ) : null}
-          .
-        </p>
+      {/* Astra Priority Briefing Card + Breakdown Toggle */}
+      <div className="space-y-2">
+        <div
+          data-testid="astra-briefing-card"
+          className="rounded-xl border border-[#DCE7F3] bg-[#F4F8FD] px-4 py-3.5 sm:px-5 sm:py-4 space-y-2.5"
+        >
+          <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--ink-3)]">
+            <Sparkles className="w-3.5 h-3.5 text-[var(--accent)] stroke-[1.75] shrink-0" />
+            <span>{t("today.astra_briefing")}</span>
+          </div>
 
-        {briefingData?.sections && briefingData.sections.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setIsExpanded((prev) => !prev)}
-            className="text-xs font-medium text-[var(--ink-2)] hover:text-[var(--ink)] inline-flex items-center gap-1 cursor-pointer shrink-0 self-start py-1 px-2 rounded-md hover:bg-[var(--selected)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ink)]"
-          >
-            <span>{isExpanded ? t("today.hide_breakdown") : t("today.breakdown")}</span>
-            <ChevronDown
-              className={cn("w-3.5 h-3.5 transition-transform duration-150 stroke-[1.5]", isExpanded && "rotate-180")}
-            />
-          </button>
+          {priorityItems.length > 0 ? (
+            <ul className="space-y-1.5 text-[13px] text-[var(--ink-2)] leading-snug">
+              {priorityItems.map((sec, idx) => {
+                const targetHref = sec.threadId ? `/inbox?thread=${sec.threadId}` : sec.href;
+                return (
+                  <li key={`${sec.category}-${idx}`} className="flex items-start gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="mt-[7px] w-1.5 h-1.5 rounded-full bg-[var(--ink)] shrink-0"
+                    />
+                    <span className="min-w-0">
+                      {targetHref ? (
+                        <Link
+                          href={targetHref}
+                          className="font-semibold text-[var(--ink)] hover:underline underline-offset-4"
+                        >
+                          {sec.headline}
+                        </Link>
+                      ) : (
+                        <span className="font-semibold text-[var(--ink)]">{sec.headline}</span>
+                      )}
+                      {sec.details ? <span>: {sec.details}</span> : null}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="text-[13px] text-[var(--ink-2)] leading-relaxed">
+              {briefingData?.summarySentence ? (
+                <span>{briefingData.summarySentence} </span>
+              ) : (
+                <span>{t("today.live_desk_prefix")} </span>
+              )}
+              {countsKnown ? (
+                <Link
+                  href="/inbox?tab=needs_you"
+                  className="font-semibold text-[var(--ink)] hover:underline underline-offset-4 whitespace-nowrap tabular-nums"
+                >
+                  {needsYouCount} {t("today.emails_need_reply")}
+                </Link>
+              ) : (
+                <span className="text-[var(--ink-3)] whitespace-nowrap">{t("today.counting")}</span>
+              )}
+              {countsKnown && urgentCount > 0 ? (
+                <>
+                  ,{" "}
+                  <Link
+                    href={urgentHref}
+                    className="font-semibold text-[var(--accent-ink)] hover:underline underline-offset-4 whitespace-nowrap tabular-nums"
+                  >
+                    {urgentCount} {urgentCount === 1 ? t("today.is_urgent") : t("today.are_urgent")}
+                  </Link>
+                </>
+              ) : null}
+              {dueRemindersCount > 0 ? (
+                <>
+                  ,{" "}
+                  <span className="font-semibold text-[var(--ink)] whitespace-nowrap tabular-nums">
+                    {dueRemindersCount}{" "}
+                    {dueRemindersCount === 1 ? t("today.reminder_due") : t("today.reminders_due")}
+                  </span>
+                </>
+              ) : null}
+              .
+            </p>
+          )}
+        </div>
+
+        {hasSections && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setIsExpanded((prev) => !prev)}
+              className="text-xs font-medium text-[var(--ink-2)] hover:text-[var(--ink)] inline-flex items-center gap-1 cursor-pointer py-1 px-2 rounded-md hover:bg-[var(--selected)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ink)]"
+            >
+              <span>{isExpanded ? t("today.hide_breakdown") : t("today.breakdown")}</span>
+              <ChevronDown
+                className={cn("w-3.5 h-3.5 transition-transform duration-150 stroke-[1.5]", isExpanded && "rotate-180")}
+              />
+            </button>
+          </div>
         )}
       </div>
 

@@ -4,13 +4,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { PanelLeftClose, PanelLeftOpen, Search } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { SidebarNavGroup } from "@/components/layout/SidebarNavGroup";
 import { SidebarUserMenu } from "@/components/layout/SidebarUserMenu";
 import { NAV_ICON_MAP } from "@/components/layout/navIcons";
 import { ResizeHandle } from "@/components/ui/ResizableSplit";
 import { useAuth } from "@/context/AuthContext";
-import { useCommandPalette } from "@/context/CommandPaletteContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { useSidebar } from "@/context/SidebarContext";
 import { useCachedState } from "@/hooks/useCachedState";
@@ -94,7 +93,6 @@ export function Sidebar() {
 
   const { user, logout, canAccess, isLoading: isProfileLoading } = useAuth();
   const { t } = useLanguage();
-  const { openPalette } = useCommandPalette();
   const {
     isCollapsed,
     toggleSidebar,
@@ -199,7 +197,7 @@ export function Sidebar() {
         }}
       />
 
-      {/* Top Header, Quick Search & Main Navigation */}
+      {/* Top Header & Main Navigation */}
       <div className="flex flex-col min-h-0 flex-1 overflow-hidden">
         {/* Brand Logo Header (h-[58px] aligned with TopCommandBar) */}
         <div
@@ -255,35 +253,6 @@ export function Sidebar() {
               </button>
             </>
           )}
-        </div>
-
-        {/* Quick Search */}
-        <div className={cn("shrink-0 space-y-1.5", compact ? "px-2 pt-2.5 pb-1" : "px-2.5 pt-2.5 pb-1")}>
-          <button
-            type="button"
-            onClick={openPalette}
-            title={`${t("nav.quick_search", "Search…")} (Ctrl+K)`}
-            aria-label={`${t("nav.quick_search", "Search…")} (Ctrl+K)`}
-            className={cn(
-              "w-full flex items-center min-h-[36px] rounded-xl text-[13px] transition-all cursor-pointer border border-[#162B45] bg-[#10213B]/80 hover:bg-white/10 hover:border-white/15 text-slate-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38bdf8]/70",
-              compact ? "justify-center px-2" : "justify-between px-3",
-            )}
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={2} />
-              <span className={cn("truncate text-slate-400", compact ? "hidden" : "inline")}>
-                {t("nav.quick_search", "Search…")}
-              </span>
-            </span>
-            <kbd
-              className={cn(
-                "text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 text-slate-400 shrink-0",
-                compact ? "hidden" : "inline-flex",
-              )}
-            >
-              ⌘K
-            </kbd>
-          </button>
         </div>
 
         {/* Section Label: WORKSPACE */}
