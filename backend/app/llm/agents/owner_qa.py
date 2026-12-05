@@ -34,6 +34,7 @@ class CaseBrief:
     urgency: str
     summary: str
     awaiting_reply: bool = False
+    age_bucket: str | None = None
 
 
 def _unchanged(output: OwnerAnswer, _loaded: LoadedPrompt) -> OwnerAnswer:

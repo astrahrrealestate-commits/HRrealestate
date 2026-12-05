@@ -90,6 +90,8 @@ class OwnerPersona(Base, CompanyScoped):
     name: Mapped[str] = mapped_column(String(120))
     filename: Mapped[str | None] = mapped_column(String(255))
     content: Mapped[str] = mapped_column(Text)
+    email_signature: Mapped[str | None] = mapped_column(Text)
+    signature_enabled: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
     version: Mapped[int] = mapped_column(default=1, server_default="1")
     is_default: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())

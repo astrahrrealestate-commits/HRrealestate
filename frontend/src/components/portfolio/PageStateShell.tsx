@@ -3,7 +3,7 @@
 import React from "react";
 import { TopCommandBar } from "@/components/layout/TopCommandBar";
 import { MobileTabBar } from "@/components/layout/MobileTabBar";
-import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
+import { AstraDockSlot } from "@/components/assistant/AstraDockSlot";
 import { useLanguage } from "@/context/LanguageContext";
 
 /** The page frame with one honest message in it: loading, cannot reach the server, or nothing recorded yet. */
@@ -20,7 +20,7 @@ export function PageStateShell({ title, message, alert = false }: { title: strin
               {t(message, message)}
             </p>
           </div>
-          <AskEstateOSPanel currentPageName={title} />
+          <AstraDockSlot currentPageName={title} />
         </div>
       </div>
       <MobileTabBar />

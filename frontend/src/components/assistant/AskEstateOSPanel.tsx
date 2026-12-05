@@ -102,6 +102,7 @@ interface AskEstateOSPanelProps {
   currentPageName?: string;
   selectedContext?: string;
   onActionTriggered?: (actionType: string, payload?: any) => void;
+  persistentShell?: boolean;
 }
 
 export function AskEstateOSPanel({
@@ -110,6 +111,7 @@ export function AskEstateOSPanel({
   currentPageName: propPageName,
   selectedContext: propContext,
   onActionTriggered,
+  persistentShell = false,
 }: AskEstateOSPanelProps) {
   const router = useRouter();
   const superAgent = useSuperAgent();
@@ -125,10 +127,13 @@ export function AskEstateOSPanel({
   const currentPageName =
     (hasActiveItemContext && superAgent.currentPageName) ||
     propPageName ||
+    superAgent.bridgePageName ||
     superAgent.currentPageName ||
     "Today";
   const selectedContext =
-    (hasActiveItemContext ? superAgent.selectedContext : propContext || superAgent.selectedContext) ||
+    (hasActiveItemContext
+      ? superAgent.selectedContext
+      : propContext || superAgent.bridgeSelectedContext || superAgent.selectedContext) ||
     "The whole page";
   const panelMode = superAgent.panelMode || "center";
   const togglePanelMode = superAgent.togglePanelMode;
@@ -137,13 +142,19 @@ export function AskEstateOSPanel({
 
   const [inputQuery, setInputQuery] = useState("");
   const isTyping = superAgent.isTyping;
-  const [isFullScreen, setIsFullScreen] = useState(false);
+  const isFullScreen = superAgent.isFullScreen;
+  const setIsFullScreen = superAgent.setIsFullScreen;
   const {
     size: agentWidth,
     applyDelta: resizeAgentBy,
     commitSize: commitAgentSize,
     resetSize: resetAgentSize,
   } = usePersistedPaneSize("estateos_agent_width_v2", 480, 340, 760);
+
+  useEffect(() => {
+    if (!persistentShell) return;
+    superAgent.setDockWidthPx(isOpen && !isFullScreen ? agentWidth + 10 : 0);
+  }, [persistentShell, isOpen, isFullScreen, agentWidth, superAgent.setDockWidthPx]);
   const [showFewerSuggestions, setShowFewerSuggestions] = useState(false);
   const { resolved: appTheme } = useAppTheme();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -173,6 +184,22 @@ export function AskEstateOSPanel({
   const [expandedSourcesMsgIds, setExpandedSourcesMsgIds] = useState<Set<string>>(new Set());
   const [showCompanionStage, setShowCompanionStage] = useState<boolean>(false);
   const [voiceStageOpen, setVoiceStageOpen] = useState<boolean>(false);
+  const wasListeningRef = useRef<boolean>(false);
+  const [editingDraftCards, setEditingDraftCards] = useState<Set<string>>(new Set());
+  const [editingDraftBodies, setEditingDraftBodies] = useState<Record<string, string>>({});
+  const [activeOtherMsgId, setActiveOtherMsgId] = useState<string | null>(null);
+  const [otherInputText, setOtherInputText] = useState<string>("");
+
+  useEffect(() => {
+    if (isListening) {
+      wasListeningRef.current = true;
+      return;
+    }
+    if (wasListeningRef.current || voiceError) {
+      wasListeningRef.current = false;
+      setVoiceStageOpen(false);
+    }
+  }, [isListening, voiceError]);
 
   const toggleVoiceInput = () => {
     if (voiceStageOpen || isListening) {
@@ -285,10 +312,10 @@ export function AskEstateOSPanel({
         const panelRect = panelEl.getBoundingClientRect();
         const dockRect = dockEl.getBoundingClientRect();
         const heroRect = lastHeroRectRef.current || {
-          left: panelRect.left + panelRect.width / 2 - 110,
+          left: panelRect.left + panelRect.width / 2 - 88,
           top: panelRect.top + panelRect.height * 0.25,
-          width: 220,
-          height: 210,
+          width: 176,
+          height: 168,
         };
         const heroCx = heroRect.left + heroRect.width / 2;
         const heroCy = heroRect.top + heroRect.height / 2;
@@ -641,6 +668,8 @@ export function AskEstateOSPanel({
     }
     if (onActionTriggered) {
       onActionTriggered(action.actionType, action.payload);
+    } else {
+      superAgent.triggerPageAction(action.actionType, action.payload);
     }
   };
 
@@ -1478,7 +1507,14 @@ export function AskEstateOSPanel({
                   const rawVariants =
                     pCard.variants && pCard.variants.length > 0 ? pCard.variants : pCard.body ? [pCard.body] : [];
                   const variantIndex = selectedDraftVariants[cardStateKey] ?? 0;
-                  const activeDraftBody = rawVariants[variantIndex] || pCard.body || "";
+                  const draftEditKey = `${cardStateKey}:${variantIndex}`;
+                  const baseDraftBody = rawVariants[variantIndex] || pCard.body || "";
+                  const activeDraftBody = editingDraftBodies[draftEditKey] ?? baseDraftBody;
+                  const isEditingThisDraft = editingDraftCards.has(cardStateKey);
+                  const isDraftPending =
+                    (!pCard.status || pCard.status === "pending") &&
+                    !sentCardIds.has(cardStateKey) &&
+                    !draftSavedCardIds.has(cardStateKey);
                   const choiceKey = variantIndex === 0 ? "d1" : "d2";
                   const cleanPhone = (pCard.recipient || "").replace(/[^0-9]/g, "");
                   const isGmailCard = pCard.channel?.toLowerCase() === "gmail";
@@ -1543,36 +1579,102 @@ export function AskEstateOSPanel({
                         </span>
                       </div>
 
-                      {rawVariants.length > 1 && (
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {rawVariants.map((_, vIdx) => {
-                            const isSelected = variantIndex === vIdx;
-                            return (
-                              <button
-                                key={vIdx}
-                                type="button"
-                                onClick={() => setSelectedDraftVariants((prev) => ({ ...prev, [cardStateKey]: vIdx }))}
-                                className={cn(
-                                  "px-2.5 py-1 text-[11.5px] rounded-full transition-colors cursor-pointer",
-                                  isSelected
-                                    ? cardDark
-                                      ? "bg-white/12 text-white font-semibold"
-                                      : "bg-slate-900 text-white font-semibold"
-                                    : cardDark
-                                      ? "text-[#94A3B8] hover:text-white"
-                                      : "text-[#64748B] hover:text-[#0F172A]"
-                                )}
-                              >
-                                <span>{vIdx === 0 ? "Option 1" : "Option 2"}</span>
-                              </button>
-                            );
-                          })}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {rawVariants.length > 1 ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {rawVariants.map((_, vIdx) => {
+                              const isSelected = variantIndex === vIdx;
+                              return (
+                                <button
+                                  key={vIdx}
+                                  type="button"
+                                  onClick={() => setSelectedDraftVariants((prev) => ({ ...prev, [cardStateKey]: vIdx }))}
+                                  className={cn(
+                                    "px-2.5 py-1 text-[11.5px] rounded-full transition-colors cursor-pointer",
+                                    isSelected
+                                      ? cardDark
+                                        ? "bg-white/12 text-white font-semibold"
+                                        : "bg-slate-900 text-white font-semibold"
+                                      : cardDark
+                                        ? "text-[#94A3B8] hover:text-white"
+                                        : "text-[#64748B] hover:text-[#0F172A]"
+                                  )}
+                                >
+                                  <span>{vIdx === 0 ? "Option 1" : "Option 2"}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <span />
+                        )}
+                        {isDraftPending && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingDraftCards((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(cardStateKey)) next.delete(cardStateKey);
+                                else next.add(cardStateKey);
+                                return next;
+                              });
+                            }}
+                            className={cn(
+                              "inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer",
+                              isEditingThisDraft
+                                ? cardDark
+                                  ? "bg-white/12 text-white"
+                                  : "bg-slate-900 text-white"
+                                : cardDark
+                                  ? "text-[#94A3B8] hover:text-white hover:bg-white/6"
+                                  : "text-[#475569] hover:text-[#0F172A] hover:bg-slate-200/60"
+                            )}
+                          >
+                            {isEditingThisDraft ? (
+                              <>
+                                <Check className="w-3 h-3" />
+                                <span>Done</span>
+                              </>
+                            ) : (
+                              <>
+                                <Pencil className="w-3 h-3" />
+                                <span>Edit</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+
+                      {isGmailCard && pCard.subject && (
+                        <div className={cn("text-[12px] font-medium break-words", cardDark ? "text-[#CBD5E1]" : "text-[#334155]")}>
+                          <span className={cardDark ? "text-[#94A3B8]" : "text-[#64748B]"}>Subject: </span>
+                          {pCard.subject}
                         </div>
                       )}
 
-                      <div className={cn("text-[13px] whitespace-pre-line leading-relaxed font-sans break-words [overflow-wrap:anywhere]", innerBoxCls, cardDark ? "text-[#E2E8F0]" : "text-[#1E293B]")}>
-                        {activeDraftBody || "(Draft empty)"}
-                      </div>
+                      {isEditingThisDraft && isDraftPending ? (
+                        <textarea
+                          value={activeDraftBody}
+                          onChange={(e) =>
+                            setEditingDraftBodies((prev) => ({
+                              ...prev,
+                              [draftEditKey]: e.target.value,
+                            }))
+                          }
+                          rows={Math.min(10, Math.max(4, activeDraftBody.split("\n").length + 1))}
+                          aria-label="Edit draft message"
+                          className={cn(
+                            "w-full rounded-lg border px-3 py-2 text-[13px] leading-relaxed font-sans outline-none resize-y",
+                            cardDark
+                              ? "bg-[#0F141A] border-[#2B3440] text-[#F8FAFC] focus:border-[#3B82F6]"
+                              : "bg-white border-[#CBD5E1] text-[#0F172A] focus:border-[#1a73e8]"
+                          )}
+                        />
+                      ) : (
+                        <div className={cn("text-[13px] whitespace-pre-line leading-relaxed font-sans break-words [overflow-wrap:anywhere]", innerBoxCls, cardDark ? "text-[#E2E8F0]" : "text-[#1E293B]")}>
+                          {activeDraftBody || "(Draft empty)"}
+                        </div>
+                      )}
 
                       <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
@@ -1647,7 +1749,13 @@ export function AskEstateOSPanel({
                                   (!pCard?.recipient && pCard?.channel?.toLowerCase() !== "gmail")
                                 }
                                 className="px-3 py-1.5 rounded-[7px] bg-[#1a73e8] hover:bg-[#1557b0] text-[#FFFFFF] font-semibold text-[11.5px] flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                                title={!pCard?.recipient ? "Cannot dispatch: recipient is missing" : "Approve and send"}
+                                title={
+                                  !pCard?.recipient
+                                    ? isGmailCard
+                                      ? "Choose recipients and send"
+                                      : "Cannot dispatch: recipient is missing"
+                                    : "Approve and send"
+                                }
                               >
                                 {sendingCardId === cardStateKey ? (
                                   <>
@@ -1840,7 +1948,16 @@ export function AskEstateOSPanel({
                   {mailSources.map((s, idx) => (
                     <span key={idx}>
                       {s.href ? (
-                        <a href={s.href} className="underline hover:text-purple-600 dark:hover:text-purple-400 font-medium">
+                        <a
+                          href={s.href}
+                          onClick={(e) => {
+                            if (s.href?.startsWith("/")) {
+                              e.preventDefault();
+                              handleNavigate(s.href);
+                            }
+                          }}
+                          className="underline hover:text-purple-600 dark:hover:text-purple-400 font-medium"
+                        >
                           {s.label}
                         </a>
                       ) : (
@@ -1990,9 +2107,137 @@ export function AskEstateOSPanel({
       });
 
     if (filteredActions.length === 0) return null;
+
+    const queryActions = filteredActions.filter((a) => a.actionType === "query");
+    const nonQueryActions = filteredActions.filter((a) => a.actionType !== "query");
+    const isOtherOpen = activeOtherMsgId === msg.id;
+
+    const submitOtherInput = () => {
+      const val = otherInputText.trim();
+      if (!val || isTyping) return;
+      setActiveOtherMsgId(null);
+      setOtherInputText("");
+      void handleSendQuery(val);
+    };
+
     return (
-      <div className="flex flex-wrap gap-2 mt-1">
-        {filteredActions.map((act, idx) => {
+      <div className="flex flex-col gap-2 mt-1.5 w-full min-w-0">
+        {queryActions.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {queryActions.map((act, idx) => (
+                <button
+                  key={`q-${idx}`}
+                  type="button"
+                  disabled={isTyping}
+                  onClick={() => {
+                    setActiveOtherMsgId(null);
+                    handleActionClick(act);
+                  }}
+                  className={cn(
+                    "px-3 py-1.5 rounded-full text-[12px] font-medium border transition-colors cursor-pointer disabled:opacity-50",
+                    act.isPrimary
+                      ? isMobileGlass
+                        ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-200 hover:bg-cyan-500/30"
+                        : cardDark
+                          ? "bg-[#1E293B] border-[#3B82F6]/50 text-[#93C5FD] hover:bg-[#243247]"
+                          : "bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8] hover:bg-[#DBEAFE]"
+                      : isMobileGlass
+                        ? "bg-white/8 border-white/15 text-white/90 hover:bg-white/14"
+                        : cardDark
+                          ? "bg-[#151A20] border-[#262F3A] text-[#CBD5E1] hover:bg-[#1E252E]"
+                          : "bg-[#F8FAFC] border-[#E2E8F0] text-[#334155] hover:bg-[#F1F5F9]"
+                  )}
+                >
+                  {t(act.label)}
+                </button>
+              ))}
+              <button
+                type="button"
+                disabled={isTyping}
+                onClick={() => {
+                  if (isOtherOpen) {
+                    setActiveOtherMsgId(null);
+                    setOtherInputText("");
+                  } else {
+                    setActiveOtherMsgId(msg.id);
+                    setOtherInputText("");
+                  }
+                }}
+                className={cn(
+                  "px-3 py-1.5 rounded-full text-[12px] font-medium border border-dashed transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1",
+                  isOtherOpen
+                    ? cardDark
+                      ? "bg-[#1E293B] border-[#3B82F6] text-white"
+                      : "bg-slate-900 border-slate-900 text-white"
+                    : isMobileGlass
+                      ? "bg-transparent border-white/25 text-white/80 hover:text-white hover:bg-white/10"
+                      : cardDark
+                        ? "bg-transparent border-[#334155] text-[#94A3B8] hover:text-white hover:border-[#475569]"
+                        : "bg-transparent border-[#CBD5E1] text-[#475569] hover:text-[#0F172A] hover:border-[#94A3B8]"
+                )}
+              >
+                <Pencil className="w-3 h-3" />
+                <span>{language === "nl" ? "Anders…" : "Other…"}</span>
+              </button>
+            </div>
+
+            {isOtherOpen && (
+              <div className="flex items-center gap-1.5 max-w-md">
+                <input
+                  type="text"
+                  autoFocus
+                  value={otherInputText}
+                  onChange={(e) => setOtherInputText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      submitOtherInput();
+                    } else if (e.key === "Escape") {
+                      setActiveOtherMsgId(null);
+                      setOtherInputText("");
+                    }
+                  }}
+                  placeholder={language === "nl" ? "Typ uw eigen antwoord..." : "Type your own answer..."}
+                  aria-label={language === "nl" ? "Typ uw eigen antwoord" : "Type your own answer"}
+                  className={cn(
+                    "flex-1 min-w-0 rounded-xl border px-3 py-1.5 text-[12.5px] outline-none",
+                    cardDark
+                      ? "bg-[#151A20] border-[#334155] text-white placeholder:text-[#64748B] focus:border-[#3B82F6]"
+                      : "bg-white border-[#CBD5E1] text-[#0F172A] placeholder:text-[#94A3B8] focus:border-[#1a73e8]"
+                  )}
+                />
+                <button
+                  type="button"
+                  disabled={!otherInputText.trim() || isTyping}
+                  onClick={submitOtherInput}
+                  aria-label="Send answer"
+                  className="h-8 w-8 rounded-xl bg-[#1a73e8] hover:bg-[#1557b0] text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-40"
+                >
+                  <ArrowUp className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveOtherMsgId(null);
+                    setOtherInputText("");
+                  }}
+                  aria-label="Cancel custom answer"
+                  className={cn(
+                    "h-8 w-8 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer",
+                    cardDark ? "text-[#94A3B8] hover:text-white hover:bg-white/8" : "text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100"
+                  )}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {nonQueryActions.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {nonQueryActions.map((act, idx) => {
           const isMemApprove = act.actionType === "approve_memory";
           const isMemActivating = isMemApprove && approvingMemoryId === act.payload;
           const isMemActivated =
@@ -2070,6 +2315,8 @@ export function AskEstateOSPanel({
             </button>
           );
         })}
+          </div>
+        )}
       </div>
     );
   };
@@ -2269,7 +2516,6 @@ export function AskEstateOSPanel({
             <AstraCharacter
               mood={voiceStageOpen || isListening ? "listening" : "idle"}
               size="lg"
-              showHint
             />
             <h2
               className={cn(
@@ -2281,16 +2527,6 @@ export function AskEstateOSPanel({
                 ? `Hoi ${firstUserName}, waar zullen we mee beginnen?`
                 : `Hey ${firstUserName}, what should we tackle?`}
             </h2>
-            <p
-              className={cn(
-                "mt-1.5 text-[13px] leading-relaxed max-w-[32ch]",
-                isDark ? "text-[#94A3B8]" : "text-[#64748B]"
-              )}
-            >
-              {language === "nl"
-                ? "Vraag over tickets, huurcontracten, achterstanden of conceptberichten — of tik op de microfoon."
-                : "Ask across tickets, leases, arrears, or drafts — or tap the mic to talk."}
-            </p>
 
             {suggestedChips.length > 0 && (
               <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
@@ -2355,7 +2591,7 @@ export function AskEstateOSPanel({
                         )}
                       >
                         <Image
-                          src="/astra-mascot.png"
+                          src="/astra-head.png"
                           alt="Astra"
                           width={24}
                           height={24}
@@ -2610,11 +2846,15 @@ export function AskEstateOSPanel({
         id="aiSidePanel"
         style={!isFullScreen ? { width: agentWidth } : undefined}
         className={cn(
-          "hidden md:flex flex-col justify-between font-sans shrink-0 overflow-hidden relative transition-colors animate-astra-drawer-open",
+          "hidden md:flex flex-col justify-between font-sans shrink-0 overflow-hidden transition-colors animate-astra-drawer-open",
           isDark ? "bg-[#0E1113]" : "bg-white",
-          isFullScreen
-            ? "absolute inset-0 z-30 m-0 mr-[10px] mb-[10px] h-[calc(100%-10px)] rounded-[14px] border border-[#162B45] shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
-            : "fixed inset-0 z-50 md:relative md:inset-auto md:z-10 shrink-0 m-0 md:mr-[10px] md:mb-[10px] h-full md:h-[calc(100%-10px)] rounded-[14px] border border-[#162B45] shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
+          persistentShell
+            ? isFullScreen
+              ? "md:absolute md:inset-0 md:top-[58px] md:z-40 m-0 md:mr-[10px] md:mb-[10px] md:h-[calc(100%-68px)] rounded-[14px] border border-[#162B45] shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
+              : "md:absolute md:top-[58px] md:right-0 md:bottom-0 md:z-20 m-0 md:mr-[10px] md:mb-[10px] md:h-[calc(100%-68px)] rounded-[14px] border border-[#162B45] shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
+            : isFullScreen
+              ? "absolute inset-0 z-30 m-0 mr-[10px] mb-[10px] h-[calc(100%-10px)] rounded-[14px] border border-[#162B45] shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
+              : "fixed inset-0 z-50 md:relative md:inset-auto md:z-10 shrink-0 m-0 md:mr-[10px] md:mb-[10px] h-full md:h-[calc(100%-10px)] rounded-[14px] border border-[#162B45] shadow-[0_2px_8px_rgba(0,0,0,0.2)]"
         )}
       >
         {/* Flying Hero Layer (GPU-composited arc flight from center stage into top-left header slot) */}
@@ -2632,15 +2872,15 @@ export function AskEstateOSPanel({
               height: dockFlight.height,
             }}
           >
-            <div className="relative w-[220px] h-[210px] flex items-center justify-center">
+            <div className="relative w-[176px] h-[168px] flex items-center justify-center">
               <div className="absolute inset-4 rounded-full bg-orange-400/25 blur-2xl" />
               <Image
-                src="/astra-mascot.png"
+                src="/astra-head.png"
                 alt=""
-                width={200}
-                height={200}
+                width={176}
+                height={176}
                 priority
-                className="relative w-[196px] h-[196px] object-contain drop-shadow-[0_14px_26px_rgba(255,122,20,0.42)]"
+                className="relative w-[160px] h-[160px] object-contain drop-shadow-[0_14px_26px_rgba(255,122,20,0.42)]"
               />
             </div>
           </div>
@@ -2982,9 +3222,6 @@ export function AskEstateOSPanel({
                       size="lg"
                     />
                   </div>
-                  <span className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500 select-none">
-                    Drag to rotate · Click to wave
-                  </span>
                   <h2
                     className={cn(
                       "mt-3 text-[21px] font-semibold tracking-[-0.02em] leading-snug balance",
@@ -2995,16 +3232,6 @@ export function AskEstateOSPanel({
                       ? `Hoi ${firstUserName}, waar zullen we mee beginnen?`
                       : `Hey ${firstUserName}, what should we tackle?`}
                   </h2>
-                  <p
-                    className={cn(
-                      "mt-1.5 text-[13px] leading-relaxed max-w-[34ch] mx-auto",
-                      isDark ? "text-[#94A3B8]" : "text-[#64748B]"
-                    )}
-                  >
-                    {language === "nl"
-                      ? "Vraag over tickets, huurcontracten, achterstanden of conceptberichten — of tik op de microfoon."
-                      : "Ask across tickets, leases, arrears, or drafts — or tap the mic to talk."}
-                  </p>
 
                   {suggestedChips.length > 0 && (
                     <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
@@ -3057,7 +3284,6 @@ export function AskEstateOSPanel({
                       <AstraCharacter
                         mood={isListening ? "listening" : isTyping ? "thinking" : "idle"}
                         size="lg"
-                        showHint
                       />
                     </div>
                   )}
@@ -3109,7 +3335,7 @@ export function AskEstateOSPanel({
                               )}
                             >
                               <Image
-                                src="/astra-mascot.png"
+                                src="/astra-head.png"
                                 alt="Astra"
                                 width={24}
                                 height={24}

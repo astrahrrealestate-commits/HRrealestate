@@ -1,20 +1,21 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
+import React, { Suspense } from "react";
 import { TopCommandBar } from "@/components/layout/TopCommandBar";
 import { MobileTabBar } from "@/components/layout/MobileTabBar";
-import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
+import { AstraDockSlot } from "@/components/assistant/AstraDockSlot";
+import { useSuperAgent } from "@/context/SuperAgentContext";
 import { DocumentLibrarySection } from "@/components/knowledge/DocumentLibrarySection";
 import { Loader2 } from "lucide-react";
 
 export default function DocumentsPage() {
-  const [isAskAgentOpen, setIsAskAgentOpen] = useState(false);
+  const superAgent = useSuperAgent();
 
   return (
-    <div className="flex h-dvh bg-[var(--bg)] text-[var(--ink)] overflow-hidden">
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
-        <TopCommandBar pageTitle="Documents" hideSearch onAskAgent={() => setIsAskAgentOpen(true)} />
-        <main className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 lg:p-8 space-y-6 pb-24 md:pb-8">
+    <div className="h-dvh w-full bg-[#0A1B2F] flex flex-col font-sans text-[var(--ink)] overflow-hidden">
+      <TopCommandBar pageTitle="Documents" hideSearch onAskAgent={superAgent.toggleOpen} />
+      <div className="flex-1 flex flex-row overflow-hidden min-h-0 w-full relative">
+        <main className="flex-1 m-0 md:mr-[10px] md:mb-[10px] bg-[var(--pane)] md:rounded-[14px] md:border md:border-[#162B45] overflow-y-auto overflow-x-hidden p-4 sm:p-6 lg:p-8 space-y-6 pb-24 md:pb-8">
           <div className="max-w-5xl mx-auto">
             <Suspense
               fallback={
@@ -28,9 +29,9 @@ export default function DocumentsPage() {
             </Suspense>
           </div>
         </main>
+        <AstraDockSlot currentPageName="Documents" />
       </div>
       <MobileTabBar />
-      <AskEstateOSPanel isOpen={isAskAgentOpen} onClose={() => setIsAskAgentOpen(false)} />
     </div>
   );
 }

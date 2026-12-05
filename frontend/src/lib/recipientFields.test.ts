@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   addAddresses,
+  formatForwardedBlock,
+  forwardSubject,
   hasReplyAll,
   readRecipientFields,
   replySubject,
@@ -82,5 +84,34 @@ describe("readRecipientFields", () => {
     expect(readRecipientFields({ prefilled, typedTo: null, cc: ["oops"], bcc: [] }).error).toBe(
       "Invalid email address: oops"
     );
+  });
+});
+
+describe("forwardSubject", () => {
+  it("strips Re: and prefixes Fwd: once", () => {
+    expect(forwardSubject("Bathroom leak")).toBe("Fwd: Bathroom leak");
+    expect(forwardSubject("Re: Re: Bathroom leak")).toBe("Fwd: Bathroom leak");
+    expect(forwardSubject("Fwd: Bathroom leak")).toBe("Fwd: Bathroom leak");
+    expect(forwardSubject("   ")).toBe("Fwd:");
+  });
+});
+
+describe("formatForwardedBlock", () => {
+  it("formats a Gmail-style forwarded header and body", () => {
+    const out = formatForwardedBlock({
+      senderName: "A. Jansen",
+      senderContact: "a.jansen@gmail.com",
+      sentAt: "2026-12-05T09:00:00Z",
+      subject: "Bathroom leak",
+      to: ["beheer@hrrealestate.nl"],
+      cc: ["partner@hrrealestate.nl"],
+      body: "Water dripping from ceiling.",
+    });
+    expect(out).toContain("---------- Forwarded message ---------");
+    expect(out).toContain("From: A. Jansen <a.jansen@gmail.com>");
+    expect(out).toContain("Subject: Bathroom leak");
+    expect(out).toContain("To: beheer@hrrealestate.nl");
+    expect(out).toContain("Cc: partner@hrrealestate.nl");
+    expect(out).toContain("Water dripping from ceiling.");
   });
 });

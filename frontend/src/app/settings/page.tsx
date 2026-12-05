@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SETTING_GROUPS } from "@/data/settingsMockData";
-import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
+import { AstraDockSlot } from "@/components/assistant/AstraDockSlot";
 import { ResizeHandle, usePersistedPaneSize } from "@/components/ui/ResizableSplit";
 import { MemoryRulesManager } from "@/components/settings/MemoryRulesManager";
 import { PauseSendingCard } from "@/components/settings/PauseSendingCard";
@@ -274,7 +274,7 @@ function SettingsContent() {
             </div>
           </div>
 
-          <AskEstateOSPanel currentPageName="Settings" />
+          <AstraDockSlot currentPageName="Settings" />
         </div>
       </div>
 

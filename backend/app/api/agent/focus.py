@@ -45,11 +45,12 @@ def switch_focus(
 ) -> tuple[dict[str, Any], bool]:
     """Re-anchor conversation focus when the owner explicitly selects a different screen item.
 
-    Preserves conversation history while dropping stale entity hints (recipient, unit, contractor, old case)
-    from an earlier item so pronouns like 'this mail' resolve to the newly opened item.
+    Preserves conversation history and conversation focus (such as another case being drafted or a pending follow-up)
+    while the open screen item stays unchanged; drops stale entity hints only when the screen selection changes.
     """
-    prev_case = str(current.get("case_id") or "")
-    prev_thread = str(current.get("thread_key") or "")
+    has_screen_keys = "screen_case_id" in current or "screen_thread_key" in current
+    prev_case = str((current.get("screen_case_id") if has_screen_keys else current.get("case_id")) or "")
+    prev_thread = str((current.get("screen_thread_key") if has_screen_keys else current.get("thread_key")) or "")
     new_case = (open_case_id or "").strip()
     new_thread = (open_thread_key or "").strip()
 
@@ -59,18 +60,57 @@ def switch_focus(
         )
         if switched or not current:
             reanchored: dict[str, Any] = {"case_id": new_case}
+            if has_screen_keys:
+                reanchored["screen_case_id"] = new_case
             if new_thread:
                 reanchored["thread_key"] = new_thread
+                if has_screen_keys:
+                    reanchored["screen_thread_key"] = new_thread
             return reanchored, switched
         return dict(current), False
 
     if new_thread:
         switched = bool(prev_thread and prev_thread != new_thread) or bool(prev_case)
         if switched or not current:
-            return {"thread_key": new_thread}, switched
+            reanchored = {"thread_key": new_thread}
+            if has_screen_keys:
+                reanchored["screen_thread_key"] = new_thread
+            return reanchored, switched
         return dict(current), False
 
     return dict(current), False
+
+
+def followup_focus_lines(followup: Mapping[str, Any] | None) -> list[str]:
+    """Format a pending follow-up question and its partial slots for the planner's Active Thread Focus block."""
+    if not isinstance(followup, Mapping) or not followup:
+        return []
+    lines: list[str] = []
+    if question := str(followup.get("question") or "").strip():
+        lines.append(f"• Pending Follow-up Question (owner is replying to this now): {question[:300]}")
+    if orig := str(followup.get("original_query") or "").strip():
+        lines.append(f"• Original Request Before Follow-up: {orig[:300]}")
+    details: list[str] = []
+    for key, label in (
+        ("intent", "intent"),
+        ("reason", "clarifying"),
+        ("copy_kind", "copy"),
+        ("person", "person"),
+        ("place", "place"),
+        ("trade", "trade"),
+        ("on", "date"),
+        ("at", "time"),
+        ("calendar_action", "calendar_action"),
+    ):
+        val = followup.get(key)
+        if val:
+            details.append(f"{label}={val}")
+    if details:
+        lines.append(f"• Pending Slots: {', '.join(details)}")
+    opts = followup.get("options")
+    if isinstance(opts, list) and opts:
+        lines.append(f"• Offered Options: {', '.join(str(o) for o in opts[:4])}")
+    return lines
 
 
 def new_chat_fact(prior_turns: int) -> str:

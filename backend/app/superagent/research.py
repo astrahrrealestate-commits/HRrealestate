@@ -152,16 +152,24 @@ def _add_search_tools(agent: Agent[SuperAgentDeps, SourcedAnswer]) -> None:
         date_from: str | None = None,
         date_to: str | None = None,
         channel: str | None = None,
+        important_only: bool = False,
     ) -> str:
         """Search emails, attachments and WhatsApp messages (notices, quotes, inspections, promises, chat) by keywords
-        and/or date range (YYYY-MM-DD)."""
+        and/or date range (YYYY-MM-DD). Set important_only=True to restrict to emergency/high-priority threads."""
         if not ctx.deps.take_call():
             return NO_MORE_LOOKUPS
-        if date_from is None and date_to is None and channel is None:
+        if date_from is None and date_to is None and channel is None and not important_only:
             text, hits = _safely(_messages, ctx.deps, query)
         else:
             text, hits = _safely(
-                lambda deps, q: _messages_filtered(deps, q, date_from=date_from, date_to=date_to, channel=channel),
+                lambda deps, q: _messages_filtered(
+                    deps,
+                    q,
+                    date_from=date_from,
+                    date_to=date_to,
+                    channel=channel,
+                    important_only=important_only,
+                ),
                 ctx.deps,
                 query,
             )

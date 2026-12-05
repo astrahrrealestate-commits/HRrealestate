@@ -22,6 +22,19 @@ def is_new_mail(action: ActionRow) -> bool:
     return (action.payload or {}).get("compose") is True
 
 
+def is_forward(action: ActionRow) -> bool:
+    """Set by the owner's Forward action in Inbox only; standalone email with explicit `owner_to`."""
+    return (action.payload or {}).get("forward") is True
+
+
+def forward_recipient(action: ActionRow) -> str:
+    """Forwarded emails must always name an explicit owner-typed To address."""
+    raw = (action.payload or {}).get("owner_to")
+    if not raw or not str(raw).strip():
+        raise SendBlockedError("forwarded email requires an explicit recipient address")
+    return typed_email(raw)
+
+
 def new_mail_contact(session: Session, action: ActionRow) -> str:
     return composed_recipient(session, action.company_id, action.case_id, (action.payload or {}).get("compose_to"))
 

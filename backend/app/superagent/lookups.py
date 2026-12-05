@@ -4,6 +4,7 @@ and never a model call inside an open database session."""
 
 import contextlib
 import json
+import re
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
@@ -16,8 +17,8 @@ from app.channels.registry import search_client
 from app.context.budget import clip
 from app.contracts import Category
 from app.core.ids import case_ref
-from app.core.localtime import to_local
-from app.db.models import Case, Person, Unit
+from app.core.localtime import as_utc, resolve_timezone, to_local
+from app.db.models import Case, Company, Person, Unit
 from app.db.models.calendar import CalendarEventRow
 from app.llm.render import one_line
 from app.pipeline.case_repo import OPEN_STATES
@@ -32,6 +33,76 @@ from app.tools.message_rag.search import search_messages
 from app.tools.query_agent.agent import run_query_agent
 
 MAX_WEB_PAGES = 5
+DATE_BROWSE_LIMIT = 40
+_DATE_BROWSE_FILLER = frozenset(
+    {
+        "all",
+        "alle",
+        "april",
+        "august",
+        "augustus",
+        "belangrijk",
+        "belangrijke",
+        "bericht",
+        "berichten",
+        "de",
+        "december",
+        "deze",
+        "e-mail",
+        "e-mails",
+        "email",
+        "emails",
+        "februari",
+        "february",
+        "for",
+        "from",
+        "gisteren",
+        "het",
+        "important",
+        "in",
+        "januari",
+        "january",
+        "juli",
+        "july",
+        "june",
+        "juni",
+        "latest",
+        "maand",
+        "maart",
+        "mail",
+        "mails",
+        "march",
+        "may",
+        "mei",
+        "message",
+        "messages",
+        "month",
+        "new",
+        "nieuw",
+        "nieuwe",
+        "november",
+        "novembers",
+        "october",
+        "oktober",
+        "on",
+        "op",
+        "prioriteit",
+        "priority",
+        "recent",
+        "september",
+        "the",
+        "this",
+        "today",
+        "urgent",
+        "urgente",
+        "van",
+        "vandaag",
+        "week",
+        "what",
+        "which",
+        "yesterday",
+    }
+)
 
 
 def plural(n: int, one: str, many: str) -> str:
@@ -65,13 +136,15 @@ def messages_filtered(
     date_from: str | None = None,
     date_to: str | None = None,
     channel: str | None = None,
+    important_only: bool = False,
 ) -> tuple[str, int]:
     chan = channel.strip().lower() if isinstance(channel, str) and channel.strip() else None
     if chan not in ("gmail", "whatsapp"):
         chan = None
     df = parse_iso_date(date_from)
     dt = parse_iso_date(date_to)
-    return message_lines(deps, query, "%Y-%m-%d %H:%M", channel=chan, date_from=df, date_to=dt)
+    extra: dict[str, Any] = {"important_only": True} if important_only else {}
+    return message_lines(deps, query, "%Y-%m-%d %H:%M", channel=chan, date_from=df, date_to=dt, **extra)
 
 
 def messages(deps: SuperAgentDeps, query: str) -> tuple[str, int]:
@@ -90,22 +163,37 @@ def browse(filters: dict[str, Any]) -> bool:
     return any(v is not None for v in filters.values())
 
 
+def _is_generic_date_browse(query: str, filters: dict[str, Any]) -> bool:
+    """True when a date-range lookup passes only generic mail/time filler words rather than a topic."""
+    if filters.get("date_from") is None and filters.get("date_to") is None:
+        return False
+    tokens = re.findall(r"[a-z0-9-]+", query.lower())
+    return not tokens or all(tok in _DATE_BROWSE_FILLER for tok in tokens)
+
+
 def message_lines(deps: SuperAgentDeps, query: str, stamp: str, **filters: Any) -> tuple[str, int]:
     """Candidates first, then the reranker once the session is closed; a date-only search has no question to rank by."""
-    limit = RERANK_TOP if query.strip() else MAX_HITS
+    effective_query = "" if _is_generic_date_browse(query, filters) else query
+    has_date_filter = filters.get("date_from") is not None or filters.get("date_to") is not None
+    limit = RERANK_TOP if effective_query.strip() else (DATE_BROWSE_LIMIT if has_date_filter else MAX_HITS)
     with Session(deps.engine) as session:
-        hits = search_messages(session, deps.company_id, query, deps.embedder, limit=limit, **filters)
-    if query.strip():
-        helpful = rerank_hits(deps.engine, deps.settings, deps.company_id, query, hits, embedder=deps.embedder)
+        company_tz = resolve_timezone(session.scalar(select(Company.timezone).where(Company.id == deps.company_id)))
+        hits = search_messages(
+            session, deps.company_id, effective_query, deps.embedder, tz=company_tz, limit=limit, **filters
+        )
+    if effective_query.strip():
+        helpful = rerank_hits(
+            deps.engine, deps.settings, deps.company_id, effective_query, hits, embedder=deps.embedder
+        )
         # "new messages today" has no passage that answers it: a search with a date or channel lists what it found
         hits = (helpful or (hits if browse(filters) else []))[:MAX_HITS]
     lines = []
     for h in hits:
-        who, when = h.person_name or "unknown", h.last_sent_at.strftime(stamp)
+        local_when = as_utc(h.last_sent_at).astimezone(company_tz)
+        who, when = h.person_name or "unknown", local_when.strftime(stamp)
         ref = deps.sources.add("message", str(h.first_message_id), f"{who}, {h.channel}, {when[:10]}")
-        lines.append(
-            f"[{ref}] {when} {h.channel} | {who} | {h.unit_address or '-'}: {chunk(h.text, query, deps.embedder)}"
-        )
+        body_snippet = chunk(h.text, effective_query, deps.embedder)
+        lines.append(f"[{ref}] {when} {h.channel} | {who} | {h.unit_address or '-'}: {body_snippet}")
     return "\n".join(lines), len(lines)
 
 

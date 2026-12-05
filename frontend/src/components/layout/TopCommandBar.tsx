@@ -105,21 +105,38 @@ export function TopCommandBar({
             type="button"
             onClick={handleToggleAstra}
             className={cn(
-              "rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer select-none shrink-0 bg-white border-2 overflow-hidden",
+              "flex items-center justify-center transition-all duration-200 cursor-pointer select-none shrink-0 overflow-hidden",
               superAgent.isOpen
-                ? "w-[38px] h-[38px] p-0.5 border-[#FF7A14]/75 shadow-[0_0_10px_rgba(255,122,20,0.35)]"
-                : "w-[46px] h-[46px] p-0.5 border-[#FF7A14] ring-2 ring-[#FF7A14]/35 shadow-[0_0_18px_rgba(255,122,20,0.55)] hover:scale-105 hover:shadow-[0_0_24px_rgba(255,122,20,0.7)]"
+                ? "w-[38px] h-[38px] p-0.5 rounded-full bg-white border-2 border-[#FF7A14]/75 shadow-[0_0_10px_rgba(255,122,20,0.35)]"
+                : "h-[38px] pl-1 pr-3.5 gap-2 rounded-full bg-white/10 hover:bg-white/15 text-white border border-[#FF7A14]/80 shadow-[0_0_14px_rgba(255,122,20,0.35)] hover:shadow-[0_0_20px_rgba(255,122,20,0.55)]"
             )}
-            title={superAgent.isOpen ? "Close Astra" : "Open Astra"}
-            aria-label={superAgent.isOpen ? "Close Astra" : "Open Astra"}
+            title={superAgent.isOpen ? "Close Astra" : t("agent.ask_placeholder", "Ask Astra")}
+            aria-label={superAgent.isOpen ? "Close Astra" : t("agent.ask_placeholder", "Ask Astra")}
           >
-            <Image
-              src="/astra-mascot.png"
-              alt="Astra"
-              width={40}
-              height={40}
-              className="w-full h-full rounded-full object-contain scale-110"
-            />
+            {superAgent.isOpen ? (
+              <Image
+                src="/astra-head.png"
+                alt="Astra"
+                width={36}
+                height={36}
+                className="w-full h-full rounded-full object-contain scale-105"
+              />
+            ) : (
+              <>
+                <span className="w-[30px] h-[30px] rounded-full bg-white p-0.5 flex items-center justify-center shrink-0 overflow-hidden">
+                  <Image
+                    src="/astra-head.png"
+                    alt=""
+                    width={28}
+                    height={28}
+                    className="w-full h-full object-contain scale-105"
+                  />
+                </span>
+                <span className="text-[12.5px] font-semibold tracking-tight whitespace-nowrap">
+                  {t("agent.ask_placeholder", "Ask Astra")}
+                </span>
+              </>
+            )}
           </button>
         )}
       </div>

@@ -152,6 +152,7 @@ class BriefingOut(BaseModel):
     overdue_waits: list[str]
     exceptions: list[str]
     stats: dict[str, int]
+    timeline_overview: list[str] = Field(default_factory=list)
 
 
 class ActivityItem(BaseModel):

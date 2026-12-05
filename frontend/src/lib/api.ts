@@ -225,6 +225,7 @@ export async function getInboxThreads(
                 subject: m.subject,
                 to: Array.isArray(m.to) ? m.to : undefined,
                 cc: Array.isArray(m.cc) ? m.cc : undefined,
+                replyAllCc: Array.isArray(m.replyAllCc) ? m.replyAllCc : undefined,
                 replyTo: m.replyTo,
                 attachments: m.attachments || [],
               }))
@@ -361,6 +362,7 @@ export async function approveInboxDraft(
         cc: recipients?.cc ?? [],
         bcc: recipients?.bcc ?? [],
         subject: recipients?.subject ?? null,
+        signature: recipients?.signature ?? null,
       }),
       signal: AbortSignal.timeout(25000), // Real Gmail API dispatch takes 5-8s
     });
@@ -426,6 +428,9 @@ export async function sendThreadReply(
         shown_to: recipients?.shownTo ?? null,
         cc: recipients?.cc ?? [],
         bcc: recipients?.bcc ?? [],
+        subject: recipients?.subject ?? null,
+        forward: Boolean(recipients?.forward),
+        signature: recipients?.signature ?? null,
       }),
       signal: AbortSignal.timeout(25000),
     });
@@ -714,7 +719,15 @@ export async function updateDraft(
 
 export async function sendDraft(
   draftId: string,
-  payload: { choice?: string; body?: string; to?: string; cc?: string[]; bcc?: string[]; subject?: string }
+  payload: {
+    choice?: string;
+    body?: string;
+    to?: string;
+    cc?: string[];
+    bcc?: string[];
+    subject?: string;
+    signature?: string | null;
+  }
 ): Promise<{ ok: boolean; delivered?: Delivery; error?: string }> {
   try {
     const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/drafts/${encodeURIComponent(draftId)}/send`, {
@@ -1970,10 +1983,20 @@ export interface OwnerPersona {
   name: string;
   filename: string | null;
   content: string;
+  email_signature?: string | null;
+  signature_enabled?: boolean;
+  suggested_signature?: string | null;
   version: number;
   is_default: boolean;
   updated_at: string;
   max_chars: number;
+  max_signature_chars?: number;
+}
+
+export interface InboxSignatureSettings {
+  emailSignature: string | null;
+  signatureEnabled: boolean;
+  suggestedSignature: string | null;
 }
 
 const PERSONA_HEADERS = {
@@ -2018,6 +2041,42 @@ export async function saveOwnerPersona(data: {
   } catch {
     return { error: "Backend unreachable. The persona was not saved." };
   }
+}
+
+export async function saveEmailSignature(data: {
+  email_signature: string | null;
+  signature_enabled: boolean;
+}): Promise<{ persona: OwnerPersona } | { error: string }> {
+  await ensureAuthenticated();
+  try {
+    const res = await apiFetch(`${BACKEND_BASE_URL}/api/v1/persona/signature`, {
+      method: "PUT",
+      headers: PERSONA_HEADERS,
+      credentials: "include",
+      body: JSON.stringify(data),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.ok) return { persona: await res.json() };
+    const body = await res.json().catch(() => null);
+    return { error: typeof body?.detail === "string" ? body.detail : "Could not save signature." };
+  } catch {
+    return { error: "Backend unreachable. The signature was not saved." };
+  }
+}
+
+export async function getInboxSignature(): Promise<InboxSignatureSettings | null> {
+  await ensureAuthenticated();
+  try {
+    const res = await apiFetch(`${BACKEND_BASE_URL}/api/inbox/signature`, {
+      headers: PERSONA_HEADERS,
+      credentials: "include",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (res.ok) return await res.json();
+  } catch {
+    // Graceful fallback when backend is offline
+  }
+  return null;
 }
 
 export async function resetOwnerPersona(): Promise<OwnerPersona | null> {
@@ -2443,6 +2502,7 @@ export interface EnhanceDraftResult {
   commitments: string[];
   rawCommitments?: string[];
   commitmentsByVariant?: string[][];
+  checksByVariant?: import("@/types/dashboard").DraftCheck[][];
   approvalId?: string | null;
   draftVersion?: number | null;
   sourcesUsed?: string[];

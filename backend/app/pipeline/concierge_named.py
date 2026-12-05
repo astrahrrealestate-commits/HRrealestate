@@ -95,7 +95,7 @@ def _involves(session: Session, company_id: UUID, case: Case, people: Sequence[U
 
 
 def _mentions(session: Session, company_id: UUID, case_id: UUID, address: str) -> bool:
-    """The address wrote on the case or is named in it (a delivery notice names the address that failed)."""
+    """The address wrote on the case, is named in it, or is the target of an outbound compose draft on the case."""
     found = session.scalar(
         select(MessageRow.id)
         .join(CaseLink, CaseLink.message_id == MessageRow.id)
@@ -110,7 +110,30 @@ def _mentions(session: Session, company_id: UUID, case_id: UUID, address: str) -
         )
         .limit(1)
     )
-    return found is not None
+    if found is not None:
+        return True
+    target = address.strip().casefold()
+    if not target:
+        return False
+    payloads = session.scalars(
+        select(ActionRow.payload).where(
+            ActionRow.company_id == company_id,
+            ActionRow.case_id == case_id,
+            ActionRow.type == ActionType.reply_draft,
+        )
+    )
+    for payload in payloads:
+        if not isinstance(payload, dict):
+            continue
+        for key in ("compose_to", "suggested_to", "owner_to", "to", "recipient"):
+            val = payload.get(key)
+            if isinstance(val, str) and val.strip().casefold() == target:
+                return True
+        for key in ("suggested_cc", "suggested_bcc", "cc", "bcc"):
+            vals = payload.get(key)
+            if isinstance(vals, list) and any(isinstance(v, str) and v.strip().casefold() == target for v in vals):
+                return True
+    return False
 
 
 def _open_cases(session: Session, company_id: UUID, about: object) -> list[Case]:

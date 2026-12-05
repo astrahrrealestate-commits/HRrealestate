@@ -16,10 +16,18 @@ from app.channels.whatsapp import payloads
 from app.contracts import Channel, OutboundMode
 from app.db.models import ActionRow, Company, MessageRow
 from app.sender.errors import SendBlockedError
-from app.sender.gmail_reply import assert_addressee, attachment_ids, email_plan, thread_subject
-from app.sender.gmail_target import copy_list, final_to, is_new_mail, new_mail_contact
+from app.sender.gmail_reply import assert_addressee, attachment_ids, email_plan, thread_mailbox, thread_subject
+from app.sender.gmail_target import (
+    copy_list,
+    final_to,
+    forward_recipient,
+    is_forward,
+    is_new_mail,
+    new_mail_contact,
+)
 from app.sender.plan import Plan
-from app.sender.recipient import tenant_recipient, whatsapp_window_open
+from app.sender.recipient import latest_inbound, tenant_recipient, whatsapp_window_open
+from app.sender.signature import append_signature
 
 WINDOW_CLOSED = "WhatsApp window closed: the tenant wrote more than 23 h ago; reply by email or wait"
 UNSUPPORTED_CHANNEL = "unsupported reply channel"
@@ -53,9 +61,19 @@ def _checked_body(body: str, channel: Channel) -> str:
 
 
 def tenant_gmail(session: Session, action: ActionRow, body: str, key: str) -> Plan:
-    """A reply in the thread of the contact's own latest message, or a brand-new mail; `final_to` says to whom. A
-    typed To replaces the address only. A reply's subject comes from the stored thread, never from the proposal
-    (model text Harjot did not see as the subject)."""
+    """A reply in the thread of the contact's own latest message, a standalone forward, or a brand-new mail;
+    `final_to` says to whom. A typed To replaces the address only. A reply's subject comes from the stored thread,
+    never from the proposal (model text Harjot did not see as the subject)."""
+    force_send = (action.payload or {}).get("send_mode") == "send"
+    checked_body = _checked_body(body, Channel.gmail)
+    signed_body = append_signature(checked_body, (action.payload or {}).get("signature"))
+    if is_forward(action):
+        origin = latest_inbound(session, action.company_id, action.case_id, Channel.gmail)
+        mailbox = thread_mailbox(session, origin) if origin is not None else None
+        subject = str((action.payload or {}).get("subject") or "").strip() or "Fwd:"
+        to = forward_recipient(action)
+        plan = email_plan(session, action, None, to, subject, signed_body, key, mailbox=mailbox)
+        return replace(plan, tenant_send=True, force_send=force_send, case_id=action.case_id)
     msg: MessageRow | None = None
     if is_new_mail(action):
         derive = partial(new_mail_contact, session, action)
@@ -65,8 +83,7 @@ def tenant_gmail(session: Session, action: ActionRow, body: str, key: str) -> Pl
         derive = partial(str, contact)
     subject = thread_subject(msg.meta.get("subject")) if msg is not None else ""
     to = final_to(action, derive)
-    plan = email_plan(session, action, msg, to, subject, _checked_body(body, Channel.gmail), key)
-    force_send = (action.payload or {}).get("send_mode") == "send"
+    plan = email_plan(session, action, msg, to, subject, signed_body, key)
     return replace(plan, tenant_send=True, force_send=force_send, case_id=action.case_id)
 
 
@@ -134,6 +151,8 @@ def _approved_target(session: Session, company_id: UUID, case_id: UUID, plan: Pl
     contact = partial(_contact_address, session, company_id, case_id, plan.channel)
     if action is None or plan.channel is not Channel.gmail:
         return contact()
+    if is_forward(action):
+        return forward_recipient(action)
     return final_to(action, partial(new_mail_contact, session, action) if is_new_mail(action) else contact)
 
 

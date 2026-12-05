@@ -7,7 +7,7 @@ from app.llm.calls import AgentSpec
 from app.llm.prompts import LoadedPrompt
 from app.llm.render import data_block
 
-MAX_INSTRUCTION_CHARS = 200
+MAX_INSTRUCTION_CHARS = 1200
 MAX_DRAFT_CHARS = 6000
 
 
@@ -22,7 +22,7 @@ def _clean_variants(output: StyleRewriteOutput, _loaded: LoadedPrompt) -> StyleR
 
 ENHANCE_STYLE = AgentSpec(
     name="enhance_style",
-    prompt=PromptRef(name="enhance_style", version="v1"),
+    prompt=PromptRef(name="enhance_style", version="v3"),
     output_type=StyleRewriteOutput,
     finalize=_clean_variants,
     thinking=False,
@@ -32,7 +32,7 @@ ENHANCE_STYLE = AgentSpec(
 # The same writer with a `<lookup>` block of untrusted text (concierge steps that build on a lookup, ADR 0027).
 ENHANCE_STYLE_LOOKUP = AgentSpec(
     name="enhance_style",
-    prompt=PromptRef(name="enhance_style", version="v2"),
+    prompt=PromptRef(name="enhance_style", version="v4"),
     output_type=StyleRewriteOutput,
     finalize=_clean_variants,
     thinking=False,

@@ -23,6 +23,7 @@ from app.channels.gmail.google import GmailApiError
 from app.channels.gmail.html_sanitize import sanitize_email_html
 from app.channels.gmail.mime import parse_email
 from app.channels.gmail.ports import GmailFolderMailbox
+from app.context.persona import clean_signature
 from app.contracts import ActionType, ButtonChoice, Category, Channel, Direction, Urgency
 from app.contracts.message import normalise_identity
 from app.core.errors import GmailNotConnectedError, UnsafeConfigurationError
@@ -89,6 +90,7 @@ class UpdateDraftRequest(BaseModel):
     cc: list[str] | None = Field(default=None, max_length=20)
     bcc: list[str] | None = Field(default=None, max_length=20)
     subject: str | None = Field(default=None, max_length=300)
+    signature: str | None = Field(default=None, max_length=1200)
     body: str | None = Field(default=None, max_length=20000)
 
 
@@ -99,6 +101,7 @@ class SendDraftRequest(BaseModel):
     cc: list[str] | None = Field(default=None, max_length=20)
     bcc: list[str] | None = Field(default=None, max_length=20)
     subject: str | None = Field(default=None, max_length=300)
+    signature: str | None = Field(default=None, max_length=1200)
 
 
 def _valid_email(raw: str) -> str:
@@ -551,6 +554,9 @@ def send_draft(
                 raise HTTPException(status_code=422, detail="Draft body cannot be blank")
 
             payload["send_mode"] = "send"
+            sig_clean = clean_signature(req.signature)
+            if sig_clean:
+                payload["signature"] = sig_clean
             action.payload = payload
             action.status = ActionStatus.approved
             approval = Approval(
@@ -588,6 +594,9 @@ def send_draft(
             except dashboard_decisions.NotEditableError:
                 raise HTTPException(status_code=409, detail="approval_not_editable") from None
             target.action.payload = {**target.action.payload, "send_mode": "send"}
+            sig_clean = clean_signature(req.signature)
+            if sig_clean:
+                target.action.payload = {**target.action.payload, "signature": sig_clean}
             if target.case is not None:
                 inbox_decide.record_dispatch(session, target.case, target.action, now)
             if outcome.decision is None:

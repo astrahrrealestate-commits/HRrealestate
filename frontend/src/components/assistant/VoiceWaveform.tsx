@@ -7,6 +7,8 @@ interface VoiceWaveformProps {
   active: boolean;
   isDark?: boolean;
   compact?: boolean;
+  /** Keep false while Web SpeechRecognition is active so a second mic stream never interrupts capture on Windows/Bluetooth mics. */
+  useMicStream?: boolean;
   className?: string;
 }
 
@@ -14,13 +16,13 @@ const COMPACT_PROFILE = [0.45, 0.72, 1.0, 0.65, 0.9, 0.78, 0.94, 0.56, 0.38];
 const FULL_PROFILE = [0.42, 0.56, 0.62, 1.0, 0.66, 0.88, 0.74, 0.86, 0.92, 0.45, 0.52, 0.36];
 
 /**
- * Compact inline multi-bar audio waveform that lives inside the composer voice orb/pill
- * and reacts smoothly to live Web Audio microphone frequencies while the user speaks.
+ * Compact inline multi-bar audio waveform that lives inside the composer voice orb/pill.
  */
 export function VoiceWaveform({
   active,
   isDark = false,
   compact = true,
+  useMicStream = false,
   className,
 }: VoiceWaveformProps) {
   const profile = compact ? COMPACT_PROFILE : FULL_PROFILE;
@@ -40,7 +42,7 @@ export function VoiceWaveform({
     let micStream: MediaStream | null = null;
     let disposed = false;
 
-    if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia) {
+    if (useMicStream && typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia) {
       navigator.mediaDevices
         .getUserMedia({ audio: true })
         .then((stream) => {
@@ -117,7 +119,7 @@ export function VoiceWaveform({
       if (micStream) micStream.getTracks().forEach((tr) => tr.stop());
       if (audioCtx) void audioCtx.close().catch(() => {});
     };
-  }, [active, barCount, compact, profile]);
+  }, [active, barCount, compact, profile, useMicStream]);
 
   return (
     <div

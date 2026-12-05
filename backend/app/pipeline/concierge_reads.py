@@ -1,6 +1,7 @@
 """Read intents of the concierge plan: answers and listings from existing company-scoped reads. No state changes."""
 
 import re
+from collections.abc import Sequence
 from dataclasses import asdict
 from datetime import UTC, date, timedelta
 from typing import Any
@@ -11,6 +12,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.contracts import Channel, PlanStep
+from app.contracts.sourced_answer import Source
 from app.core import rent_data
 from app.core.language import detect_language
 from app.core.settings import Settings
@@ -286,6 +288,23 @@ def distance_limit(settings: Settings) -> float | None:
     return None if settings.embedding_model == "fake" else MEANING_ONLY_DISTANCE
 
 
+def _search_sources(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    sources: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in rows:
+        mid = str(row.get("message_id") or "").strip()
+        if not mid or mid in seen:
+            continue
+        seen.add(mid)
+        sender = _shown_sender(str(row.get("sender") or "Contact"))
+        sent = str(row.get("sent_at") or "")[:10]
+        label = f"{sender} ({sent})" if sent else sender
+        sources.append(Source(kind="message", ref=mid, label=label[:120]).model_dump(mode="json"))
+        if len(sources) >= 5:
+            break
+    return sources
+
+
 def search_inbox(ctx: Ctx, step: PlanStep) -> StepResult:
     """Hybrid RAG and substring match over message text and conversation chunks, with optional date/channel filters."""
     query, date_from, date_to, channel = _extract_inbox_search_filters(step.text or "")
@@ -362,7 +381,10 @@ def search_inbox(ctx: Ctx, step: PlanStep) -> StepResult:
             summary = _format_thread_summary("conversation(s)", rows)
             if len(matched_names) > 1:
                 summary = f"Multiple contacts matched ({', '.join(matched_names)}).\n{summary}"
-            return StepResult(step.intent, True, summary, {"messages": rows, "chunks": rows}, "inbox")
+            chunk_data: dict[str, Any] = {"messages": rows, "chunks": rows}
+            if chunk_sources := _search_sources(rows):
+                chunk_data["sources"] = chunk_sources
+            return StepResult(step.intent, True, summary, chunk_data, "inbox")
 
         msg_stmt = select(
             MessageRow.id,
@@ -413,6 +435,8 @@ def search_inbox(ctx: Ctx, step: PlanStep) -> StepResult:
             for r in rows
         ]
         data: dict[str, Any] = {"messages": rows}
+        if msg_sources := _search_sources(rows):
+            data["sources"] = msg_sources
         if batch_items:
             data.update(
                 build_batch_data(
@@ -536,4 +560,11 @@ def query_data(ctx: Ctx, step: PlanStep) -> StepResult:
                 view_all_label=f"Open {len(q_items)} in Inbox",
             )
         )
+    if response.ok and response.row_count > 0:
+        noun = "row" if response.row_count == 1 else "rows"
+        data["sources"] = [
+            Source(kind="data", ref="query_data", label=f"Portfolio database ({response.row_count} {noun})").model_dump(
+                mode="json"
+            )
+        ]
     return StepResult(step.intent, response.ok, response.answer, data, None)

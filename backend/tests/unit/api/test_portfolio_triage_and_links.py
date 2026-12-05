@@ -47,11 +47,41 @@ def test_render_portfolio_facts_formats_category_counts_and_skips_empty() -> Non
 
 
 def test_render_case_lines_marks_awaiting_reply_only_when_true() -> None:
-    c_wait = CaseBrief(uuid4(), "Zakaria · Damlaan (new_projects)", "open", "high", "Summary", awaiting_reply=True)
+    c_wait = CaseBrief(
+        uuid4(), "Zakaria · Damlaan (new_projects)", "open", "high", "Summary", awaiting_reply=True, age_bucket="today"
+    )
     c_other = CaseBrief(uuid4(), "Jan · Damlaan (maintenance)", "waiting_on_third_party", "normal", "Other")
     lines = render_case_lines([c_wait, c_other])
-    assert "| awaiting_reply" in lines[0]
+    assert "| today | awaiting_reply" in lines[0]
     assert "| awaiting_reply" not in lines[1]
+
+
+def test_render_portfolio_facts_includes_timeline_split_when_populated() -> None:
+    snap = PortfolioSnapshot(
+        total_open=903,
+        open_by_category={"maintenance": 300, "finance": 603},
+        total_needs_reply=120,
+        needs_reply_by_category={"maintenance": 50, "finance": 70},
+        awaiting_reply_case_ids=frozenset(),
+        pending_approvals=374,
+        overdue_tasks=4,
+        overdue_waits=9,
+        inbound_mails_today=6,
+        open_today=3,
+        urgent_today=1,
+        approvals_today=2,
+        open_past_30d=25,
+        urgent_past_30d=7,
+        approvals_past_30d=18,
+        open_older=875,
+        urgent_older=103,
+        approvals_older=354,
+    )
+    rendered = render_portfolio_facts(snap)
+    assert "Timeline split (company timezone):" in rendered
+    assert "Today: 6 inbound mails, 3 new open cases (1 urgent), 2 approvals waiting" in rendered
+    assert "Past 30 days (1-30d ago): 25 open cases (7 urgent), 18 approvals waiting" in rendered
+    assert "Older backlog (>30d ago): 875 open cases (103 urgent), 354 approvals waiting" in rendered
 
 
 def test_build_cards_list_uses_open_in_messages_for_inbox_targets() -> None:

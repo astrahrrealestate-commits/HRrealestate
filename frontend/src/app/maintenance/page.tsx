@@ -34,7 +34,7 @@ import {
   approveMaintenanceTicket,
   updateMaintenanceTicket,
 } from "@/lib/api";
-import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
+import { AstraDockSlot } from "@/components/assistant/AstraDockSlot";
 import { useSuperAgent } from "@/context/SuperAgentContext";
 import { useLanguage } from "@/context/LanguageContext";
 import { ResizeHandle, usePersistedPaneSize } from "@/components/ui/ResizableSplit";
@@ -1342,7 +1342,7 @@ function MaintenanceContent() {
           </div>
 
           {/* Ask EstateOS Panel (40% width on right side) */}
-          <AskEstateOSPanel
+          <AstraDockSlot
             currentPageName="Maintenance"
             selectedContext={
               selectedTicket

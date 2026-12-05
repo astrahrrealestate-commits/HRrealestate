@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { TopCommandBar } from "@/components/layout/TopCommandBar";
 import { MobileTabBar } from "@/components/layout/MobileTabBar";
-import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
+import { AstraDockSlot } from "@/components/assistant/AstraDockSlot";
 import { useLanguage } from "@/context/LanguageContext";
 import {
   fetchSentMail,
@@ -405,7 +405,7 @@ export default function SentMailPage() {
               )}
             </section>
           </main>
-          <AskEstateOSPanel
+          <AstraDockSlot
             currentPageName="Sent"
             selectedContext={selected ? selected.subject || selected.to?.[0] || "Sent email" : undefined}
           />

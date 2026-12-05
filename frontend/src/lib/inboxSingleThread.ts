@@ -114,6 +114,7 @@ export async function fetchInboxThreadById(caseId: string): Promise<InboxThread 
         subject: m.subject,
         to: Array.isArray(m.to) ? m.to : undefined,
         cc: Array.isArray(m.cc) ? m.cc : undefined,
+        replyAllCc: Array.isArray(m.replyAllCc) ? m.replyAllCc : undefined,
         replyTo: m.replyTo,
         attachments: m.attachments || [],
       })),

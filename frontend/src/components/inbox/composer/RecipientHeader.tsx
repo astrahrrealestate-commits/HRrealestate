@@ -17,6 +17,8 @@ interface RecipientHeaderProps {
   recipientPhone?: string;
   subject?: string;
   isReply: boolean;
+  /** Render To, Cc, and Bcc rows inline at all times (Gmail draft card style). */
+  inlineAllFields?: boolean;
   className?: string;
   /** Address-book suggestions while typing an address. */
   suggest?: (query: string, chosen: string[]) => ContactSuggestion[];
@@ -36,6 +38,7 @@ export function RecipientHeader({
   recipientPhone,
   subject,
   isReply,
+  inlineAllFields = false,
   className,
   suggest,
 }: RecipientHeaderProps) {
@@ -80,7 +83,7 @@ export function RecipientHeader({
       </button>
     ) : null;
 
-  if (!r.isExpanded) {
+  if (!inlineAllFields && !r.isExpanded && !r.isForward) {
     const copies = r.cc.length + r.bcc.length;
     return (
       <div className={cn("flex items-center gap-2 min-w-0", className)}>
@@ -118,6 +121,62 @@ export function RecipientHeader({
           {copies === 0 && <span className="sr-only">No Cc or Bcc</span>}
         </button>
         {replyAllButton}
+      </div>
+    );
+  }
+
+  if (inlineAllFields) {
+    return (
+      <div className={cn("min-w-0 divide-y divide-[var(--line)]/70", className)}>
+        <AddressChipInput
+          label="To"
+          single
+          chips={r.to ? [r.to] : []}
+          chipLabel={nameFor}
+          draft={r.toDraft}
+          onDraftChange={r.setToDraft}
+          onChange={(chips) => r.setTo(chips[0] ?? "")}
+          placeholder={r.isForward ? "Enter recipient email" : "name@example.com"}
+          autoFocus={r.isForward && !r.to}
+          suggest={suggest}
+        />
+        <AddressChipInput
+          label="Cc"
+          chips={r.cc}
+          draft={r.drafts.cc}
+          onDraftChange={(text) => r.setDraft("cc", text)}
+          onChange={(list) => r.setCopies("cc", list)}
+          placeholder="Add Cc"
+          suggest={suggest}
+        />
+        <AddressChipInput
+          label="Bcc"
+          chips={r.bcc}
+          draft={r.drafts.bcc}
+          onDraftChange={(text) => r.setDraft("bcc", text)}
+          onChange={(list) => r.setCopies("bcc", list)}
+          placeholder="Add Bcc"
+          suggest={suggest}
+        />
+        {r.isForward && (
+          <label className="flex items-center gap-2 py-1.5 min-w-0">
+            <span className="w-12 shrink-0 text-[11.5px] text-[var(--ink-3)]">Subject</span>
+            <input
+              type="text"
+              aria-label="Subject"
+              value={r.forwardSubjectText}
+              maxLength={300}
+              onChange={(e) => r.setForwardSubjectText(e.target.value)}
+              placeholder="Fwd: Subject"
+              className="flex-1 min-w-0 bg-transparent text-[12.5px] font-medium text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none"
+            />
+          </label>
+        )}
+        {r.error && (
+          <p role="alert" className="py-1.5 text-[11.5px] font-medium text-red-600">
+            {r.error}
+          </p>
+        )}
       </div>
     );
   }
@@ -203,9 +262,17 @@ export function RecipientHeader({
 }
 
 /** The header wired to the composer's own state, for every layout. */
-export function ComposerRecipientHeader({ c, className }: { c: ComposerController; className?: string }) {
+export function ComposerRecipientHeader({
+  c,
+  inlineAllFields = false,
+  className,
+}: {
+  c: ComposerController;
+  inlineAllFields?: boolean;
+  className?: string;
+}) {
   const isGmail = c.activeChannel === "gmail";
-  const suggest = useContactSuggestions(isGmail && c.recipients.isExpanded);
+  const suggest = useContactSuggestions(isGmail && (inlineAllFields || c.recipients.isExpanded || c.recipients.isForward));
   return (
     <RecipientHeader
       r={c.recipients}
@@ -214,6 +281,7 @@ export function ComposerRecipientHeader({ c, className }: { c: ComposerControlle
       recipientPhone={c.recipientPhone}
       subject={c.subject}
       isReply={c.isReply}
+      inlineAllFields={inlineAllFields}
       className={className}
       suggest={isGmail ? suggest : undefined}
     />

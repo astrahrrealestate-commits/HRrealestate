@@ -64,11 +64,11 @@ export function Composer(props: ComposerProps) {
       {isSent && undoSeconds > 0 && (
         <div
           className={cn(
-            "shrink-0 border-t border-[var(--line)] bg-[var(--pane)] px-4 py-2.5 flex items-center justify-between text-[12.5px] animate-in fade-in duration-150 select-none",
+            "shrink-0 border-t border-[var(--line)] bg-[var(--pane)] px-4 sm:px-6 py-2.5 text-[12.5px] animate-in fade-in duration-150 select-none",
             className
           )}
         >
-          <div className="flex items-center gap-2 text-[var(--ink-2)]">
+          <div className="w-full max-w-[760px] mx-auto flex items-center gap-2 text-[var(--ink-2)]">
             <Check className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" strokeWidth={2.5} />
             <span>
               Sent via {activeChannel === "gmail" ? "Gmail" : "WhatsApp"} · <span className="font-mono">{sentTimestamp || formatClock(new Date())}</span>
@@ -89,7 +89,7 @@ export function Composer(props: ComposerProps) {
         }
         toAddress={recipientEmail ?? ""}
         lockedRecipients={pendingConfirm?.recipients}
-        subject={subject}
+        subject={pendingConfirm?.recipients?.subject || subject}
         body={pendingConfirm?.text ?? ""}
         attachmentCount={pendingConfirm?.attachmentIds.length ?? 0}
         onConfirm={(recipients) => handleConfirmSend("send", recipients)}

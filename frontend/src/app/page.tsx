@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, Check } from "lucide-react";
 import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
 import { DashboardHeader } from "@/components/today/DashboardHeader";
-import { EmergencyStrip } from "@/components/today/EmergencyStrip";
 import { CategoryDesk } from "@/components/today/CategoryDesk";
 import { RemindersCard } from "@/components/today/RemindersCard";
 import { CalendarApprovalsCard } from "@/components/today/CalendarApprovalsCard";
@@ -55,7 +54,6 @@ export default function TodayPage() {
     needsYouCount,
     urgentCount,
     urgentHref,
-    emergencyCount,
     sentThisWeekKnown,
     sentThisWeekCount,
     syncedAt,
@@ -128,8 +126,6 @@ export default function TodayPage() {
           sentThisWeekKnown={sentThisWeekKnown}
           sentThisWeekCount={sentThisWeekCount}
         />
-
-        <EmergencyStrip emergencyCount={emergencyCount} href={urgentHref} />
 
         {/* Container-responsive 2-column workbench: collapses cleanly when Astra is expanded */}
         <div className="grid grid-cols-1 @[960px]/dashboard:grid-cols-12 gap-6 items-start">
