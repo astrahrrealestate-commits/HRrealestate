@@ -580,12 +580,6 @@ def send_draft(
             if early is not None:
                 return early
             typed = owner_recipients(req.to, req.cc or [], req.bcc or [], None)
-            if typed.get("owner_to") or typed.get("cc") or typed.get("bcc"):
-                set_recipients(target.action, typed)
-            if req.subject and (target.action.payload or {}).get("compose"):
-                clean_sub = _clean_subject(req.subject)
-                if clean_sub:
-                    target.action.payload = {**target.action.payload, "subject": clean_sub}
             choice = inbox_decide.CHOICES.get(req.choice, ButtonChoice.d1)
             try:
                 outcome = inbox_decide.decide(session, target, choice, req.body, now)
@@ -593,6 +587,12 @@ def send_draft(
                 raise HTTPException(status_code=409, detail="confirm_suspicious_required") from None
             except dashboard_decisions.NotEditableError:
                 raise HTTPException(status_code=409, detail="approval_not_editable") from None
+            if typed.get("owner_to") or typed.get("cc") or typed.get("bcc"):
+                set_recipients(target.action, typed)
+            if req.subject and (target.action.payload or {}).get("compose"):
+                clean_sub = _clean_subject(req.subject)
+                if clean_sub:
+                    target.action.payload = {**target.action.payload, "subject": clean_sub}
             target.action.payload = {**target.action.payload, "send_mode": "send"}
             sig_clean = clean_signature(req.signature)
             if sig_clean:

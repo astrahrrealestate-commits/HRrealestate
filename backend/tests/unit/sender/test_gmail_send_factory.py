@@ -101,3 +101,29 @@ def test_gmail_drafts_falls_back_to_connected_owner_credentials(
     assert not gmail_send_configured(_s(gmail_provider="google"), _sender())
     with pytest.raises(UnsafeConfigurationError):
         build_gmail_drafts(_s(gmail_provider="google"), _sender(), "beheer@example.test")
+
+
+def test_worker_sender_deps_refresh_when_google_is_connected_later(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.workflows import deps as wf_deps
+
+    wf_deps.set_sender_deps(None)
+    wf_deps._default_sender.cache_clear()
+    wf_deps._default_drive.cache_clear()
+
+    state = {"configured": False}
+    monkeypatch.setattr(wf_deps, "get_settings", lambda: _s(gmail_provider="google"))
+    monkeypatch.setattr(wf_deps, "get_engine", lambda: MagicMock())
+    monkeypatch.setattr("app.sender.deps._sender_settings", lambda: _sender())
+    monkeypatch.setattr("app.sender.deps.whatsapp_outbound_or_unconfigured", lambda *_a: MagicMock())
+    monkeypatch.setattr("app.sender.deps.gmail_send_is_configured", lambda _s: state["configured"])
+    monkeypatch.setattr("app.sender.deps.gmail_send_configured", lambda *_a: state["configured"])
+
+    first = wf_deps.get_sender_deps()
+    assert first.gmail_sender is None
+
+    state["configured"] = True
+    second = wf_deps.get_sender_deps()
+    assert second.gmail_sender is not None
+
+    wf_deps._default_sender.cache_clear()
+    wf_deps._default_drive.cache_clear()

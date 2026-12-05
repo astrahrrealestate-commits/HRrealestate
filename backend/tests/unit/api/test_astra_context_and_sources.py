@@ -610,3 +610,185 @@ def test_case_cards_and_thread_links_avoid_vague_placeholders() -> None:
     )
     rendered = portfolio_facts.render_portfolio_facts(snap)
     assert "No inbound tenant or contractor messages need a reply" in rendered
+
+
+def test_compose_matches_underscore_typo_contact_and_cleans_subject(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from app.pipeline import concierge_entities
+    from app.pipeline import concierge_proposals as cp
+    from app.pipeline.concierge_base import Ctx
+
+    kanak_seedicon = Person(
+        id=uuid4(),
+        company_id=COMPANY,
+        kind=PersonKind.contractor,
+        display_name="Kanak Chougule_Seedicon",
+    )
+    kanak_notes = Person(
+        id=uuid4(),
+        company_id=COMPANY,
+        kind=PersonKind.other,
+        display_name="Kanak Chougule (via Notes)",
+    )
+    jan = Person(id=uuid4(), company_id=COMPANY, kind=PersonKind.tenant, display_name="Jan")
+
+    emails = {
+        kanak_seedicon.id: "kanak.c@seedicon.com",
+        kanak_notes.id: "harjotij@gmail.com",
+        jan.id: "jan@example.test",
+    }
+    added: list[ActionRow] = []
+
+    class _FakeSession:
+        def __init__(self, people: list[Person]) -> None:
+            self._people = people
+
+        def __enter__(self) -> _FakeSession:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            pass
+
+        def begin(self) -> _FakeSession:
+            return self
+
+        def get_bind(self) -> object:
+            return object()
+
+        def scalars(self, *_a: object, **_k: object) -> list[Person]:
+            return list(self._people)
+
+        def scalar(self, *_a: object, **_k: object) -> None:
+            return None
+
+        def execute(self, *_a: object, **_k: object) -> object:
+            return SimpleNamespace(all=lambda: [])
+
+        def get(self, *_a: object, **_k: object) -> None:
+            return None
+
+        def add(self, obj: object) -> None:
+            if isinstance(obj, ActionRow):
+                added.append(obj)
+
+        def flush(self) -> None:
+            for obj in added:
+                if getattr(obj, "id", None) is None:
+                    obj.id = uuid4()
+
+    insp = MagicMock()
+    insp.has_table.return_value = True
+    monkeypatch.setattr(cp, "inspect", lambda *_a: insp)
+    monkeypatch.setattr(cp, "Session", lambda _engine: _FakeSession([kanak_notes, kanak_seedicon, jan]))
+    monkeypatch.setattr(
+        concierge_entities,
+        "resolve_entities",
+        lambda _s, _c, _w, **_k: SimpleNamespace(
+            people=(
+                SimpleNamespace(id=kanak_notes.id, label="Kanak Chougule (via Notes)", facts=()),
+                SimpleNamespace(id=kanak_seedicon.id, label="Kanak Chougule_Seedicon", facts=()),
+            ),
+            units=(),
+            cases=(),
+            tasks=(),
+        ),
+    )
+    monkeypatch.setattr(cp, "_person_email", lambda _s, _c, pid: emails.get(pid))
+    monkeypatch.setattr(cp, "_ai_compose_variants", lambda _c, _r, _t, _d, fb: (fb, False))
+    monkeypatch.setattr(cp.approvals, "open_approval", lambda *_a, **_k: uuid4())
+    monkeypatch.setattr(cp.case_repo, "create_case", lambda *_a, **_k: uuid4())
+
+    question = (
+        "hey I want you to send an email to kanak chogule from seedicon, "
+        "start a new email thread for a business proposal"
+    )
+    step = PlanStep(intent=Intent.compose_mail, case_id=None, task_ref=None, text=None, view=None)
+    res = cp.compose_mail(
+        Ctx(
+            engine=MagicMock(spec=Engine),
+            settings=SETTINGS,
+            company_id=COMPANY,
+            now=NOW,
+            question=question,
+            plan=ConciergePlan(in_scope=True, steps=[step], reply=None, draft_change=True),
+        ),
+        step,
+    )
+    assert res.ok is True
+    assert len(added) == 1
+    assert added[0].payload["compose_to"] == "kanak.c@seedicon.com"
+    assert added[0].payload["subject"] == "HR Real Estate — Business Proposal"
+
+    # Guard: "January" must never match contact "Jan"
+    assert cp._contact_match_rank("email the plumber about January", jan, "jan@example.test") is None
+
+
+def test_two_turn_compose_fallback_strips_recipient_phrase_and_cleans_subject(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.pipeline import concierge_proposals as cp
+    from app.pipeline.concierge_base import Ctx
+
+    added: list[ActionRow] = []
+
+    class _FakeSession:
+        def __enter__(self) -> _FakeSession:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            pass
+
+        def begin(self) -> _FakeSession:
+            return self
+
+        def get_bind(self) -> object:
+            return object()
+
+        def scalar(self, *_a: object, **_k: object) -> None:
+            return None
+
+        def get(self, *_a: object, **_k: object) -> None:
+            return None
+
+        def add(self, obj: object) -> None:
+            if isinstance(obj, ActionRow):
+                added.append(obj)
+
+        def flush(self) -> None:
+            for obj in added:
+                if getattr(obj, "id", None) is None:
+                    obj.id = uuid4()
+
+    insp = MagicMock()
+    insp.has_table.return_value = True
+    monkeypatch.setattr(cp, "inspect", lambda *_a: insp)
+    monkeypatch.setattr(cp, "Session", lambda _engine: _FakeSession())
+    monkeypatch.setattr(cp, "_ai_compose_variants", lambda _c, _r, _t, _d, fb: (fb, False))
+    monkeypatch.setattr(cp.approvals, "open_approval", lambda *_a, **_k: uuid4())
+    monkeypatch.setattr(cp.case_repo, "create_case", lambda *_a, **_k: uuid4())
+    monkeypatch.setattr(cp, "people_matching", lambda *_a, **_k: [])
+    monkeypatch.setattr(cp, "_named_contacts_all", lambda *_a, **_k: [])
+    monkeypatch.setattr(cp, "_named_contact", lambda *_a, **_k: None)
+
+    step = PlanStep(intent=Intent.compose_mail, case_id=None, task_ref=None, text=None, view=None)
+    turn1 = (
+        "hey I want you to send an email to kanak chogule from seedicon, "
+        "start a new email thread for a business proposal"
+    )
+    res = cp.compose_mail(
+        Ctx(
+            engine=MagicMock(spec=Engine),
+            settings=SETTINGS,
+            company_id=COMPANY,
+            now=NOW,
+            question="kanak.c@seedicon.com",
+            history=(f"Owner: {turn1}", "Agent: Who should I send this email to?"),
+            plan=ConciergePlan(in_scope=True, steps=[step], reply=None, draft_change=True),
+        ),
+        step,
+    )
+    assert res.ok is True
+    assert len(added) == 1
+    assert added[0].payload["suggested_to"] == "kanak.c@seedicon.com"
+    assert added[0].payload["subject"] == "HR Real Estate — Business Proposal"

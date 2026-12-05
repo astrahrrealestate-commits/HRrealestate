@@ -20,6 +20,11 @@ def _sender_settings() -> SenderSettings:
     return SenderSettings()
 
 
+def gmail_send_is_configured(settings: Settings) -> bool:
+    """Whether live Gmail sending is currently configured (file or connected owner token)."""
+    return gmail_send_configured(settings, _sender_settings())
+
+
 def build_sender_deps(settings: Settings, engine: Engine) -> SenderDeps:
     sender = _sender_settings()
 
