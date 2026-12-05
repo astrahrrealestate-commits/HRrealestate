@@ -329,3 +329,138 @@ def test_agent_coverage_fact_and_research_date_filters() -> None:
     assert str(mock_search.call_args.kwargs["date_to"]) == "2026-10-31"
     assert mock_search.call_args.kwargs["channel"] == "gmail"
     _ = PlanStep(intent=Intent.search_inbox, case_id=None, task_ref=None, text="x", view=None)
+
+
+def test_retry_blocked_approval_requeues_with_suffix_and_unchanged_text() -> None:
+    from app.api.inbox.routes import ApprovalDecideRequest, decide_approval
+    from app.contracts import ActionType, ButtonChoice, OutboundMode
+    from app.db.enums import ActionStatus, ApprovalStatus
+    from app.pipeline.approvals import Decision
+
+    action_id = uuid4()
+    approval_id = uuid4()
+    case_id = uuid4()
+    body = "Hi Kanak,\n\nLet us schedule a call this week."
+    action_obj = SimpleNamespace(
+        id=action_id,
+        company_id=PRINCIPAL.company_id,
+        case_id=case_id,
+        type=ActionType.reply_draft,
+        status=ActionStatus.approved,
+        draft_version=1,
+        payload={
+            "kind": "reply_draft",
+            "channel": "gmail",
+            "compose": True,
+            "owner_to": "kanak.c@seedicon.com",
+            "body_variants": [body],
+            "send_mode": "send",
+        },
+        context_ref=[],
+    )
+    approval_obj = SimpleNamespace(
+        id=approval_id,
+        company_id=PRINCIPAL.company_id,
+        action_id=action_id,
+        draft_version=1,
+        status=ApprovalStatus.approved,
+        choice=ButtonChoice.d1,
+        decided_at=datetime(2026, 12, 5, 10, 0, tzinfo=UTC),
+    )
+    case_obj = SimpleNamespace(id=case_id, company_id=PRINCIPAL.company_id, state=CaseState.open, summary="Proposal")
+
+    session = _mock_session_with_case(None)
+    session.get.return_value = SimpleNamespace(
+        id=PRINCIPAL.company_id, paused=False, outbound_mode=OutboundMode.draft
+    )
+    session.scalar.return_value = None  # no prior Send row
+
+    target = SimpleNamespace(approval=approval_obj, action=action_obj, case=case_obj)
+    with (
+        patch("app.api.inbox.routes.Session", return_value=session),
+        patch("app.api.inbox.routes.inbox_decide.resolve", return_value=target),
+        patch(
+            "app.api.inbox.routes.dashboard_decisions.decide_approval",
+            return_value=Decision("execute", action_id, 1, 0),
+        ) as mock_decide,
+        patch("app.api.inbox.routes.dashboard_decisions.edit_approval") as mock_edit,
+        patch("app.api.inbox.routes.enqueue.enqueue_execute") as mock_enqueue,
+    ):
+        res = decide_approval(
+            str(approval_id),
+            ApprovalDecideRequest(
+                choice="d1",
+                edited_text=body,
+                send_mode="send",
+                to="kanak.c@seedicon.com",
+            ),
+            engine=MagicMock(),
+            client=MagicMock(),
+            principal=PRINCIPAL,
+        )
+
+    assert res["status"] == "approved"
+    mock_edit.assert_not_called()
+    mock_decide.assert_called_once()
+    assert mock_enqueue.call_args.kwargs["suffix"].startswith("retry:")
+
+
+def test_send_draft_applies_recipients_after_edit_decision() -> None:
+    from app.api.inbox.drafts import SendDraftRequest, send_draft
+    from app.contracts import ActionType
+    from app.db.enums import ActionStatus, ApprovalStatus
+    from app.pipeline.approvals import Decision
+
+    action_id = uuid4()
+    approval_id = uuid4()
+    case_id = uuid4()
+    action_obj = SimpleNamespace(
+        id=action_id,
+        company_id=PRINCIPAL.company_id,
+        case_id=case_id,
+        type=ActionType.reply_draft,
+        status=ActionStatus.pending_approval,
+        draft_version=1,
+        payload={"kind": "reply_draft", "channel": "gmail", "compose": True, "body_variants": ["Old"]},
+        context_ref=[],
+    )
+    approval_obj = SimpleNamespace(
+        id=approval_id,
+        company_id=PRINCIPAL.company_id,
+        action_id=action_id,
+        draft_version=1,
+        status=ApprovalStatus.pending,
+        choice=None,
+        decided_at=None,
+    )
+    session = _mock_session_with_case(None)
+    session.get.return_value = SimpleNamespace(id=PRINCIPAL.company_id, paused=False)
+    session.scalar.return_value = action_obj
+    target = SimpleNamespace(approval=approval_obj, action=action_obj, case=None)
+    events: list[str] = []
+
+    def _fake_decide(*_a: object, **_k: object) -> object:
+        events.append("decide")
+        return SimpleNamespace(decision=Decision("execute", action_id, 2, 0), local=False)
+
+    def _fake_set_rec(*_a: object, **_k: object) -> None:
+        events.append("set_recipients")
+
+    with (
+        patch("app.api.inbox.drafts.Session", return_value=session),
+        patch("app.api.inbox.drafts.inbox_decide.resolve", return_value=target),
+        patch("app.api.inbox.drafts.inbox_decide.guard", return_value=None),
+        patch("app.api.inbox.drafts.inbox_decide.decide", side_effect=_fake_decide),
+        patch("app.api.inbox.drafts.set_recipients", side_effect=_fake_set_rec),
+        patch("app.api.inbox.drafts.enqueue.enqueue_execute"),
+    ):
+        res = send_draft(
+            str(action_id),
+            SendDraftRequest(to="kanak.c@seedicon.com", body="Updated body"),
+            engine=MagicMock(),
+            client=MagicMock(),
+            principal=PRINCIPAL,
+        )
+
+    assert res["status"] == "approved"
+    assert events == ["decide", "set_recipients"]

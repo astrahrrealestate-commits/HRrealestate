@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+from rapidfuzz import fuzz
 from sqlalchemy import Engine, inspect, select
 from sqlalchemy.orm import Session
 
@@ -585,23 +586,154 @@ def show_drafts(ctx: Ctx, step: PlanStep) -> StepResult:
     return failed(step, NOTHING_TO_REPLY)
 
 
+_CONTACT_TYPO_CUTOFF = 80.0
+_CONTACT_TYPO_MIN = 5
+_ANNOTATION_RE = re.compile(r"\([^)]*\)")
+_FREE_EMAIL_TOKENS = frozenset(
+    {
+        "com",
+        "net",
+        "org",
+        "gov",
+        "edu",
+        "nl",
+        "co",
+        "in",
+        "uk",
+        "de",
+        "eu",
+        "io",
+        "gmail",
+        "googlemail",
+        "outlook",
+        "hotmail",
+        "live",
+        "yahoo",
+        "icloud",
+        "proton",
+        "protonmail",
+        "mail",
+        "email",
+        "test",
+        "example",
+    }
+)
+
+
+def _word_tokens(text: str) -> list[str]:
+    return re.findall(r"[0-9A-Za-zÀ-ÿ]+", (text or "").casefold())
+
+
+def _contact_name_parts(display_name: str) -> tuple[list[str], list[str]]:
+    """Split display names into required core name tokens and optional suffix/company qualifiers.
+
+    Parenthetical labels such as ``(via Notes)`` are ignored; underscore suffixes such as
+    ``Kanak Chougule_Seedicon`` act as disambiguating qualifiers rather than hard blockers.
+    """
+    no_parens = _ANNOTATION_RE.sub(" ", display_name or "")
+    if "_" in no_parens:
+        head, tail = no_parens.split("_", 1)
+        core = _word_tokens(head)
+        qual = _word_tokens(tail)
+        return (core, qual) if core else (qual, [])
+    return _word_tokens(no_parens), []
+
+
+def _token_in_words(part: str, word_toks: Sequence[str]) -> bool:
+    if part in word_toks:
+        return True
+    if len(part) < _CONTACT_TYPO_MIN:
+        return False
+    return any(len(w) >= _CONTACT_TYPO_MIN and fuzz.ratio(part, w) >= _CONTACT_TYPO_CUTOFF for w in word_toks)
+
+
 def _says(words: str, name: str) -> bool:
     """The full name as whole words ("Jan" is not named by "January")."""
     return re.search(rf"(?<!\w){re.escape(name.casefold())}(?!\w)", words.casefold()) is not None
 
 
+def _email_hint_tokens(email_addr: str | None) -> list[str]:
+    if not email_addr or "@" not in email_addr:
+        return []
+    return [tok for tok in _word_tokens(email_addr) if len(tok) >= 3 and tok not in _FREE_EMAIL_TOKENS]
+
+
+def _contact_match_rank(
+    words: str, person: Person, email_addr: str | None = None
+) -> tuple[int, int, int, int] | None:
+    """Score how specifically `words` names `person`; None if core name tokens are missing."""
+    core_parts, qual_parts = _contact_name_parts(person.display_name)
+    if not core_parts:
+        return None
+    word_toks = _word_tokens(words)
+    exact = 1 if _says(words, person.display_name) else 0
+    if not exact and not all(_token_in_words(part, word_toks) for part in core_parts):
+        return None
+    qual_hits = sum(1 for qual in qual_parts if _token_in_words(qual, word_toks))
+    domain_hits = sum(1 for tok in _email_hint_tokens(email_addr) if _token_in_words(tok, word_toks))
+    has_email = 1 if email_addr else 0
+    return (exact, qual_hits, domain_hits, has_email)
+
+
+def _ranked_contacts(
+    session: Session,
+    company_id: UUID,
+    words: str,
+    *,
+    picked: str | None = None,
+    allow_other: bool = False,
+) -> list[Person]:
+    """Return all distinct contacts matching `words`, keeping the best match per name family."""
+    ids: list[UUID] = [e.id for e in concierge_entities.resolve_entities(session, company_id, words, limit=20).people]
+    if picked and picked.strip() and picked.strip().casefold() not in words.casefold():
+        for e in concierge_entities.resolve_entities(session, company_id, picked, limit=10).people:
+            if e.id not in ids:
+                ids.append(e.id)
+    found = list(session.scalars(select(Person).where(Person.company_id == company_id, Person.id.in_(ids))))
+    if not found:
+        # Underscore-joined names (e.g. `Chougule_Seedicon`) can miss resolve_entities word-splitting
+        # when the owner omits the first name token; scan company contacts cleanly.
+        found = list(session.scalars(select(Person).where(Person.company_id == company_id).limit(200)))
+
+    candidates: list[tuple[frozenset[str], tuple[int, int, int, int], Person]] = []
+    for person in found:
+        email_addr = _person_email(session, company_id, person.id)
+        rank = _contact_match_rank(words, person, email_addr)
+        if rank is not None:
+            core_set = frozenset(_contact_name_parts(person.display_name)[0])
+            candidates.append((core_set, rank, person))
+    if not candidates:
+        return []
+
+    # Drop partial names subsumed by a longer matched contact name (e.g. `Jan` inside `Jan de Vries`).
+    core_sets = [c for c, _, _ in candidates]
+    non_subsumed = [item for item in candidates if not any(item[0] < other for other in core_sets)]
+
+    # Within each name family (e.g. `Kanak Chougule_Seedicon` vs `Kanak Chougule (via Notes)`), keep best score.
+    by_family: dict[frozenset[str], list[tuple[tuple[int, int, int, int], Person]]] = {}
+    for core_set, rank, person in non_subsumed:
+        by_family.setdefault(core_set, []).append((rank, person))
+
+    winners: list[Person] = []
+    for group in by_family.values():
+        best_rank = max(r for r, _ in group)
+        top_people = [p for r, p in group if r == best_rank]
+        if allow_other:
+            winners.extend(top_people)
+        else:
+            classified = [p for p in top_people if p.kind != PersonKind.other]
+            if len(classified) == len(top_people) or (classified and best_rank[1] == 0 and best_rank[2] == 0):
+                winners.extend(classified)
+    return winners
+
+
 def _named_contact(session: Session, company_id: UUID, words: str, *, allow_other: bool = False) -> Person | None:
     """The one saved contact the owner's own words name; None when nobody or several. Never the planner's case, and
     never an `other` person unless `allow_other` is set (for an actionable clarification)."""
-    ids = [e.id for e in concierge_entities.resolve_entities(session, company_id, words, limit=20).people]
-    found = session.scalars(select(Person).where(Person.company_id == company_id, Person.id.in_(ids))).all()
-    full = [p for p in found if _says(words, p.display_name)]
-    matches = full or found
-    if len(matches) != 1:
+    winners = _ranked_contacts(session, company_id, words, allow_other=allow_other)
+    if len(winners) != 1:
         return None
-    if matches[0].kind == PersonKind.other and not allow_other:
-        return None
-    return matches[0]
+    return winners[0]
 
 
 def _ask(step: PlanStep, question: str, **data: Any) -> StepResult:
@@ -670,9 +802,39 @@ _COMPOSE_FILLER = frozenset(
         "probably",
         "hey",
         "hi",
+        "hello",
+        "i",
+        "i'm",
+        "we",
+        "you",
+        "want",
+        "need",
+        "would",
+        "like",
+        "could",
+        "can",
+        "will",
+        "just",
+        "start",
+        "begin",
+        "open",
+        "thread",
+        "conversation",
+        "fresh",
+        "separate",
+        "another",
     }
 )
 _HESITATION_PHRASE_RE = re.compile(r"\b(?:hmm+|hm+|uh+|um+|erm+|may\s+be)\b", re.IGNORECASE)
+_COMPOSE_RECIPIENT_COMMA_RE = re.compile(
+    r"^[^.\n]*?\b(?:send|write|draft|compose|email|e-mail|mail|stuur|schrijf|maak)\b"
+    r"(?:\s+(?:an?|new|fresh|separate|another|the|een|nieuwe))*\s*(?:email|e-mail|mail|message|bericht)?"
+    r"\s+(?:to|for|aan|voor)\s+[^,.\n]{1,60}?,\s*(?=.+)",
+    re.IGNORECASE,
+)
+_LEADING_TOPIC_STOP_WORDS = frozenset(
+    {"a", "an", "the", "for", "from", "in", "on", "of", "to", "at", "with", "and", "by", "about", "regarding"}
+)
 _LOWERCASE_SUBJ_WORDS = frozenset({"a", "an", "and", "at", "for", "from", "in", "of", "on", "or", "the", "to", "with"})
 _EMAIL_TOKEN_RE = re.compile(r"\S+@\S+")
 _VALID_EMAIL_RE = re.compile(r"^[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;]+$")
@@ -903,14 +1065,31 @@ def _extract_owner_email(words: str) -> str | None:
     return found[0] if len(found) == 1 else None
 
 
-def _extract_compose_topic(words: str, person_name: str) -> str:
+def _extract_compose_topic(words: str, person_name: str, strip_addrs: Sequence[str] = ()) -> str:
     cleaned = _HESITATION_PHRASE_RE.sub("", _EMAIL_TOKEN_RE.sub("", words))
-    name_parts = {p.casefold() for p in re.findall(r"\w+", person_name)}
-    kept = [
-        tok
-        for tok in re.findall(r"[^\s,.;:!?]+", cleaned)
-        if tok.casefold() not in _COMPOSE_FILLER and tok.casefold() not in name_parts
-    ]
+    cleaned = _COMPOSE_RECIPIENT_COMMA_RE.sub("", cleaned, count=1)
+    core_parts, qual_parts = _contact_name_parts(person_name)
+    name_parts = set(core_parts) | set(qual_parts)
+    for addr in strip_addrs:
+        name_parts.update(_email_hint_tokens(addr))
+    kept: list[str] = []
+    skip_next_org = False
+    for tok in re.findall(r"[^\s,.;:!?]+", cleaned):
+        tok_low = tok.casefold()
+        if skip_next_org:
+            skip_next_org = False
+            if tok_low not in _LEADING_TOPIC_STOP_WORDS:
+                continue
+        if _token_in_words(tok_low, list(name_parts)) or tok_low in _COMPOSE_FILLER:
+            continue
+        if tok_low == "from" and not kept:
+            skip_next_org = True
+            continue
+        kept.append(tok)
+    while kept and kept[0].casefold() in _LEADING_TOPIC_STOP_WORDS:
+        kept.pop(0)
+    while kept and kept[-1].casefold() in _LEADING_TOPIC_STOP_WORDS:
+        kept.pop()
     return " ".join(kept).strip()
 
 
@@ -925,9 +1104,18 @@ _BRAND_SUBJECT_WORDS = {
 
 def _format_compose_subject(subject_topic: str, recipient_name: str) -> str:
     raw = " ".join(_HESITATION_PHRASE_RE.sub("", subject_topic or "").split()).strip()
-    words = raw[:60].split()
+    words: list[str] = []
+    total = 0
+    for tok in raw.split():
+        added = len(tok) + (1 if words else 0)
+        if words and total + added > 60:
+            break
+        words.append(tok)
+        total += added
     while words and words[0].lower() in _LOWERCASE_SUBJ_WORDS:
         words.pop(0)
+    while words and words[-1].lower() in _LOWERCASE_SUBJ_WORDS:
+        words.pop()
     if not words:
         return f"HR Real Estate — {recipient_name}"
     formatted: list[str] = []
@@ -1145,7 +1333,7 @@ def _resolve_compose_topic_with_source(
     force_prev: bool = False,
     strip_addrs: Sequence[str] = (),
 ) -> tuple[str, Guidance, bool, bool]:
-    topic = _extract_compose_topic(words_no_copies, person_name)
+    topic = _extract_compose_topic(words_no_copies, person_name, strip_addrs)
     used_chat_summary = bool(agent_summaries) and choices(ctx).uses_chat
     if used_chat_summary:
         return "Summary", guidance, used_chat_summary, False
@@ -1162,7 +1350,7 @@ def _resolve_compose_topic_with_source(
     if wants_prev:  # look up what the owner wrote in an earlier turn (e.g. Turn 1 topic + Turn 2 external email)
         for prev in prev_turns[:2] if (not force_prev and not choices(ctx).content_earlier) else prev_turns:
             _, _, prev_no_copies = _resolve_copy_hints(session, ctx.company_id, prev)
-            if candidate := _extract_compose_topic(prev_no_copies, person_name):
+            if candidate := _extract_compose_topic(prev_no_copies, person_name, strip_addrs):
                 prev_guidance = guidance_for(_strip_known_emails(prev, strip_addrs))
                 return candidate, prev_guidance, used_chat_summary, True
         if choices(ctx).content_earlier and not choices(ctx).draft_change:
@@ -1198,25 +1386,19 @@ def _recipient(session: Session, company_id: UUID, words: str, picked: str | Non
     """The contact the mail goes to. A request that also names who it is about holds two names: the plan says which is
     the recipient, and only a contact whose full name the owner wrote can be it."""
     if picked:
-        said = [p for p in people_matching(session, company_id, picked) if _says(words, p.display_name)]
-        if len(said) == 1:
-            return said[0]
+        picked_matches = [
+            p
+            for p in _ranked_contacts(session, company_id, picked, allow_other=True)
+            if _contact_match_rank(words, p) is not None
+        ]
+        if len(picked_matches) == 1:
+            return picked_matches[0]
     return _named_contact(session, company_id, words)
 
 
 def _named_contacts_all(session: Session, company_id: UUID, words: str, picked: str | None) -> list[Person]:
     """All saved non-`other` contacts explicitly named in `words` (plus `picked` if matched cleanly)."""
-    ids = [e.id for e in concierge_entities.resolve_entities(session, company_id, words, limit=20).people]
-    found = session.scalars(select(Person).where(Person.company_id == company_id, Person.id.in_(ids))).all()
-    full = [p for p in found if p.kind != PersonKind.other and _says(words, p.display_name)]
-    if picked:
-        picked_matches = [
-            p
-            for p in people_matching(session, company_id, picked)
-            if p.kind != PersonKind.other and _says(words, p.display_name)
-        ]
-        if len(picked_matches) == 1 and all(p.id != picked_matches[0].id for p in full):
-            full.insert(0, picked_matches[0])
+    full = _ranked_contacts(session, company_id, words, picked=picked, allow_other=False)
     if full:
         return full
     single = _recipient(session, company_id, words, picked)
@@ -1399,9 +1581,11 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
                     if unclassified is not None:
                         break
             if unclassified is not None:
+                email_hint = _person_email(session, ctx.company_id, unclassified.id)
+                addr_note = f" ({email_hint})" if email_hint else ""
                 return _ask(
                     step,
-                    f"I found {shown_name(unclassified.display_name)} as an unclassified sender. "
+                    f"I found {shown_name(unclassified.display_name)}{addr_note} as an unclassified sender. "
                     "Classify them in Contacts first, or type their email address directly so I can draft it.",
                 )
             return _ask(step, "Who should I send this email to? Just share their name or email address.")

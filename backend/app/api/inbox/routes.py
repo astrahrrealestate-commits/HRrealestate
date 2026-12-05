@@ -16,14 +16,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Annotated, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import WorkflowClient, get_engine, get_ingest_deps, get_storage, get_workflow_client
@@ -50,6 +50,7 @@ from app.api.v1 import enqueue
 from app.api.v1.access import require_section
 from app.api.v1.auth import Principal, require_session
 from app.api.v1.session_limits import decide_limit, draft_limit, sync_limit
+from app.channels.dashboard import feed
 from app.channels.gmail.html_sanitize import (
     html_to_clean_text,
     looks_like_html,
@@ -99,8 +100,10 @@ from app.db.models import (
     Lease,
     LeaseParty,
     MessageRow,
+    OwnerFeed,
     Person,
     RawEvent,
+    Send,
     Unit,
 )
 from app.directory.contacts import link_secondary_identity
@@ -1690,6 +1693,7 @@ def decide_approval(
     choice = inbox_decide.CHOICES.get(req.choice, ButtonChoice.d1)
     if req.edited_text is not None and not req.edited_text.strip() and choice is not ButtonChoice.rej:
         raise HTTPException(status_code=422, detail="edited_text_blank")  # never fall back to a draft the owner cleared
+    retry_suffix: str | None = None
     now = datetime.now(UTC)
     try:
         with Session(engine) as session, session.begin():
@@ -1744,6 +1748,24 @@ def decide_approval(
                     clean_sub = "".join(ch for ch in req.subject if ord(ch) >= 32).strip()[:200]
                     if clean_sub:
                         target.action.payload = {**target.action.payload, "subject": clean_sub}
+            if (
+                not first_decision
+                and outcome.decision is not None
+                and outcome.decision.kind == "execute"
+                and choice is not ButtonChoice.rej
+            ):
+                exec_id = f"exec:{outcome.decision.action_id}:{outcome.decision.draft_version}"
+                prior_send = session.scalar(
+                    select(Send.status).where(Send.company_id == principal.company_id, Send.idempotency_key == exec_id)
+                )
+                if prior_send in (None, SendStatus.pending):
+                    session.execute(
+                        delete(OwnerFeed).where(
+                            OwnerFeed.company_id == principal.company_id,
+                            OwnerFeed.idempotency_key == feed.stored_key(principal.company_id, f"blocked:{exec_id}"),
+                        )
+                    )
+                    retry_suffix = f"retry:{uuid4().hex[:8]}"
             company = session.get(Company, principal.company_id)
             action_channel = (target.action.payload or {}).get("channel") if target.action else None
             is_gmail_reply = (
@@ -1769,7 +1791,9 @@ def decide_approval(
         raise HTTPException(status_code=404, detail="not found") from None
     decision = outcome.decision
     if decision is not None and decision.kind == "execute":  # after commit; DBOS dedupes a repeated id
-        enqueue.enqueue_execute(client, decision.action_id, decision.draft_version, outcome.local)
+        enqueue.enqueue_execute(
+            client, decision.action_id, decision.draft_version, outcome.local, suffix=retry_suffix
+        )
     log.info(
         "approval.decided",
         approval_id=approval_id,
