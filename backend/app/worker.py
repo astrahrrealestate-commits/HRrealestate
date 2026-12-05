@@ -97,9 +97,11 @@ def _start_gmail_poll_thread(settings: Settings, stop: threading.Event) -> threa
 
 def run_forever(settings: Settings) -> None:
     stop = threading.Event()
+    received_signal: list[int] = []
 
     def _shutdown(signum: int, _frame: FrameType | None) -> None:
-        log.info("worker.shutdown", signal=signum)
+        # Keep the signal handler strictly async-safe (no logging/I/O locks held by the main thread).
+        received_signal.append(signum)
         signal.signal(signal.SIGTERM, signal.SIG_DFL)  # a second signal kills immediately
         signal.signal(signal.SIGINT, signal.SIG_DFL)
         stop.set()
@@ -110,6 +112,8 @@ def run_forever(settings: Settings) -> None:
     poll_thread = _start_gmail_poll_thread(settings, stop)
     log.info("worker.started", version=settings.app_version)
     stop.wait()
+    if received_signal:
+        log.info("worker.shutdown", signal=received_signal[0])
     if poll_thread is not None:
         poll_thread.join(timeout=5.0)
     DBOS.destroy(workflow_completion_timeout_sec=20)  # compose stop_grace_period must exceed this (40s)
