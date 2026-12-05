@@ -27,12 +27,12 @@ function ChatsView() {
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-[#0A1B2F] text-[var(--ink)] font-sans antialiased">
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-[#0A1B2F]">
-        <TopCommandBar pageTitle={t("nav.chats", "Chats")} hideSearch />
+        <TopCommandBar pageTitle={t("nav.chats", "WhatsApp")} hideSearch />
         <div className="flex-1 flex flex-row overflow-hidden min-h-0 w-full relative">
           <main className="flex-1 m-0 md:mr-[10px] md:mb-[10px] bg-white md:rounded-[14px] md:border md:border-[#27272a] md:shadow-[0_2px_8px_rgba(0,0,0,0.2)] flex flex-row overflow-hidden relative pb-14 md:pb-0">
             <div
               className={cn(
-                "w-full md:w-[340px] md:min-w-[340px] shrink-0 border-r border-[var(--line)]",
+                "w-full md:w-[300px] lg:w-[340px] md:min-w-[260px] shrink-0 border-r border-[var(--line)]",
                 chatKey ? "hidden md:block" : "block"
               )}
             >
@@ -60,12 +60,12 @@ function ChatsView() {
               ) : (
                 <div className="flex flex-1 flex-col items-center justify-center gap-2 text-[var(--ink-3)]">
                   <MessageCircle className="w-8 h-8" strokeWidth={1.5} />
-                  <span className="text-sm">Select a chat to read it</span>
+                  <span className="text-sm">Select a WhatsApp chat to read it</span>
                 </div>
               )}
             </div>
           </main>
-          <AskEstateOSPanel currentPageName="Chats" selectedContext={chatKey || undefined} />
+          <AskEstateOSPanel currentPageName="WhatsApp" selectedContext={chatKey || undefined} />
         </div>
       </div>
       <MobileTabBar />
@@ -75,7 +75,7 @@ function ChatsView() {
 
 export default function ChatsPage() {
   return (
-    <Suspense fallback={<div className="p-8 text-xs text-zinc-400">Loading chats...</div>}>
+    <Suspense fallback={<div className="p-8 text-xs text-zinc-400">Loading WhatsApp...</div>}>
       <ChatsView />
     </Suspense>
   );

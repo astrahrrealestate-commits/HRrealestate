@@ -84,6 +84,7 @@ class ExtractedQuote(Contract):
     work_date: date | None
     vat_included: bool | None
     is_quote: bool
+    review_notes: Annotated[list[str], Field(max_length=10)]
 
 
 class JobItem(Contract):

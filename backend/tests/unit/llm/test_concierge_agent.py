@@ -81,14 +81,16 @@ def test_prompt_escapes_hostile_text_in_every_block() -> None:
     assert prompt.rstrip().endswith("</message>")
 
 
-def test_prompt_v20_is_current_and_names_every_choice() -> None:
-    assert CONCIERGE.prompt.key == "concierge/v20"
+def test_prompt_v21_is_current_and_names_every_choice() -> None:
+    assert CONCIERGE.prompt.key == "concierge/v21"
     text = load_prompt(CONCIERGE.prompt).text
     flags = ("draft_change", "to_contractor", "reply_all", "content_earlier", "new_mail", "uses_chat")
     for choice in (
         "look_in",
         "deep",
         "show_cases",
+        "list_cases",
+        "ask_options",
         "show_quotes",
         "not_matched",
         "channel",
@@ -122,7 +124,7 @@ def test_prompt_v7_answers_in_reply_and_keeps_steps_for_actions() -> None:
     for rule in (
         "Return `in_scope`, `steps` (at most 4), `reply`, `needs_research` and `suggestions` (exactly 3 items)",
         "answer\n  in `reply` and plan an `answer` step",
-        "at most 1200 characters",
+        "at most 4000 characters",
         "Never put email addresses, phone numbers, bank details, links or ids in it",
         "plan the\n  steps and set `reply` to null",
         "Out of scope: `reply` is null.",

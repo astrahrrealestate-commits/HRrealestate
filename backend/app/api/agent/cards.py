@@ -168,12 +168,13 @@ def build_cards_list(target_cards: list[PreviewCardData]) -> list[AssistantCardD
                     )
                 )
         elif p_card.type == "case_summary":
+            target = p_card.targetUrl or (f"/maintenance?ticket={p_card.caseId}" if p_card.caseId else "/maintenance")
+            is_inbox = target.startswith("/inbox")
             card_actions.append(
                 CardActionData(
-                    label="Open in Maintenance",
+                    label="Open in Messages" if is_inbox else "Open in Maintenance",
                     kind="navigate",
-                    targetUrl=p_card.targetUrl
-                    or (f"/maintenance?ticket={p_card.caseId}" if p_card.caseId else "/maintenance"),
+                    targetUrl=target,
                     variant="primary",
                 )
             )

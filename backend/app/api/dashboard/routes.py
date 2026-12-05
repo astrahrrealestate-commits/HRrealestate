@@ -233,7 +233,7 @@ def _quote_market_summary(session: Session, company_id: UUID) -> QuoteMarketSumm
     rows = repo_read.list_quotes(session, company_id, limit=50)
     reviewed = [r.latest for r in rows if r.latest is not None]
     above = [rev for rev in reviewed if rev.verdict in _ABOVE_MARKET_VERDICTS]
-    savings = sum(float(rev.overcharge_total) for rev in above if rev.overcharge_total > 0)
+    savings = sum(float(rev.overcharge) for rev in above if rev.overcharge > 0)
     return QuoteMarketSummary(
         reviewedCount=len(reviewed),
         aboveMarketCount=len(above),

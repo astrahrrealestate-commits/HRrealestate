@@ -41,6 +41,7 @@ from app.api.agent.intent_responses import (
     rest_plan,
     rest_position,
 )
+from app.api.agent.portfolio_facts import collect_portfolio_snapshot, render_portfolio_facts
 from app.api.agent.steps import display_steps
 from app.api.agent.turn_budget import TOO_SLOW, TurnBudget
 from app.api.agent.turn_progress import TurnProgress
@@ -53,7 +54,7 @@ from app.context.compiler import SUMMARY_PREFIX, compile_concierge_context
 from app.context.message_origin import company_own_addresses, reply_all_cc
 from app.context.selection import rank_cases
 from app.context.super_agent_prompt import build_super_agent_system_prompt
-from app.contracts import ActionType, Channel, ConciergePlan, Direction, Intent, PlanStep, Urgency
+from app.contracts import ActionType, Category, Channel, ConciergePlan, Direction, Intent, PlanStep, Urgency
 from app.contracts.page_context import PageContext, PageView
 from app.contracts.sourced_answer import Source
 from app.core.errors import AgentFailedError, BudgetExceededError, NotFoundError
@@ -88,14 +89,18 @@ from app.llm.fakes_concierge import fake_concierge
 from app.llm.page_blocks import PagePrompt
 from app.llm.runtime import describe_model_error
 from app.pipeline import case_repo, owner_commands, read_turns, understand, work_repo
+from app.pipeline.batch_outcome import parse_checkpoint_reply
 from app.pipeline.concierge import StepResult, run_plan
-from app.pipeline.concierge_base import NEED_DETAIL, NOT_FOUND, NOT_SHOWN, Researched, Researcher, ResearchScope
+from app.pipeline.concierge_base import NEED_DETAIL, NOT_FOUND, NOT_SHOWN, Ctx, Researched, Researcher, ResearchScope
 from app.pipeline.concierge_brief import summarize_if_due
+from app.pipeline.concierge_bulk_drafts import resume_bulk_draft
+from app.pipeline.concierge_chase import resume_bulk_chase
 from app.pipeline.concierge_entities import NO_ENTITIES, Entities, resolve_entities
 from app.pipeline.concierge_outcome import MAX_HISTORY_TURNS, history_lines, task_brief
 from app.pipeline.concierge_proposals import FROM_CHAT_NOTE, FROM_EARLIER_NOTE, FROM_LOOKUP_NOTE
 from app.pipeline.concierge_reply import prepare_plan, screen_reply
 from app.pipeline.concierge_sanitize import sanitize
+from app.pipeline.concierge_writes import resume_bulk_task_done
 from app.pipeline.page_facts import facts_text, resolve_page_facts
 from app.pipeline.page_state import CLOCK_SLACK, PAGE_TTL, page_key
 from app.pipeline.turn_timings import TurnTimer
@@ -998,7 +1003,7 @@ def _unmatched(engine: Engine, company_id: UUID, names: Sequence[str], dutch: bo
 
 
 def _api_steps(
-    engine: Engine, company_id: UUID, briefs: list[CaseBrief]
+    engine: Engine, company_id: UUID, briefs: list[CaseBrief], *, owner_query: str = ""
 ) -> dict[Intent, Callable[[PlanStep], Segment]]:
     """The plan steps this route answers with its own cards (`intent_responses`), each in a short session of its own;
     `compose` sends every other step to `run_plan`. A `calendar` step's text is the planner's: the helper reads a time
@@ -1016,7 +1021,7 @@ def _api_steps(
     def calendar(step: PlanStep) -> Segment:
         _emit_step("start:calendar")
         try:
-            return calendar_segment(resolve_calendar(step, engine, company_id))
+            return calendar_segment(resolve_calendar(step, engine, company_id, owner_query=owner_query))
         finally:
             _emit_step("done:calendar")
 
@@ -1081,6 +1086,7 @@ def _finish_agent_response(
     open_case_id: UUID | None = None,
     user_turn_id: UUID | None = None,
     started_at: datetime | None = None,
+    focus_updates: dict[str, Any] | None = None,
 ) -> AskAgentResponse:
     ans_text = verify.localised(_clean_executive_answer(ans_text), detect_language(req.query))
     effective_preview_cards = (
@@ -1103,6 +1109,12 @@ def _finish_agent_response(
             open_thread_key=req.thread_key.strip() if req.thread_key and req.thread_key.strip() else None,
         )
         current_focus = next_focus(base_focus, preview_card.model_dump() if preview_card else None)
+        if focus_updates:
+            for f_key, f_val in focus_updates.items():
+                if f_val is None:
+                    current_focus.pop(f_key, None)
+                else:
+                    current_focus[f_key] = f_val
 
         user_at = started_at or now
         reply_at = max(datetime.now(UTC), user_at + timedelta(microseconds=1))
@@ -1318,6 +1330,10 @@ def _answer_turn(
         coverage_text = _message_coverage_fact(session, company_id, now)
         if coverage_text:
             page_facts_text = f"{page_facts_text}\n\n{coverage_text}".strip() if page_facts_text else coverage_text
+        portfolio = collect_portfolio_snapshot(session, company_id, now)
+        portfolio_text = render_portfolio_facts(portfolio)
+        if portfolio_text:
+            page_facts_text = f"{page_facts_text}\n\n{portfolio_text}".strip() if page_facts_text else portfolio_text
 
         urgency_order = sql_case(
             (Case.urgency == Urgency.emergency, 0),
@@ -1328,9 +1344,13 @@ def _answer_turn(
         cases = list(
             session.scalars(
                 select(Case)
-                .where(Case.company_id == company_id, Case.state.in_(case_repo.OPEN_STATES))
+                .where(
+                    Case.company_id == company_id,
+                    Case.state.in_(case_repo.OPEN_STATES),
+                    Case.category != Category.spam,
+                )
                 .order_by(urgency_order.asc(), Case.opened_at.desc(), Case.id.desc())
-                .limit(20)
+                .limit(40)
             ).all()
         )
         if open_case_id is not None and all(c.id != open_case_id for c in cases):
@@ -1395,12 +1415,18 @@ def _answer_turn(
                     c.state.value,
                     c.urgency.value,
                     summary,
+                    awaiting_reply=(c.id in portfolio.awaiting_reply_case_ids),
                 )
             )
 
-        # Order briefs by real-world urgency (emergency > high > normal > low), keeping temporal order within a tier
+        # Order briefs by urgency tier first, then awaiting-our-reply before waiting-on-others
         _urgency_weights = {"emergency": 0, "high": 1, "normal": 2, "low": 3}
-        briefs.sort(key=lambda b: _urgency_weights.get((b.urgency or "").lower(), 4))
+        briefs.sort(
+            key=lambda b: (
+                _urgency_weights.get((b.urgency or "").lower(), 4),
+                0 if b.awaiting_reply else 1,
+            )
+        )
         open_tasks = work_repo.open_tasks(session, company_id, now=now)[:20]
         tasks = [task_brief(t.id, t.title) for t in open_tasks]
 
@@ -1487,53 +1513,108 @@ def _answer_turn(
     segments: list[Segment] = []  # the plan's answers in order; `results` are those of its run_plan segment
     rest_at: int | None = None  # where the run_plan segment sits among them
     case_refs: list[str] = []
-
-    # 1. Try running full CONCIERGE agent via LLM
+    focus_updates: dict[str, Any] = {}
+    ans_text: str = ""
     llm_failed = False
-    try:
-        if progress is not None:
-            progress.emit_stage("planning", "Analyzing intent & choosing actions...", 3)
-        with timer.measure("planner_ms"):
-            call_res = run_agent(engine, settings, CONCIERGE, prompt, CallContext(company_id, CONCIERGE_PURPOSE))
-        plan = call_res.output
-    except Exception as exc:
-        llm_failed = True
-        log.warning(  # a transient provider error is re-raised raw by run_agent: describe it, never log its body
-            "api.superagent.llm_fallback",
-            error=str(exc) if isinstance(exc, AgentFailedError) else describe_model_error(exc),
+
+    saved_pending = effective_focus.get("pending_checkpoint") if isinstance(effective_focus, dict) else None
+    if saved_pending is None and isinstance(effective_focus, dict):
+        saved_pending = effective_focus.get("pending_bulk_draft")
+    parsed_cp = parse_checkpoint_reply(req.query) if isinstance(saved_pending, dict) else None
+    resumed_bulk = False
+    if isinstance(saved_pending, dict):
+        focus_updates["pending_checkpoint"] = None
+        focus_updates["pending_bulk_draft"] = None
+    if isinstance(saved_pending, dict) and parsed_cp is not None and parsed_cp.action == "cancel":
+        return _finish_agent_response(
+            engine=engine,
+            conv_id=conv_id,
+            req=req,
+            ans_text="Cancelled — nothing was changed.",
+            case_refs=[],
+            suggested_action=None,
+            action_buttons=[],
+            step_descriptions=[],
+            preview_card=None,
+            cards_list=[],
+            pipeline_stage="checkpoint_cancelled",
+            fallback_reason=None,
+            suggestions=[],
+            now=now,
+            briefs=briefs,
+            turn_id=turn_id,
+            open_case_id=open_case_id,
+            user_turn_id=user_turn_id,
+            started_at=now,
+            focus_updates=focus_updates,
         )
-        pipeline_stage = "llm_error"
-        fallback_reason = f"LLM error: {type(exc).__name__}"
-        # Only allow deterministic fake_concierge in offline test environments (settings.env == 'test')
-        # In production/dev, reject mock plans so keyword heuristics cannot mutate live data
-        if settings.env == "test":
-            pipeline_stage = "fake_router"
-            try:
-                fake_dict = fake_concierge(prompt)
-                plan = ConciergePlan.model_validate(fake_dict)
-            except Exception as parse_err:
-                log.warning("api.superagent.fake_failed", error=str(parse_err))
-                plan = None
+    if isinstance(saved_pending, dict) and parsed_cp is not None:
+        resumed_bulk = True
+        pipeline_stage = "checkpoint_resumed"
+        if progress is not None:
+            progress.emit_stage("executing", "Running confirmed items...", 8)
+        cp_ctx = Ctx(
+            engine=engine,
+            settings=settings,
+            company_id=company_id,
+            now=now,
+            question=req.query,
+            turn_id=turn_id,
+        )
+        cp_kind = str(saved_pending.get("kind") or "draft_reply")
+        if cp_kind == "chase_now":
+            cp_res = resume_bulk_chase(cp_ctx, saved_pending, parsed_cp)
+        elif cp_kind == "task_done":
+            cp_res = resume_bulk_task_done(cp_ctx, saved_pending, parsed_cp)
         else:
-            return _plain_reply(
-                engine,
-                conv_id,
-                req,
-                _failure_text(exc),
-                pipeline_stage,
-                fallback_reason,
-                now,
-                user_turn_id=user_turn_id,
-                started_at=now,
-                turn_id=turn_id,
+            cp_res = resume_bulk_draft(cp_ctx, saved_pending, parsed_cp)
+        results = [cp_res]
+        ans_text = cp_res.summary
+
+    # 1. Try running full CONCIERGE agent via LLM (skipped when resuming a saved bulk-draft checkpoint)
+    if not resumed_bulk:
+        try:
+            if progress is not None:
+                progress.emit_stage("planning", "Analyzing intent & choosing actions...", 3)
+            with timer.measure("planner_ms"):
+                call_res = run_agent(engine, settings, CONCIERGE, prompt, CallContext(company_id, CONCIERGE_PURPOSE))
+            plan = call_res.output
+        except Exception as exc:
+            llm_failed = True
+            log.warning(  # a transient provider error is re-raised raw by run_agent: describe it, never log its body
+                "api.superagent.llm_fallback",
+                error=str(exc) if isinstance(exc, AgentFailedError) else describe_model_error(exc),
             )
+            pipeline_stage = "llm_error"
+            fallback_reason = f"LLM error: {type(exc).__name__}"
+            # Only allow deterministic fake_concierge in offline test environments (settings.env == 'test')
+            # In production/dev, reject mock plans so keyword heuristics cannot mutate live data
+            if settings.env == "test":
+                pipeline_stage = "fake_router"
+                try:
+                    fake_dict = fake_concierge(prompt)
+                    plan = ConciergePlan.model_validate(fake_dict)
+                except Exception as parse_err:
+                    log.warning("api.superagent.fake_failed", error=str(parse_err))
+                    plan = None
+            else:
+                return _plain_reply(
+                    engine,
+                    conv_id,
+                    req,
+                    _failure_text(exc),
+                    pipeline_stage,
+                    fallback_reason,
+                    now,
+                    user_turn_id=user_turn_id,
+                    started_at=now,
+                    turn_id=turn_id,
+                )
 
     # 2. Dispatch the plan; the executor validates every step against the database
     if plan and (prepared := prepare_plan(plan)) != plan:  # as the workflow path does: a usable reply gets shown
         plan = prepared
     _draft_intents = (Intent.draft_reply, Intent.compose_mail, Intent.show_drafts)
-
-    ans_text: str = ""
     try:
         if plan and plan.in_scope and plan.steps:
             known_cases_list = [b.case_id for b in briefs]
@@ -1621,13 +1702,13 @@ def _answer_turn(
                 )
                 return results
 
-            api_steps = _api_steps(engine, company_id, briefs)
+            api_steps = _api_steps(engine, company_id, briefs, owner_query=req.query)
             segments = compose(plan, api_steps, run_rest)
             rest_at = rest_position(plan, api_steps)
             if rest_at is not None:  # what follows finishes the run_plan answer: it reads the steps run_plan ran
                 ans_text = segments[rest_at].text
                 plan = rest_plan(plan, api_steps)
-        else:
+        elif not resumed_bulk:
             # out of scope is refused; a plan with nothing to do is answered below, inside what is left of the turn
             if progress is not None and plan is not None:
                 progress.set_plan(plan)
@@ -1778,12 +1859,68 @@ def _answer_turn(
         ):
             approval_ids = r.data.get("approval_ids", [])
             prefer_contractor = bool(plan and plan.to_contractor)
-            resolved_card = _resolve_draft_card(engine, approval_ids=approval_ids, prefer_contractor=prefer_contractor)
-            if resolved_card:
-                dedup_key = resolved_card.actionId or resolved_card.caseId or f"draft-{len(draft_cards)}"
-                if dedup_key not in seen_draft_keys:
-                    seen_draft_keys.add(dedup_key)
-                    draft_cards.append(resolved_card)
+            if r.data.get("batch_items") is not None or r.data.get("bulk_items") is not None:
+                for aid in approval_ids:
+                    if len(draft_cards) >= 3:
+                        break
+                    resolved_card = _resolve_draft_card(engine, approval_ids=[aid], prefer_contractor=prefer_contractor)
+                    if resolved_card:
+                        dedup_key = resolved_card.actionId or resolved_card.caseId or f"draft-{len(draft_cards)}"
+                        if dedup_key not in seen_draft_keys:
+                            seen_draft_keys.add(dedup_key)
+                            draft_cards.append(resolved_card)
+            else:
+                resolved_card = _resolve_draft_card(
+                    engine, approval_ids=approval_ids, prefer_contractor=prefer_contractor
+                )
+                if resolved_card:
+                    dedup_key = resolved_card.actionId or resolved_card.caseId or f"draft-{len(draft_cards)}"
+                    if dedup_key not in seen_draft_keys:
+                        seen_draft_keys.add(dedup_key)
+                        draft_cards.append(resolved_card)
+
+        if r.intent == Intent.create_task and r.data and r.data.get("calendar_prompt"):
+            cal_prompt = str(r.data["calendar_prompt"])
+            if not any(b.payload == cal_prompt for b in action_buttons):
+                action_buttons.append(
+                    ActionButtonData(
+                        label="Add to Google Calendar",
+                        actionType="query",
+                        payload=cal_prompt,
+                        isPrimary=False,
+                    )
+                )
+
+        if r.data and isinstance(r.data.get("batch_items") or r.data.get("bulk_items"), list):
+            batch_items = r.data.get("batch_items") or r.data.get("bulk_items") or []
+            view_all_url = str(r.data.get("view_all_url") or "")
+            view_all_label = str(r.data.get("view_all_label") or f"Open all {len(batch_items)} in Inbox")
+            if batch_items and view_all_url and not any(b.payload == view_all_url for b in action_buttons):
+                action_buttons.append(
+                    ActionButtonData(
+                        label=view_all_label,
+                        actionType="navigate",
+                        payload=view_all_url,
+                        isPrimary=True,
+                    )
+                )
+            for b_item in batch_items:
+                if not isinstance(b_item, dict):
+                    continue
+                b_cid = b_item.get("case_id") or b_item.get("id")
+                b_lbl = str(b_item.get("label") or "").strip()
+                target_url = str(b_item.get("view_url") or (f"/inbox?thread=case-{b_cid}" if b_cid else ""))
+                if not target_url or not b_lbl:
+                    continue
+                if not any(b.payload == target_url for b in action_buttons):
+                    action_buttons.append(
+                        ActionButtonData(
+                            label=f"Open: {b_lbl[:34]}",
+                            actionType="navigate",
+                            payload=target_url,
+                            isPrimary=False,
+                        )
+                    )
 
         # Check for case status snapshot card
         if r.intent == Intent.case_status and r.data and not preview_card and not draft_cards:
@@ -1826,6 +1963,7 @@ def _answer_turn(
 
     is_nl_query = detect_language(req.query) == "nl"
     in_scope = plan is not None and plan.in_scope
+    total_open_count = portfolio.total_open or len(briefs)
     shown = _chosen_cases(engine, company_id, plan.show_cases, briefs, entities) if plan and in_scope else []
     if shown and not preview_cards_list:
         with Session(engine) as card_session:
@@ -1836,7 +1974,22 @@ def _answer_turn(
                 for b in shown
             ]
         preview_card = preview_cards_list[0]
-        action_buttons.append(result_cards.case_button(shown, len(briefs)))
+        action_buttons.append(result_cards.case_button(shown, total_open_count))
+    if in_scope and plan is not None and not draft_cards:
+        if plan.list_cases:
+            listed = _chosen_cases(engine, company_id, plan.list_cases, briefs, entities)
+            listed_buttons = result_cards.thread_link_buttons(listed, exclude_ids=frozenset(b.case_id for b in shown))
+            action_buttons.extend(
+                b for b in listed_buttons if all(existing.payload != b.payload for existing in action_buttons)
+            )
+        if plan.ask_options:
+            ask_btns = result_cards.ask_option_buttons(plan.ask_options, primary_first=True)
+            if ask_btns:
+                demoted = [b.model_copy(update={"isPrimary": False}) for b in action_buttons]
+                action_buttons = [
+                    *ask_btns,
+                    *(b for b in demoted if all(a.payload != b.payload for a in ask_btns)),
+                ]
     if in_scope and plan is not None and plan.show_quotes and not preview_cards_list:
         with Session(engine) as quote_session:
             quote_list, quote_buttons = result_cards.quote_cards(quote_session, company_id)
@@ -1853,7 +2006,10 @@ def _answer_turn(
         else ""
     )
 
-    if len(draft_or_notice_cards) > 1 and draft_msg_cards:
+    has_bulk_result = any(
+        r.data and (r.data.get("batch_items") is not None or r.data.get("bulk_items") is not None) for r in results
+    )
+    if not has_bulk_result and len(draft_or_notice_cards) > 1 and draft_msg_cards:
         bullet_lines = []
         for d_card in draft_or_notice_cards:
             unit_name = d_card.unitLabel or d_card.recipient or d_card.title or "Thread"
@@ -1882,7 +2038,9 @@ def _answer_turn(
                 + "\n\nReview each draft and tap **Accept and send** below."
                 + details_removed_note
             )
-    elif len(draft_msg_cards) == 1 and (not ans_text or "Draft 1:" in ans_text):  # the card shows the drafts
+    elif (
+        not has_bulk_result and len(draft_msg_cards) == 1 and (not ans_text or "Draft 1:" in ans_text)
+    ):  # the card shows the drafts
         target_name = (
             draft_msg_cards[0].unitLabel
             or draft_msg_cards[0].recipient
@@ -1964,7 +2122,16 @@ def _answer_turn(
         ans_text = f"{ans_text}\n\n{note}".strip()
 
     # Build polymorphic AssistantCardData list and 3 safe, executable workflow suggestions
-    raw_suggestions = (
+    step_suggestions: list[str] = []
+    for r in results:
+        if r.data and "pending_checkpoint" in r.data:
+            focus_updates["pending_checkpoint"] = r.data["pending_checkpoint"]
+        elif r.data and "pending_bulk_draft" in r.data:
+            focus_updates["pending_checkpoint"] = r.data["pending_bulk_draft"]
+        if r.data and isinstance(r.data.get("suggestions"), list):
+            step_suggestions = [str(s).strip() for s in r.data["suggestions"] if str(s).strip()]
+
+    raw_suggestions = step_suggestions or (
         [s.strip() for s in plan.suggestions if s.strip()] if (plan and getattr(plan, "suggestions", None)) else []
     )
     suggestions = result_cards.suggestions(raw_suggestions, target_cards)
@@ -2002,6 +2169,7 @@ def _answer_turn(
         open_case_id=open_case_id,
         user_turn_id=user_turn_id,
         started_at=now,
+        focus_updates=focus_updates or None,
     )
 
 

@@ -9,7 +9,7 @@ export const commonTranslations = {
   "nav.sent": { en: "Sent", nl: "Verzonden" },
   "nav.drafts": { en: "Drafts", nl: "Concepten" },
   "nav.spam": { en: "Spam", nl: "Spam" },
-  "nav.chats": { en: "Chats", nl: "Chats" },
+  "nav.chats": { en: "WhatsApp", nl: "WhatsApp" },
   "nav.properties_management": { en: "Properties & Management", nl: "Panden & Beheer" },
   "nav.properties": { en: "Properties", nl: "Panden" },
   "nav.tenants": { en: "Tenants", nl: "Huurders" },

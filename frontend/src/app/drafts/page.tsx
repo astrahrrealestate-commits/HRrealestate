@@ -137,7 +137,7 @@ export default function DraftsPage() {
         {/* Left list pane */}
         <section
           className={cn(
-            "w-full md:w-[390px] md:min-w-[350px] shrink-0 border-r border-[var(--line)] flex flex-col min-h-0 bg-white",
+            "w-full md:w-[300px] lg:w-[340px] md:min-w-[260px] shrink-0 border-r border-[var(--line)] flex flex-col min-h-0 bg-[var(--surface)]",
             selectedId ? "hidden md:flex" : "flex",
           )}
         >
@@ -163,7 +163,7 @@ export default function DraftsPage() {
                   onClick={() => void handleSync()}
                   disabled={syncing}
                   title="Refresh drafts"
-                  className="p-1.5 rounded-lg border border-[var(--line)] text-[var(--ink-2)] hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                  className="p-1.5 rounded-lg border border-[var(--line)] text-[var(--ink-2)] hover:bg-[var(--surface-2)] disabled:opacity-60 cursor-pointer"
                 >
                   <RefreshCw className={cn("w-3.5 h-3.5", syncing && "animate-spin")} />
                 </button>
@@ -177,7 +177,7 @@ export default function DraftsPage() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search recipient, subject, or draft text..."
-                className="w-full pl-8 pr-3 py-1.5 text-[13px] rounded-lg border border-[var(--line)] bg-[var(--bg)] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none focus:ring-2 focus:ring-[#0A1B2F]/15 focus:bg-white"
+                className="w-full pl-8 pr-3 py-1.5 text-[13px] rounded-lg border border-[var(--line)] bg-[var(--bg)] text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none focus:ring-2 focus:ring-[#1a73e8]/20 focus:bg-[var(--surface)]"
               />
             </div>
 
@@ -192,15 +192,15 @@ export default function DraftsPage() {
                     className={cn(
                       "px-2.5 py-1 rounded-full text-[12px] font-medium transition-colors cursor-pointer inline-flex items-center gap-1.5",
                       active
-                        ? "bg-[#0A1B2F] text-white"
-                        : "bg-slate-100 text-[var(--ink-2)] hover:bg-slate-200/70",
+                        ? "bg-[#0A1B2F] text-white dark:bg-[#1a73e8]"
+                        : "bg-[var(--surface-2)] text-[var(--ink-2)] hover:opacity-85",
                     )}
                   >
                     <span>{tab.label}</span>
                     <span
                       className={cn(
                         "text-[11px] px-1.5 rounded-full tabular-nums",
-                        active ? "bg-white/20 text-white" : "bg-white text-[var(--ink-3)]",
+                        active ? "bg-white/20 text-white" : "bg-[var(--surface)] text-[var(--ink-3)]",
                       )}
                     >
                       {tab.count}
@@ -247,7 +247,9 @@ export default function DraftsPage() {
                       onClick={() => setSelectedId(item.id)}
                       className={cn(
                         "w-full text-left px-3.5 py-3 transition-colors cursor-pointer space-y-1.5",
-                        active ? "bg-slate-50 border-l-2 border-l-[#0A1B2F]" : "hover:bg-slate-50/70",
+                        active
+                          ? "bg-[var(--surface-2)] border-l-2 border-l-[#1a73e8]"
+                          : "hover:bg-[var(--surface-2)]/70",
                       )}
                     >
                       <div className="flex items-center justify-between gap-2 min-w-0">

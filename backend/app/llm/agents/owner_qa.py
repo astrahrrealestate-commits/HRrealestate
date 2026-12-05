@@ -33,6 +33,7 @@ class CaseBrief:
     state: str
     urgency: str
     summary: str
+    awaiting_reply: bool = False
 
 
 def _unchanged(output: OwnerAnswer, _loaded: LoadedPrompt) -> OwnerAnswer:

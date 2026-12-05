@@ -17,9 +17,21 @@ from app.contracts import ConciergePlan, Intent, PlanStep
 from app.contracts.concierge import MAX_PLAN_STEPS, MAX_REPLY
 from app.pipeline.concierge_sanitize import plain_line, redact_contact
 
-MAX_REPLY_LINES = 20
+MAX_REPLY_LINES = 50
 ANSWER_STEP = PlanStep(intent=Intent.answer, case_id=None, task_ref=None, text=None, view=None)
 READ_STEPS = frozenset({Intent.answer, Intent.open_view})
+
+
+def _clip_boundary(text: str, limit: int) -> str:
+    """Clip to `limit` without cutting mid-word when a newline or space boundary is nearby."""
+    if len(text) <= limit:
+        return text
+    chunk = text[:limit]
+    for sep in ("\n", " "):
+        idx = chunk.rfind(sep)
+        if idx >= limit // 2:
+            return chunk[:idx].rstrip()
+    return chunk.rstrip()
 
 
 def screen_reply(text: str | None) -> str | None:
@@ -27,7 +39,7 @@ def screen_reply(text: str | None) -> str | None:
     if not text:
         return None
     lines = [line for line in (plain_line(raw) for raw in text.splitlines()) if line][:MAX_REPLY_LINES]
-    screened = redact_contact("\n".join(lines))[:MAX_REPLY].strip()
+    screened = _clip_boundary(redact_contact("\n".join(lines)), MAX_REPLY).strip()
     return screened or None
 
 

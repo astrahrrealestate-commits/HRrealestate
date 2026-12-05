@@ -214,9 +214,7 @@ class FakeMailbox:
     def can_modify_labels(self) -> bool:
         return True
 
-    def list_spam(
-        self, q: str | None = None, max_results: int = 50, page_token: str | None = None
-    ) -> MessageListPage:
+    def list_spam(self, q: str | None = None, max_results: int = 50, page_token: str | None = None) -> MessageListPage:
         from app.channels.gmail.mime import parse_email
 
         needle = (q or "").strip().lower()

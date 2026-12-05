@@ -42,7 +42,14 @@ def test_money_requires_currency_code() -> None:
 
 
 def test_extracted_quote_caps_lines_at_forty() -> None:
-    base = {"total": None, "quote_date": None, "work_date": None, "vat_included": None, "is_quote": True}
+    base = {
+        "total": None,
+        "quote_date": None,
+        "work_date": None,
+        "vat_included": None,
+        "is_quote": True,
+        "review_notes": [],
+    }
     ExtractedQuote.model_validate({**base, "lines": [_line()] * 40})
     with pytest.raises(ValidationError):
         ExtractedQuote.model_validate({**base, "lines": [_line()] * 41})
@@ -75,6 +82,7 @@ def _quote(**over: object) -> dict[str, object]:
         "work_date": None,
         "vat_included": None,
         "is_quote": True,
+        "review_notes": [],
     }
     return {**base, **over}
 
@@ -108,7 +116,7 @@ def test_instruction_like_description_is_plain_data() -> None:
     assert line.description == text
     assert set(QuoteLine.model_fields) == {"description", "quantity", "unit", "unit_price", "amount", "vat_included"}
     assert set(ExtractedQuote.model_fields) == {
-        "lines", "total", "quote_date", "work_date", "vat_included", "is_quote"
+        "lines", "total", "quote_date", "work_date", "vat_included", "is_quote", "review_notes"
     }  # fmt: skip
 
 

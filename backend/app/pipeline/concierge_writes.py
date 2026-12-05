@@ -4,21 +4,22 @@ Intents that could lead to a tenant message live in `concierge_proposals` and on
 """
 
 from datetime import timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.context.memory_items import record_owner_memory
-from app.contracts import PlanStep
+from app.contracts import Intent, PlanStep
 from app.core.errors import NotFoundError
 from app.db.enums import MemoryKind, MemoryScope, MemoryStatus, TaskStatus
 from app.db.models import TaskRow
 from app.pipeline import read_work, work_repo
+from app.pipeline.batch_outcome import BatchCounts, BatchItem, CheckpointParse, build_batch_data, filter_candidate_dicts
 from app.pipeline.concierge_base import NEED_DETAIL, NOT_FOUND, Ctx, StepResult, failed, log_change, task_ref
 from app.pipeline.concierge_sanitize import sanitize
 from app.pipeline.owner_commands import parse_duration
-from app.pipeline.task_note import task_note
 
 TITLE_MAX = 200
 RESUME_IN_DASHBOARD = "Use Resume in the dashboard to re-run approved items."
@@ -41,7 +42,117 @@ def _local(ctx: Ctx, session: Session) -> ZoneInfo:
     return ZoneInfo(read_work.get_company(session, ctx.company_id).timezone)
 
 
+def _run_task_done_candidates(
+    ctx: Ctx,
+    intent: Intent,
+    candidates: list[dict[str, Any]],
+    *,
+    limit: int | None = None,
+) -> StepResult:
+    cap = min(limit, 20) if limit is not None else 20
+    to_run = candidates[:cap]
+    remaining = max(0, len(candidates) - len(to_run))
+    items: list[BatchItem] = []
+
+    with Session(ctx.engine) as session, session.begin():
+        for cand in to_run:
+            tid = cand["task_id"]
+            from uuid import UUID
+
+            work_repo.complete_task(session, ctx.company_id, UUID(str(tid)), at=ctx.now)
+            cid = cand.get("case_id")
+            view_url = f"/maintenance?ticket={cid}" if cid else "/today"
+            items.append(
+                BatchItem(
+                    id=str(cid or tid),
+                    label=str(cand["label"]),
+                    first_line="Marked complete",
+                    view_url=view_url,
+                )
+            )
+
+    if not items:
+        return StepResult(
+            intent,
+            True,
+            "No matching open tasks found.",
+            build_batch_data([], BatchCounts(0, 0)),
+            "tasks",
+        )
+
+    lines = [f"Completed **{len(items)}** task{'s' if len(items) != 1 else ''}:"]
+    for it in items:
+        lines.append(f"- **{it.label}**")
+    counts = BatchCounts(matched=len(candidates), acted=len(items), remaining=remaining)
+    return StepResult(
+        intent,
+        True,
+        "\n".join(lines),
+        build_batch_data(
+            items, counts, view_all_url="/maintenance", view_all_label=f"Open {len(items)} in Maintenance"
+        ),
+        "tasks",
+    )
+
+
+def resume_bulk_task_done(ctx: Ctx, saved: dict[str, Any], parsed: CheckpointParse) -> StepResult:
+    raw_cands = filter_candidate_dicts(list(saved.get("candidates") or []), parsed)
+    limit = 3 if parsed.action == "top3" else 20
+    return _run_task_done_candidates(ctx, Intent.task_done, raw_cands, limit=limit)
+
+
+def _task_done_bulk(ctx: Ctx, step: PlanStep) -> StepResult:
+    raw_words = [
+        w
+        for w in (step.text or "").casefold().split()
+        if w not in {"all", "alle", "open", "tasks", "task", "taken", "done", "close", "complete", "mark"}
+    ]
+    with Session(ctx.engine) as session:
+        open_tasks = list(
+            session.scalars(
+                select(TaskRow)
+                .where(TaskRow.company_id == ctx.company_id, TaskRow.status == TaskStatus.open)
+                .order_by(TaskRow.due_at.asc().nulls_last(), TaskRow.id.desc())
+                .limit(50)
+            )
+        )
+        candidates: list[dict[str, Any]] = []
+        for t in open_tasks:
+            if raw_words and not any(w in t.title.casefold() for w in raw_words):
+                continue
+            candidates.append(
+                {
+                    "task_id": str(t.id),
+                    "case_id": str(t.case_id) if t.case_id else None,
+                    "label": t.title[:60],
+                }
+            )
+
+    if len(candidates) <= 5:
+        return _run_task_done_candidates(ctx, step.intent, candidates)
+
+    lines = [
+        f"I found **{len(candidates)}** open tasks matching your request.",
+        "",
+        *[f"- **{c['label']}**" for c in candidates[:12]],
+        "",
+        "Tap **Confirm all** or **Close top 3**, or say **Cancel**.",
+    ]
+    return StepResult(
+        step.intent,
+        True,
+        "\n".join(lines),
+        {
+            "pending_checkpoint": {"kind": "task_done", "candidates": candidates},
+            "suggestions": [f"Confirm all {min(len(candidates), 20)}", "Close top 3", "Cancel"],
+        },
+        None,
+    )
+
+
 def task_done(ctx: Ctx, step: PlanStep) -> StepResult:
+    if not step.task_ref and (step.text or "").strip():
+        return _task_done_bulk(ctx, step)
     with Session(ctx.engine) as session, session.begin():
         task = _task(session, ctx, step)
         if task is None:
@@ -88,9 +199,18 @@ def create_task(ctx: Ctx, step: PlanStep) -> StepResult:
         )
     log_change(ctx, step)
     ref = work_repo.short_ref(task_id)
-    lead = "Already on your list" if existing else "Task added"
-    summary = f"{lead}: {title} #{ref}. {task_note(title, ref)}"
-    return StepResult(step.intent, True, summary, {"task_id": str(task_id), "ref": ref}, "tasks")
+    lead = "Already in your Today Overview tasks" if existing else "Added to your Today Overview tasks"
+    summary = (
+        f"{lead}: **{title}** (`#{ref}`). Say `done #{ref}` when finished — "
+        "or tap **Add to Google Calendar** below if you also want a timed calendar reminder."
+    )
+    return StepResult(
+        step.intent,
+        True,
+        summary,
+        {"task_id": str(task_id), "ref": ref, "calendar_prompt": f"Book calendar reminder: {title}"},
+        "tasks",
+    )
 
 
 def rule_text(step: PlanStep) -> str:

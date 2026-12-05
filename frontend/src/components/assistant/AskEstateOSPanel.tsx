@@ -1145,7 +1145,9 @@ export function AskEstateOSPanel({
                             isMobileGlass ? "text-cyan-400 hover:text-cyan-300" : "text-[#1a73e8] hover:text-[#1557b0]"
                           )}
                         >
-                          <span>Open in Maintenance</span>
+                          <span>
+                            {pCard?.targetUrl?.startsWith("/inbox") ? "Open in Messages" : "Open in Maintenance"}
+                          </span>
                           <ExternalLink className="w-3 h-3" />
                         </button>
                       </div>

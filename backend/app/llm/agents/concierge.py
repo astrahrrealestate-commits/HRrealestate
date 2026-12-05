@@ -19,7 +19,9 @@ from app.llm.render import data_block
 # actions, explicit IBAN/unknown-external-email out-of-scope, stricter grounding; v19 explicit draft_change topics
 # and clean suggestion strings; v20 warm conversational colleague voice; earlier versions stay published and loadable
 # (evals: version=vN).
-PROMPT_VERSION = "v20"
+# v21: bulk DB-filter routing (case_id=None, text=...), strict count -> query_data, 4000-char reply limit,
+# personal calendar reminders.
+PROMPT_VERSION = "v21"
 NAMED_BLOCKS = int(PROMPT_VERSION.removeprefix("v")) >= 10  # v10+ reads <entities> and <conversation>
 MAX_HISTORY = 24  # lines: `owner:` and `assistant:` for each of 12 turns
 MAX_HISTORY_LINE = 1220  # an `owner: ` prefix plus 1,200 characters
@@ -49,7 +51,8 @@ def concierge_prompt(
     filters: str = "",
 ) -> str:
     lines = [
-        f"case: {c.case_id} | {c.label} | {c.state} | {c.urgency}\n  {' '.join(c.summary.split())[:SUMMARY_CHARS]}"
+        f"case: {c.case_id} | {c.label} | {c.state} | {c.urgency}"
+        f"{' | awaiting_reply' if c.awaiting_reply else ''}\n  {' '.join(c.summary.split())[:SUMMARY_CHARS]}"
         for c in cases
     ]
     tasks = [f"task: {t}" for t in open_tasks]

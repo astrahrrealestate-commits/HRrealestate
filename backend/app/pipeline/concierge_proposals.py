@@ -203,13 +203,79 @@ def _data(step: PlanStep, approvals: Sequence[UUID], version: int | None, views:
     }
 
 
+_VAGUE_FILLER = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "alsjeblieft",
+        "aub",
+        "better",
+        "beter",
+        "can",
+        "concept",
+        "de",
+        "deze",
+        "dit",
+        "do",
+        "draft",
+        "edit",
+        "email",
+        "enhance",
+        "fix",
+        "for",
+        "het",
+        "improve",
+        "it",
+        "kun",
+        "je",
+        "maak",
+        "mail",
+        "make",
+        "me",
+        "message",
+        "bericht",
+        "pas",
+        "aan",
+        "please",
+        "polish",
+        "redraft",
+        "reply",
+        "rewrite",
+        "the",
+        "this",
+        "to",
+        "update",
+        "verbeter",
+        "you",
+    }
+)
+
+
+def is_vague_edit(question: str | None) -> bool:
+    """True when an edit request gives only generic polish/improve words with no concrete direction."""
+    tokens = re.findall(r"[a-zA-Z0-9\u00C0-\u024F]+", (question or "").casefold())
+    if not tokens:
+        return False
+    return all(tok in _VAGUE_FILLER for tok in tokens)
+
+
 def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
     """The case's latest inbound message is the one answered. The summary says honestly what happened and quotes the
     drafts; `data` carries the approval id(s) for approve/edit in the SPA."""
     if step.case_id is None:
+        if (step.text or "").strip():
+            from app.pipeline.concierge_bulk_drafts import draft_bulk
+
+            return draft_bulk(ctx, step)
         return failed(step, NEED_DETAIL)
     with Session(ctx.engine) as session:
         message_id = _latest_inbound(session, ctx, step.case_id)
+        cc_addrs, bcc_addrs, _, copy_issue, copy_opts = _resolve_copy_details(
+            session, ctx.company_id, ctx.question or "", only_known_emails=True
+        )
+        if copy_issue and not _SKIP_COPY_RE.search(ctx.question or ""):
+            return _ask(step, copy_issue, clarify_options=copy_opts)
         if message_id is None:
             compose_row = session.execute(
                 select(ActionRow, Approval.id)
@@ -230,11 +296,8 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
             c_action, c_approval_id = compose_row
             c_variants = tuple(str(v) for v in ((c_action.payload or {}).get("body_variants") or ()))
             c_version = c_action.draft_version
-            cc_addrs, bcc_addrs, _ = _resolve_copy_hints(
-                session, ctx.company_id, ctx.question or "", only_known_emails=True
-            )
-            if not choices(ctx).draft_change:
-                _apply_copy_hints(ctx.engine, ctx.company_id, [c_approval_id], cc_addrs, bcc_addrs)
+            _apply_copy_hints(ctx.engine, ctx.company_id, [c_approval_id], cc_addrs, bcc_addrs)
+            if not choices(ctx).draft_change or is_vague_edit(ctx.question):
                 views = draft_views(c_variants, "")
                 data = _data(step, [c_approval_id], c_version, views, guidance_for(ctx.question))
                 return StepResult(
@@ -295,9 +358,6 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
                 )
                 return StepResult(step.intent, True, summary, data, "approvals")
 
-        cc_addrs, bcc_addrs, _ = _resolve_copy_hints(
-            session, ctx.company_id, ctx.question or "", only_known_emails=True
-        )
     guidance = guidance_for(ctx.question)  # the owner's own message; the plan's text is model output and ignored
 
     def _finish_reply(res: StepResult) -> StepResult:
@@ -308,7 +368,11 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
     if ctx.turn_id is not None:
         with Session(ctx.engine) as session:
             state = redraft.message_state(session, ctx.company_id, message_id, ctx.now)
-        if state.kind == "pending" and state.pending is not None and not choices(ctx).draft_change:
+        if (
+            state.kind == "pending"
+            and state.pending is not None
+            and (not choices(ctx).draft_change or is_vague_edit(ctx.question))
+        ):
             views = draft_views(state.current, _source(ctx, message_id))
             data = _data(step, [state.pending], None, views, guidance)
             summary = drafted_summary(EXISTING_DRAFT_PROMPT, views, details_removed=False)
@@ -550,11 +614,36 @@ _COPY_SEGMENT_RE = re.compile(
     r"\b(?P<kind>bcc|cc)\b\s*[:=]?\s*(?P<addrs>(?:[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;]+(?:\s*(?:,|and|&)\s*)?)+)",
     re.IGNORECASE,
 )
+_ADD_COPY_EMAIL_RE = re.compile(
+    r"(?:(?:also\s+)?(?:add|put|include|set|met|zet)\s+)"
+    r"(?P<addrs>(?:[^@\s<>\"',;]+@[^@\s<>\"',;]+\.[^@\s<>\"',;]+(?:\s*(?:,|and|en|&)\s*)?)+)"
+    r"\s+(?:as|in|on|als)\s+(?P<kind>bcc|cc)\b",
+    re.IGNORECASE,
+)
 _NAME_COPY_SEGMENT_RE = re.compile(
     r"\b(?P<kind>bcc|cc)\b\s*[:=]?\s*(?P<names>[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’\-.\s]{0,60}?)"
     r"(?=\s+(?:and\s+(?:bcc|cc)\b|about|regarding|over|met|with|saying|to|for|please|pls)\b|[,.;:!?\n]|$)",
     re.IGNORECASE,
 )
+_ADD_COPY_NAME_RE = re.compile(
+    r"(?:(?:also\s+)?(?:add|put|include|set|met|zet)\s+)"
+    r"(?P<names>[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'’\-.\s]{0,60}?)"
+    r"\s+(?:as|in|on|als)\s+(?P<kind>bcc|cc)\b",
+    re.IGNORECASE,
+)
+_SKIP_COPY_RE = re.compile(
+    r"\b(?:without\s+(?:cc|bcc|copy|copying)|no\s+(?:cc|bcc)|skip\s+(?:cc|bcc)|zonder\s+(?:cc|bcc))\b",
+    re.IGNORECASE,
+)
+_SEPARATE_MAIL_RE = re.compile(
+    r"\b(?:separate(?:ly)?|individual(?:ly)?|one\s+each|each\s+(?:one|person|recipient)|apart|afzonderlijk|elk\s+apart)\b",
+    re.IGNORECASE,
+)
+_GROUP_MAIL_RE = re.compile(
+    r"\b(?:one\s+(?:email|mail)|same\s+(?:email|mail)|group\s+(?:email|mail)|together|with\s+cc|in\s+cc|samen)\b",
+    re.IGNORECASE,
+)
+MAX_MULTI_COMPOSE = 6
 
 
 def _owner_copy_instructions(words: str) -> tuple[list[str], list[str], str]:
@@ -563,15 +652,17 @@ def _owner_copy_instructions(words: str) -> tuple[list[str], list[str], str]:
 
     cc_seen: dict[str, str] = {}
     bcc_seen: dict[str, str] = {}
-    for m in _COPY_SEGMENT_RE.finditer(words or ""):
-        bucket = bcc_seen if m.group("kind").lower() == "bcc" else cc_seen
-        for raw in _EMAIL_TOKEN_RE.findall(m.group("addrs")):
-            _, addr = parseaddr(raw.strip(".,;:!?()[]<>"))
-            addr = addr.strip()
-            if _VALID_EMAIL_RE.fullmatch(addr):
-                bucket.setdefault(addr.lower(), addr)
-    stripped = _COPY_SEGMENT_RE.sub(" ", words or "")
-    return list(cc_seen.values()), list(bcc_seen.values()), stripped
+    raw_text = words or ""
+    for pattern in (_ADD_COPY_EMAIL_RE, _COPY_SEGMENT_RE):
+        for m in pattern.finditer(raw_text):
+            bucket = bcc_seen if m.group("kind").lower() == "bcc" else cc_seen
+            for raw in _EMAIL_TOKEN_RE.findall(m.group("addrs")):
+                _, addr = parseaddr(raw.strip(".,;:!?()[]<>"))
+                addr = addr.strip()
+                if _VALID_EMAIL_RE.fullmatch(addr):
+                    bucket.setdefault(addr.lower(), addr)
+        raw_text = pattern.sub(" ", raw_text)
+    return list(cc_seen.values()), list(bcc_seen.values()), raw_text
 
 
 def _person_email(session: Session, company_id: UUID, person_id: UUID) -> str | None:
@@ -588,14 +679,14 @@ def _person_email(session: Session, company_id: UUID, person_id: UUID) -> str | 
     )
 
 
-def _resolve_copy_hints(
+def _resolve_copy_details(
     session: Session,
     company_id: UUID,
     words: str,
     *,
     only_known_emails: bool = False,
-) -> tuple[list[str], list[str], str]:
-    """Extract Cc/Bcc email addresses AND unambiguous saved contact names from Cc/Bcc clauses."""
+) -> tuple[list[str], list[str], str, str | None, list[str]]:
+    """Extract Cc/Bcc emails + saved contact names and flag any ambiguous/unmatched CC/BCC request to ask first."""
     cc_addrs, bcc_addrs, stripped = _owner_copy_instructions(words)
     has_directory = inspect(session.get_bind()).has_table("channel_identities")
     if only_known_emails and (cc_addrs or bcc_addrs):
@@ -620,27 +711,71 @@ def _resolve_copy_hints(
     bcc_seen = {a.lower(): a for a in bcc_addrs}
 
     if not has_directory:
-        return list(cc_seen.values()), list(bcc_seen.values()), stripped
+        return list(cc_seen.values()), list(bcc_seen.values()), stripped, None, []
 
-    def _consume_name_copy(m: re.Match[str]) -> str:
+    copy_issue: str | None = None
+    copy_options: list[str] = []
+
+    def _consume_name_copy(m: re.Match[str], *, explicit_verb: bool) -> str:
+        nonlocal copy_issue, copy_options
         kind = m.group("kind").lower()
+        kind_upper = kind.upper()
         raw_names = m.group("names").strip()
         bucket = bcc_seen if kind == "bcc" else cc_seen
         resolved_any = False
         for chunk in re.split(r"\s*(?:,|&|\band\b|\ben\b)\s*", raw_names):
             chunk = chunk.strip()
-            if not chunk or "@" in chunk:
+            if not chunk or "@" in chunk or chunk.casefold() in _COMPOSE_FILLER:
                 continue
-            contact = _named_contact(session, company_id, chunk)
-            if contact is not None:
-                addr = _person_email(session, company_id, contact.id)
-                if addr:
-                    bucket.setdefault(addr.lower(), addr)
-                    resolved_any = True
+            matches = [p for p in people_matching(session, company_id, chunk) if p.kind != PersonKind.other]
+            if not matches:
+                if copy_issue is None and (explicit_verb or any(w[:1].isupper() for w in chunk.split())):
+                    clean_chunk = shown_name(chunk)
+                    copy_issue = (
+                        f"I couldn't find an email address for “{clean_chunk}” to put in {kind_upper}. "
+                        f"Please share their email address, or confirm drafting without {kind_upper}."
+                    )
+                    copy_options = [f"Draft without {kind_upper}"]
+                continue
+            if len(matches) > 1:
+                if copy_issue is None:
+                    names = ", ".join(shown_name(p.display_name) for p in matches[:3])
+                    copy_issue = (
+                        f"Multiple contacts matched “{shown_name(chunk)}” for {kind_upper}: {names}. "
+                        "Which one should I copy?"
+                    )
+                    copy_options = [shown_name(p.display_name) for p in matches[:3]]
+                continue
+            addr = _person_email(session, company_id, matches[0].id)
+            if addr:
+                bucket.setdefault(addr.lower(), addr)
+                resolved_any = True
+            elif copy_issue is None:
+                cname = shown_name(matches[0].display_name)
+                copy_issue = (
+                    f"I found {cname} in your contacts, but there's no email on file for {kind_upper}. "
+                    f"Please share their email address, or confirm drafting without {kind_upper}."
+                )
+                copy_options = [f"Draft without {kind_upper}"]
         return " " if resolved_any else m.group(0)
 
-    stripped = _NAME_COPY_SEGMENT_RE.sub(_consume_name_copy, stripped)
-    return list(cc_seen.values()), list(bcc_seen.values()), stripped
+    stripped = _ADD_COPY_NAME_RE.sub(lambda m: _consume_name_copy(m, explicit_verb=True), stripped)
+    stripped = _NAME_COPY_SEGMENT_RE.sub(lambda m: _consume_name_copy(m, explicit_verb=False), stripped)
+    return list(cc_seen.values()), list(bcc_seen.values()), stripped, copy_issue, copy_options
+
+
+def _resolve_copy_hints(
+    session: Session,
+    company_id: UUID,
+    words: str,
+    *,
+    only_known_emails: bool = False,
+) -> tuple[list[str], list[str], str]:
+    """Extract Cc/Bcc email addresses AND unambiguous saved contact names from Cc/Bcc clauses."""
+    cc_addrs, bcc_addrs, stripped, _, _ = _resolve_copy_details(
+        session, company_id, words, only_known_emails=only_known_emails
+    )
+    return cc_addrs, bcc_addrs, stripped
 
 
 def _apply_copy_hints(
@@ -681,18 +816,24 @@ def _apply_copy_hints(
             act.payload = payload
 
 
-def _extract_owner_email(words: str) -> str | None:
-    """Return a single valid email explicitly typed in the owner's own question, or None."""
+def _extract_owner_emails(words: str) -> list[str]:
+    """Return ordered deduplicated valid emails explicitly typed in the owner's own words."""
     from email.utils import parseaddr
 
     found: list[str] = []
     seen: set[str] = set()
-    for raw in _EMAIL_TOKEN_RE.findall(words):
+    for raw in _EMAIL_TOKEN_RE.findall(words or ""):
         _, addr = parseaddr(raw.strip(".,;:!?()[]<>"))
         addr = addr.strip()
         if _VALID_EMAIL_RE.fullmatch(addr) and addr.lower() not in seen:
             seen.add(addr.lower())
             found.append(addr)
+    return found
+
+
+def _extract_owner_email(words: str) -> str | None:
+    """Return a single valid email explicitly typed in the owner's own question, or None."""
+    found = _extract_owner_emails(words)
     return found[0] if len(found) == 1 else None
 
 
@@ -876,17 +1017,19 @@ def _resolve_compose_topic(
     person_name: str,
     guidance: Guidance,
     agent_summaries: Sequence[str],
+    *,
+    force_prev: bool = False,
 ) -> tuple[str, Guidance, bool]:
     topic = _extract_compose_topic(words_no_copies, person_name)
     used_chat_summary = bool(agent_summaries) and choices(ctx).uses_chat
     if used_chat_summary:
         return "Summary", guidance, used_chat_summary
-    if choices(ctx).content_earlier:  # the planner read the content earlier: take it from his own words there
+    if choices(ctx).content_earlier or force_prev:  # look up what the owner wrote in an earlier turn
         for prev in prev_turns:
             _, _, prev_no_copies = _resolve_copy_hints(session, ctx.company_id, prev)
             if candidate := _extract_compose_topic(prev_no_copies, person_name):
                 return candidate, guidance_for(prev), used_chat_summary
-        if not choices(ctx).draft_change:  # nothing earlier: this message's leftover words are not a mail
+        if choices(ctx).content_earlier and not choices(ctx).draft_change:
             return "", guidance, used_chat_summary
     return topic, guidance, used_chat_summary
 
@@ -901,32 +1044,164 @@ def _recipient(session: Session, company_id: UUID, words: str, picked: str | Non
     return _named_contact(session, company_id, words)
 
 
+def _named_contacts_all(session: Session, company_id: UUID, words: str, picked: str | None) -> list[Person]:
+    """All saved non-`other` contacts explicitly named in `words` (plus `picked` if matched cleanly)."""
+    ids = [e.id for e in concierge_entities.resolve_entities(session, company_id, words, limit=20).people]
+    found = session.scalars(select(Person).where(Person.company_id == company_id, Person.id.in_(ids))).all()
+    full = [p for p in found if p.kind != PersonKind.other and _says(words, p.display_name)]
+    if picked:
+        picked_matches = [
+            p
+            for p in people_matching(session, company_id, picked)
+            if p.kind != PersonKind.other and _says(words, p.display_name)
+        ]
+        if len(picked_matches) == 1 and all(p.id != picked_matches[0].id for p in full):
+            full.insert(0, picked_matches[0])
+    if full:
+        return full
+    single = _recipient(session, company_id, words, picked)
+    return [single] if single is not None else []
+
+
+def _collect_compose_targets(
+    session: Session,
+    company_id: UUID,
+    words_no_copies: str,
+    picked: str | None,
+) -> tuple[list[tuple[Person | None, str | None]], Person | None]:
+    """Return ordered `(person, typed_email)` targets plus the first person lacking an email on file (if any)."""
+    people = _named_contacts_all(session, company_id, words_no_copies, picked)
+    typed_emails = _extract_owner_emails(words_no_copies)
+    targets: list[tuple[Person | None, str | None]] = []
+    seen_addrs: set[str] = set()
+    missing_email_person: Person | None = None
+    for p in people:
+        addr = _person_email(session, company_id, p.id)
+        if not addr:
+            if missing_email_person is None:
+                missing_email_person = p
+            continue
+        if addr.lower() not in seen_addrs:
+            seen_addrs.add(addr.lower())
+            targets.append((p, None))
+    for addr in typed_emails if (not people or len(typed_emails) >= 2) else ():
+        if addr.lower() not in seen_addrs:
+            seen_addrs.add(addr.lower())
+            targets.append((None, addr))
+    return targets, missing_email_person
+
+
+def _create_compose_action(
+    session: Session,
+    ctx: Ctx,
+    *,
+    recipient_name: str,
+    case_id: UUID,
+    compose_to: str | None,
+    suggested_to: str | None,
+    cc_addrs: Sequence[str],
+    bcc_addrs: Sequence[str],
+    topic: str,
+    guidance: Guidance,
+    used_chat_summary: bool,
+    agent_summaries: Sequence[str],
+    dossier: str,
+    includes_chat: bool,
+) -> tuple[UUID, list[str], str, str, bool]:
+    first_name = (recipient_name or "there").split()[0]
+    subject_topic = ctx.handover_topic if ctx.handover_topic and not choices(ctx).draft_change else topic
+    subject = f"HR Real Estate — {subject_topic[:60]}" if subject_topic else f"HR Real Estate — {recipient_name}"
+    note = agent_summaries[0][:350] if used_chat_summary and agent_summaries else (guidance.text or topic)[:350]
+    fallback = [
+        f"Beste {first_name},\n\n{note}\n\nGroet,\n\nHarjot Singh",
+        f"Hi {first_name},\n\n{note}\n\nBest regards,\n\nHarjot Singh",
+    ]
+    asked = f"{topic}. He asked: {guidance.text}" if includes_chat else topic
+    variants, used_lookup = _ai_compose_variants(ctx, recipient_name, asked, dossier, fallback)
+    payload = ReplyDraftPayload(
+        kind="reply_draft",
+        channel=Channel.gmail,
+        subject=subject,
+        body_variants=variants,
+        commitments=[],
+    )
+    action_payload: dict[str, Any] = {
+        **payload.model_dump(mode="json"),
+        "compose": True,
+        "compose_to": compose_to,
+    }
+    if notes := draft_notes(chat=includes_chat, earlier=choices(ctx).content_earlier, lookup=used_lookup):
+        action_payload["draft_notes"] = notes
+    if suggested_to is not None:
+        action_payload["suggested_to"] = suggested_to
+    primary_lower = (compose_to or suggested_to or "").strip().lower()
+    clean_cc = [a for a in cc_addrs if a.lower() != primary_lower]
+    clean_bcc = [a for a in bcc_addrs if a.lower() != primary_lower]
+    if clean_cc:
+        action_payload["suggested_cc"] = clean_cc
+    if clean_bcc:
+        action_payload["suggested_bcc"] = clean_bcc
+    action = ActionRow(
+        company_id=ctx.company_id,
+        case_id=case_id,
+        type=ActionType.reply_draft,
+        status=ActionStatus.pending_approval,
+        payload=action_payload,
+        rationale="Owner-initiated compose mail via Super Agent.",
+        draft_version=1,
+        prompt_version="compose/v1",
+        context_ref=[],
+    )
+    session.add(action)
+    session.flush()
+    approval_id = approvals.open_approval(
+        session, ctx.company_id, action.id, 1, urgency=Urgency.normal, now=datetime.now(UTC)
+    )
+    return approval_id, variants, subject, note, used_lookup
+
+
 def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
-    """Draft a brand-new outbound email to a directory contact even when no inbound mail exists yet."""
+    """Draft brand-new outbound email(s) to saved contacts and/or owner-typed emails, asking first if unclear."""
     words = (ctx.question or "").strip()
     if not words:
         return failed(step, NEED_DETAIL)
     prev_turns = _owner_turns(ctx)
     agent_summaries = _recent_agent_summaries(ctx, limit=4)
     guidance = guidance_for(words)
+    skip_copy = _SKIP_COPY_RE.search(words) is not None
+
     with Session(ctx.engine) as session, session.begin():
-        cc_addrs, bcc_addrs, words_no_copies = _resolve_copy_hints(session, ctx.company_id, words)
-        person = _recipient(session, ctx.company_id, words_no_copies, step.person)
-        typed_email = _extract_owner_email(words_no_copies) if person is None else None
-        if person is None and typed_email is None:
+        cc_addrs, bcc_addrs, words_no_copies, copy_issue, copy_opts = _resolve_copy_details(
+            session, ctx.company_id, words
+        )
+        if copy_issue and not skip_copy:
+            return _ask(step, copy_issue, clarify_options=copy_opts)
+
+        targets, missing_email_person = _collect_compose_targets(session, ctx.company_id, words_no_copies, step.person)
+        from_prev_turn = False
+        if not targets and missing_email_person is None:
             for prev in prev_turns:
-                p_cc, p_bcc, prev_no_copies = _resolve_copy_hints(session, ctx.company_id, prev)
-                if not cc_addrs and p_cc:
-                    cc_addrs = p_cc
-                if not bcc_addrs and p_bcc:
-                    bcc_addrs = p_bcc
-                person = _named_contact(session, ctx.company_id, prev_no_copies)
-                if person is not None:
+                p_cc, p_bcc, prev_no_copies, _, _ = _resolve_copy_details(session, ctx.company_id, prev)
+                if not skip_copy:
+                    if not cc_addrs and p_cc:
+                        cc_addrs = p_cc
+                    if not bcc_addrs and p_bcc:
+                        bcc_addrs = p_bcc
+                targets, missing_email_person = _collect_compose_targets(session, ctx.company_id, prev_no_copies, None)
+                if targets or missing_email_person is not None:
+                    from_prev_turn = True
                     break
-                typed_email = _extract_owner_email(prev_no_copies)
-                if typed_email is not None:
-                    break
-        if person is None and typed_email is None:
+
+        if not targets and missing_email_person is not None:
+            missing = (
+                f"I found {missing_email_person.display_name} in your contacts, "
+                "but there is no email address on file for them."
+            )
+            return _ask(
+                step, f"{missing} Add it to their contact, then ask again.", person_id=str(missing_email_person.id)
+            )
+
+        if not targets:
             unclassified = _named_contact(session, ctx.company_id, words_no_copies, allow_other=True)
             if unclassified is None:
                 for prev in prev_turns:
@@ -941,121 +1216,217 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
                 )
             return _ask(step, "Who should I send this email to? Just share their name or email address.")
 
+        if len(targets) > MAX_MULTI_COMPOSE:
+            return _ask(
+                step,
+                f"You listed {len(targets)} recipients — I can draft up to {MAX_MULTI_COMPOSE} "
+                "separate emails at once. Which recipients should I draft first?",
+            )
+
+        wants_separate = _SEPARATE_MAIL_RE.search(words) is not None
+        wants_group = _GROUP_MAIL_RE.search(words) is not None
+        if len(targets) >= 2 and not wants_separate and not wants_group:
+            labels = [shown_name(p.display_name) if p is not None else str(addr) for p, addr in targets[:4]]
+            listed = ", ".join(labels)
+            return _ask(
+                step,
+                f"You listed {len(targets)} recipients ({listed}). "
+                "Should I create **separate drafts for each person**, or **one email** with the others in CC?",
+                clarify_options=["Separate drafts for each", "One email with CC"],
+            )
+
+        if len(targets) >= 2 and wants_group:
+            extra_cc = [
+                _person_email(session, ctx.company_id, p.id) if p is not None else addr for p, addr in targets[1:]
+            ]
+            cc_addrs = list(dict.fromkeys([*cc_addrs, *(a for a in extra_cc if a)]))
+            targets = [targets[0]]
+
         context_sources: list[Source] = []
+        used_chat_summary = False
         includes_chat = False
-        if person is not None:
-            topic, guidance, used_chat_summary = _resolve_compose_topic(
-                session, ctx, words_no_copies, prev_turns, person.display_name, guidance, agent_summaries
-            )
-            if not _has_content(ctx, topic, used_chat_summary):
-                open_cases = _open_person_cases(session, ctx.company_id, person.id, limit=5)
-                if open_cases and not choices(ctx).new_mail:
-                    extra: dict[str, Any] = {
-                        "person_id": str(person.id),
-                        "person_name": shown_name(person.display_name),
-                        "case_id": str(open_cases[0][0]),
-                        "open_cases": [{"case_id": str(cid), "summary": csum} for cid, csum in open_cases[:3]],
-                    }
-                    return _ask(step, _format_open_cases_prompt(person.display_name, open_cases), **extra)
-                ask_text = (
-                    f"Happy to write a new email to {person.display_name} — what details and subject should I include?"
-                    if choices(ctx).new_mail
-                    else f"I checked, and there's no open thread with {person.display_name} yet. "
-                    "Tell me what you'd like the email to say and I'll draft it for you."
-                )
-                return _ask(step, ask_text, person_id=str(person.id))
-            email_addr = _person_email(session, ctx.company_id, person.id)
-            if not email_addr:
-                missing = (
-                    f"I found {person.display_name} in your contacts, but there is no email address on file for them."
-                )
-                return _ask(step, f"{missing} Add it to their contact, then ask again.", person_id=str(person.id))
-            dossier, context_sources = _person_compose_context(session, ctx.company_id, person.id)
-            case_id = case_repo.create_case(session, ctx.company_id, person.id, Category.administration, Urgency.normal)
-            recipient_name = person.display_name
-            compose_to: str | None = email_addr
-            suggested_to: str | None = None
-        elif typed_email is not None:
-            topic, guidance, used_chat_summary = _resolve_compose_topic(
-                session, ctx, words_no_copies, prev_turns, "", guidance, agent_summaries
-            )
-            if not _has_content(ctx, topic, used_chat_summary):
-                return _ask(
-                    step,
-                    f"There's no open thread with {typed_email}. "
-                    "What should the whole email say (main details and preferred subject)?",
-                )
-            dossier = ""
-            case_id = case_repo.create_case(session, ctx.company_id, None, Category.administration, Urgency.normal)
-            recipient_name = typed_email.split("@", 1)[0]
-            compose_to = None
-            suggested_to = typed_email
-        else:
-            return _ask(step, "Who should I send this email to? Just share their name or email address.")
 
+        if len(targets) == 1:
+            person, typed_email = targets[0]
+            person_name = person.display_name if person is not None else ""
+            topic, guidance, used_chat_summary = _resolve_compose_topic(
+                session,
+                ctx,
+                words_no_copies,
+                prev_turns,
+                person_name,
+                guidance,
+                agent_summaries,
+                force_prev=from_prev_turn,
+            )
+            if person is not None:
+                if not _has_content(ctx, topic, used_chat_summary) and not from_prev_turn:
+                    open_cases = _open_person_cases(session, ctx.company_id, person.id, limit=5)
+                    if open_cases and not choices(ctx).new_mail:
+                        extra: dict[str, Any] = {
+                            "person_id": str(person.id),
+                            "person_name": shown_name(person.display_name),
+                            "case_id": str(open_cases[0][0]),
+                            "open_cases": [{"case_id": str(cid), "summary": csum} for cid, csum in open_cases[:3]],
+                        }
+                        return _ask(step, _format_open_cases_prompt(person.display_name, open_cases), **extra)
+                    ask_text = (
+                        f"Happy to write a new email to {person.display_name} — "
+                        "what details and subject should I include?"
+                        if choices(ctx).new_mail
+                        else f"I checked, and there's no open thread with {person.display_name} yet. "
+                        "Tell me what you'd like the email to say and I'll draft it for you."
+                    )
+                    return _ask(step, ask_text, person_id=str(person.id))
+                email_addr = _person_email(session, ctx.company_id, person.id)
+                if not email_addr:
+                    return _ask(
+                        step,
+                        f"I found {person.display_name} in your contacts, but there is no email address on file. "
+                        "Add it to their contact, then ask again.",
+                        person_id=str(person.id),
+                    )
+                dossier, context_sources = _person_compose_context(session, ctx.company_id, person.id)
+                case_id = case_repo.create_case(
+                    session, ctx.company_id, person.id, Category.administration, Urgency.normal
+                )
+                recipient_name = person.display_name
+                compose_to: str | None = email_addr
+                suggested_to: str | None = None
+            elif typed_email is not None:
+                if not _has_content(ctx, topic, used_chat_summary) and not from_prev_turn:
+                    return _ask(
+                        step,
+                        f"There's no open thread with {typed_email}. "
+                        "What should the whole email say (main details and preferred subject)?",
+                    )
+                dossier = ""
+                case_id = case_repo.create_case(session, ctx.company_id, None, Category.administration, Urgency.normal)
+                recipient_name = typed_email.split("@", 1)[0]
+                compose_to = None
+                suggested_to = typed_email
+            else:
+                return _ask(step, "Who should I send this email to? Just share their name or email address.")
+
+            includes_chat = bool(used_chat_summary and agent_summaries)
+            if includes_chat:
+                chat_block = "Recent chat summary (last 4 turns):\n" + "\n".join(f"- {s}" for s in agent_summaries)
+                dossier = f"{chat_block}\n{dossier}".strip() if dossier else chat_block
+
+            approval_id, variants, subject, note, used_lookup = _create_compose_action(
+                session,
+                ctx,
+                recipient_name=recipient_name,
+                case_id=case_id,
+                compose_to=compose_to,
+                suggested_to=suggested_to,
+                cc_addrs=cc_addrs,
+                bcc_addrs=bcc_addrs,
+                topic=topic,
+                guidance=guidance,
+                used_chat_summary=used_chat_summary,
+                agent_summaries=agent_summaries,
+                dossier=dossier,
+                includes_chat=includes_chat,
+            )
+            views = draft_views(variants, note)
+            data: dict[str, Any] = {
+                "includes_chat": includes_chat,
+                "includes_lookup": used_lookup,
+                "from_earlier": choices(ctx).content_earlier or from_prev_turn,
+                "approval_ids": [str(approval_id)],
+                "case_id": str(case_id),
+                "draft_version": 1,
+                "drafts": views,
+                "details_removed": guidance.redacted,
+                "superseded_approval_id": None,
+            }
+            linked = _linked_sources(ctx, context_sources)
+            if linked:
+                data["sources"] = linked
+            summary = drafted_summary(
+                f"New email draft to {shown_name(recipient_name)}, subject “{shown_name(subject)}”. "
+                "Tell me if you want to add or change anything, or approve below to send.",
+                views,
+                details_removed=guidance.redacted,
+            )
+            return StepResult(step.intent, True, summary, data, "inbox")
+
+        # Multiple separate recipients
+        topic, guidance, used_chat_summary = _resolve_compose_topic(
+            session,
+            ctx,
+            words_no_copies,
+            prev_turns,
+            "",
+            guidance,
+            agent_summaries,
+            force_prev=from_prev_turn,
+        )
+        if not topic and not used_chat_summary and not ctx.handover:
+            return _ask(
+                step,
+                "What should these separate emails say (main details and subject)?",
+            )
         includes_chat = bool(used_chat_summary and agent_summaries)
-        if used_chat_summary and agent_summaries:
-            chat_block = "Recent chat summary (last 4 turns):\n" + "\n".join(f"- {s}" for s in agent_summaries)
-            dossier = f"{chat_block}\n{dossier}".strip() if dossier else chat_block
+        all_approval_ids: list[str] = []
+        all_views: list[dict[str, Any]] = []
+        created_names: list[str] = []
+        any_lookup = False
+        first_case_id: UUID | None = None
+        for person, typed_email in targets:
+            if person is not None:
+                email_addr = _person_email(session, ctx.company_id, person.id)
+                if not email_addr:
+                    continue
+                dossier, srcs = _person_compose_context(session, ctx.company_id, person.id)
+                context_sources.extend(srcs)
+                cid = case_repo.create_case(session, ctx.company_id, person.id, Category.administration, Urgency.normal)
+                rec_name = person.display_name
+                c_to: str | None = email_addr
+                s_to: str | None = None
+            elif typed_email is not None:
+                dossier = ""
+                cid = case_repo.create_case(session, ctx.company_id, None, Category.administration, Urgency.normal)
+                rec_name = typed_email.split("@", 1)[0]
+                c_to = None
+                s_to = typed_email
+            else:
+                continue
+            if first_case_id is None:
+                first_case_id = cid
+            if includes_chat:
+                chat_block = "Recent chat summary (last 4 turns):\n" + "\n".join(f"- {s}" for s in agent_summaries)
+                dossier = f"{chat_block}\n{dossier}".strip() if dossier else chat_block
+            aid, variants, subject, note, used_lookup = _create_compose_action(
+                session,
+                ctx,
+                recipient_name=rec_name,
+                case_id=cid,
+                compose_to=c_to,
+                suggested_to=s_to,
+                cc_addrs=cc_addrs,
+                bcc_addrs=bcc_addrs,
+                topic=topic,
+                guidance=guidance,
+                used_chat_summary=used_chat_summary,
+                agent_summaries=agent_summaries,
+                dossier=dossier,
+                includes_chat=includes_chat,
+            )
+            any_lookup = any_lookup or used_lookup
+            all_approval_ids.append(str(aid))
+            all_views.extend(draft_views(variants, note)[:1])
+            created_names.append(shown_name(rec_name))
 
-        first_name = (recipient_name or "there").split()[0]
-        subject_topic = ctx.handover_topic if ctx.handover_topic and not choices(ctx).draft_change else topic
-        subject = f"HR Real Estate — {subject_topic[:60]}" if subject_topic else f"HR Real Estate — {recipient_name}"
-        note = agent_summaries[0][:350] if used_chat_summary and agent_summaries else (guidance.text or topic)[:350]
-        fallback = [
-            f"Beste {first_name},\n\n{note}\n\nGroet,\n\nHarjot Singh",
-            f"Hi {first_name},\n\n{note}\n\nBest regards,\n\nHarjot Singh",
-        ]
-        asked = f"{topic}. He asked: {guidance.text}" if includes_chat else topic
-        variants, used_lookup = _ai_compose_variants(ctx, recipient_name, asked, dossier, fallback)
-        payload = ReplyDraftPayload(
-            kind="reply_draft",
-            channel=Channel.gmail,
-            subject=subject,
-            body_variants=variants,
-            commitments=[],
-        )
-        action_payload: dict[str, Any] = {
-            **payload.model_dump(mode="json"),
-            "compose": True,
-            "compose_to": compose_to,
-        }
-        if notes := draft_notes(chat=includes_chat, earlier=choices(ctx).content_earlier, lookup=used_lookup):
-            action_payload["draft_notes"] = notes
-        if suggested_to is not None:
-            action_payload["suggested_to"] = suggested_to
-        primary_lower = (compose_to or suggested_to or "").strip().lower()
-        clean_cc = [a for a in cc_addrs if a.lower() != primary_lower]
-        clean_bcc = [a for a in bcc_addrs if a.lower() != primary_lower]
-        if clean_cc:
-            action_payload["suggested_cc"] = clean_cc
-        if clean_bcc:
-            action_payload["suggested_bcc"] = clean_bcc
-        action = ActionRow(
-            company_id=ctx.company_id,
-            case_id=case_id,
-            type=ActionType.reply_draft,
-            status=ActionStatus.pending_approval,
-            payload=action_payload,
-            rationale="Owner-initiated compose mail via Super Agent.",
-            draft_version=1,
-            prompt_version="compose/v1",
-            context_ref=[],
-        )
-        session.add(action)
-        session.flush()
-        approval_id = approvals.open_approval(
-            session, ctx.company_id, action.id, 1, urgency=Urgency.normal, now=datetime.now(UTC)
-        )
-    views = draft_views(variants, note)
-    data: dict[str, Any] = {
+    data = {
         "includes_chat": includes_chat,
-        "includes_lookup": used_lookup,
-        "from_earlier": choices(ctx).content_earlier,
-        "approval_ids": [str(approval_id)],
-        "case_id": str(case_id),
+        "includes_lookup": any_lookup,
+        "from_earlier": choices(ctx).content_earlier or from_prev_turn,
+        "approval_ids": all_approval_ids,
+        "case_id": str(first_case_id) if first_case_id else None,
         "draft_version": 1,
-        "drafts": views,
+        "drafts": all_views,
         "details_removed": guidance.redacted,
         "superseded_approval_id": None,
     }
@@ -1063,9 +1434,9 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
     if linked:
         data["sources"] = linked
     summary = drafted_summary(
-        f"New email draft to {shown_name(recipient_name)}, subject “{shown_name(subject)}”. "
-        "Tell me if you want to add or change anything, or approve below to send.",
-        views,
+        f"Prepared {len(all_approval_ids)} separate email drafts for {', '.join(created_names)}. "
+        "Review and tap **Accept and send** on each card below.",
+        all_views,
         details_removed=guidance.redacted,
     )
     return StepResult(step.intent, True, summary, data, "inbox")

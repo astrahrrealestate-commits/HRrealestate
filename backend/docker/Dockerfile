@@ -23,7 +23,7 @@ COPY scripts ./scripts
 
 FROM python:3.12-slim@sha256:a0f57064cbdcd6285fa45f51237ab0b35ea8ebaed06a1f5973e89e19dfb86704
 # Refresh Debian security updates (busts stale GHA layer cache when a new base CVE fix is published)
-ARG APT_SECURITY_REFRESH=2026-11-25
+ARG APT_SECURITY_REFRESH=2026-12-04
 RUN apt-get update && apt-get dist-upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 --no-create-home --home-dir /app estateos
 WORKDIR /app

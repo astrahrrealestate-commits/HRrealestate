@@ -50,13 +50,13 @@ def test_missing_fields_rejected() -> None:
         ConciergePlan.model_validate({"in_scope": True})
 
 
-def test_reply_is_required_nullable_and_capped_at_1200() -> None:
+def test_reply_is_required_nullable_and_capped_at_4000() -> None:
     with pytest.raises(ValidationError):  # strict schema: required, like every other nullable field
         ConciergePlan.model_validate({"in_scope": True, "steps": []})
     assert ConciergePlan.model_validate({"in_scope": True, "steps": [], "reply": None}).reply is None
-    assert ConciergePlan.model_validate({"in_scope": True, "steps": [], "reply": "x" * 1200}).reply == "x" * 1200
+    assert ConciergePlan.model_validate({"in_scope": True, "steps": [], "reply": "x" * 4000}).reply == "x" * 4000
     with pytest.raises(ValidationError):
-        ConciergePlan.model_validate({"in_scope": True, "steps": [], "reply": "x" * 1201})
+        ConciergePlan.model_validate({"in_scope": True, "steps": [], "reply": "x" * 4001})
 
 
 def test_reply_is_in_the_strict_schema_as_a_required_nullable_string() -> None:

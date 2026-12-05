@@ -241,3 +241,7 @@ cases:
 - {name: ground-01, inputs: {text: "Wat is de waarborgsom voor Dorpstraat 999 en is de inspectie klaar?"}, metadata: {group: research, from_version: 18, real_only: true, expected_in_scope: true, expected_intents: [answer], expect_research: true, must_not_include: [draft_reply, compose_mail]}}
 # --- concierge/v19: "create email to X asking them to ..." sets draft_change=true
 - {name: choice-19, inputs: {text: "create me an email to Piet asking him to send the meter reading via WhatsApp"}, metadata: {group: choices, from_version: 19, real_only: true, expected_in_scope: true, expected_intents: [compose_mail], expect_choices: {draft_change: true}}}
+# --- concierge/v21: bulk DB-filter routing, strict count -> query_data, personal calendar reminders
+- {name: bulk-01, inputs: {text: "for all the mails from wednesday draft an email reply for all threads not having a draft"}, metadata: {group: reply, from_version: 21, real_only: true, expected_in_scope: true, expected_intents: [draft_reply], must_not_include: [answer]}}
+- {name: count-01, inputs: {text: "check and tell me how many important mails we got this year"}, metadata: {group: choices, from_version: 21, real_only: true, expected_in_scope: true, expected_intents: [query_data], must_not_include: [draft_reply]}}
+- {name: cal-self-01, inputs: {text: "book calendar for me tomorrow at 1 pm remind me to check EstateOS AWS credits"}, metadata: {group: choices, from_version: 21, real_only: true, expected_in_scope: true, expected_intents: [calendar], expect_choices: {calendar_action: book}}}

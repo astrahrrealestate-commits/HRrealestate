@@ -87,7 +87,7 @@ export function MobileTabBar({ pendingCount, threads, className }: MobileTabBarP
     { label: t("nav.sent") || "Sent", section: "inbox", href: "/sent", icon: Send },
     { label: t("nav.drafts") || "Drafts", section: "inbox", href: "/drafts", icon: FileEdit },
     { label: t("nav.spam") || "Spam", section: "inbox", href: "/spam", icon: ShieldAlert },
-    { label: t("nav.chats") || "Chats", section: "inbox", href: "/chats", icon: MessageCircle },
+    { label: t("nav.chats") || "WhatsApp", section: "inbox", href: "/chats", icon: MessageCircle },
   ].filter((item) => canAccess(item.section));
 
   const managementMoreItems = [
@@ -207,7 +207,7 @@ export function MobileTabBar({ pendingCount, threads, className }: MobileTabBarP
               </button>
 
               {[
-                { title: t("nav.emails", "Emails") + " & " + t("nav.chats", "Chats"), items: emailMoreItems },
+                { title: t("nav.emails", "Emails") + " & " + t("nav.chats", "WhatsApp"), items: emailMoreItems },
                 { title: t("nav.properties_management", "Properties & Management"), items: managementMoreItems },
                 { title: t("nav.utilities", "Workspace"), items: utilityMoreItems },
               ]

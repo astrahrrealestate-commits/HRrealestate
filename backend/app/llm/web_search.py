@@ -38,6 +38,7 @@ MAX_QUERY_CHARS = 400
 class WebSource:
     url: str  # a Google redirect link: follow it to learn the real page
     title: str
+    snippet: str = ""
 
 
 def search_prompt(query: str, region: str) -> str:
@@ -99,6 +100,9 @@ def grounded_search(
             raise
         raise AgentFailedError(f"{NAME}: {describe_model_error(exc)}") from exc
     sources = sources_in(result.all_messages())
+    summary_text = str(result.output or "").strip()[:3000]
+    if summary_text:
+        sources = [WebSource(url=s.url, title=s.title, snippet=s.snippet or summary_text) for s in sources]
     if row is not None and engine is not None:
         row.latency_ms = int((time.perf_counter() - started) * 1000)
         row.output = {"sources": [s.title for s in sources]}

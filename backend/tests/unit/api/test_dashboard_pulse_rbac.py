@@ -6,7 +6,7 @@ from uuid import uuid4
 from app.api.dashboard.routes import QuoteMarketSummary, get_pulse_metrics
 from app.api.v1.auth import Principal
 from app.api.v1.sections import Access
-from app.context.rent_view import Arrears
+from app.context.rent_view import ArrearsTotals
 
 
 def _fake_session(scalar_values: list[object]) -> MagicMock:
@@ -65,7 +65,7 @@ def test_pulse_returns_full_kpis_for_authorized_profile() -> None:
         patch("app.api.dashboard.routes.ticket_items", return_value=[SimpleNamespace(urgent=True)]),
         patch(
             "app.api.dashboard.routes.arrears_totals",
-            return_value=Arrears(open_cents=50000, owed_cents=25000, tenants=2),
+            return_value=ArrearsTotals(open_cents=50000, owed_cents=25000, tenants=2, invoices=0),
         ),
         patch("app.api.dashboard.routes._tenant_and_lease_counts", return_value=(42, 3)),
         patch("app.api.dashboard.routes._upcoming_billings_summary", return_value=(18450.0, 11, "2026-12-01")),
@@ -86,6 +86,4 @@ def test_pulse_returns_full_kpis_for_authorized_profile() -> None:
     assert res.upcomingBillingsEur == 18450.0
     assert res.upcomingBillingsCount == 11
     assert res.nextBillingDueDate == "2026-12-01"
-    assert res.quoteMarketSummary == QuoteMarketSummary(
-        reviewedCount=4, aboveMarketCount=1, potentialSavingsEur=620.0
-    )
+    assert res.quoteMarketSummary == QuoteMarketSummary(reviewedCount=4, aboveMarketCount=1, potentialSavingsEur=620.0)
