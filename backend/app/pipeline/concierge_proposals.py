@@ -240,9 +240,7 @@ _VAGUE_FILLER = frozenset(
         "aan",
         "please",
         "polish",
-        "redraft",
         "reply",
-        "rewrite",
         "the",
         "this",
         "to",
@@ -251,6 +249,9 @@ _VAGUE_FILLER = frozenset(
         "you",
     }
 )
+
+
+_EXPLICIT_REDRAFT_RE = re.compile(r"\b(?:redraft|rewrite|rephrase|reword|herschrijf)\b", re.IGNORECASE)
 
 
 def is_vague_edit(question: str | None) -> bool:
@@ -340,7 +341,8 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
             c_variants = tuple(str(v) for v in ((c_action.payload or {}).get("body_variants") or ()))
             c_version = c_action.draft_version
             _apply_copy_hints(ctx.engine, ctx.company_id, [c_approval_id], cc_addrs, bcc_addrs)
-            if not choices(ctx).draft_change or is_vague_edit(effective_words):
+            wants_change = choices(ctx).draft_change or bool(_EXPLICIT_REDRAFT_RE.search(effective_words))
+            if not wants_change or is_vague_edit(effective_words):
                 views = draft_views(c_variants, "")
                 data = _data(step_for_case, [c_approval_id], c_version, views, guidance_for(effective_words))
                 return StepResult(
@@ -409,23 +411,20 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
             _apply_copy_hints(ctx.engine, ctx.company_id, res.data["approval_ids"], cc_addrs, bcc_addrs)
         return res
 
+    wants_change = choices(ctx).draft_change or bool(_EXPLICIT_REDRAFT_RE.search(effective_words))
     if ctx.turn_id is not None:
         with Session(ctx.engine) as session:
             state = redraft.message_state(session, ctx.company_id, message_id, ctx.now)
         if (
             state.kind == "pending"
             and state.pending is not None
-            and (not choices(ctx).draft_change or is_vague_edit(effective_words))
+            and (not wants_change or is_vague_edit(effective_words))
         ):
             views = draft_views(state.current, _source(ctx, message_id))
             data = _data(step_for_case, [state.pending], None, views, guidance)
             summary = drafted_summary(EXISTING_DRAFT_PROMPT, views, details_removed=False)
             return _finish_reply(StepResult(step_for_case.intent, True, summary, data, "approvals"))
-        if (
-            choices(ctx).draft_change
-            and ctx.settings.llm_model != "fake"
-            and state.kind in ("pending", "decided", "no_reply")
-        ):
+        if wants_change and ctx.settings.llm_model != "fake" and state.kind in ("pending", "decided", "no_reply"):
             enh = enhance.enhance_draft(
                 ctx.engine,
                 ctx.settings,
@@ -617,6 +616,13 @@ _COMPOSE_FILLER = frozenset(
         "send",
         "create",
         "make",
+        "tell",
+        "ask",
+        "say",
+        "saying",
+        "inform",
+        "let",
+        "know",
         "new",
         "an",
         "a",
@@ -908,14 +914,27 @@ def _extract_compose_topic(words: str, person_name: str) -> str:
     return " ".join(kept).strip()
 
 
+_BRAND_SUBJECT_WORDS = {
+    "whatsapp": "WhatsApp",
+    "gmail": "Gmail",
+    "brixx": "BRIXX",
+    "vve": "VvE",
+    "iban": "IBAN",
+}
+
+
 def _format_compose_subject(subject_topic: str, recipient_name: str) -> str:
     raw = " ".join(_HESITATION_PHRASE_RE.sub("", subject_topic or "").split()).strip()
-    if not raw:
-        return f"HR Real Estate — {recipient_name}"
     words = raw[:60].split()
+    while words and words[0].lower() in _LOWERCASE_SUBJ_WORDS:
+        words.pop(0)
+    if not words:
+        return f"HR Real Estate — {recipient_name}"
     formatted: list[str] = []
     for idx, word in enumerate(words):
-        if word.isupper() and len(word) >= 2:
+        if branded := _BRAND_SUBJECT_WORDS.get(word.lower()):
+            formatted.append(branded)
+        elif word.isupper() and len(word) >= 2:
             formatted.append(word)
         elif idx > 0 and word.lower() in _LOWERCASE_SUBJ_WORDS:
             formatted.append(word.lower())
@@ -999,6 +1018,16 @@ def _person_compose_context(session: Session, company_id: UUID, person_id: UUID)
     return "\n".join(parts), sources
 
 
+def _compose_draft_frame(fallback: Sequence[str]) -> str:
+    """Greeting + empty body + sign-off frame so the model composes fresh prose instead of echoing instructions."""
+    if not fallback:
+        return ""
+    parts = [part.strip() for part in fallback[0].split("\n\n") if part.strip()]
+    if len(parts) >= 3:
+        return f"{parts[0]}\n\n\n\n" + "\n\n".join(parts[2:])
+    return fallback[0]
+
+
 def _ai_compose_variants(
     ctx: Ctx, person_name: str, topic: str, dossier: str, fallback: list[str]
 ) -> tuple[list[str], bool]:
@@ -1006,10 +1035,13 @@ def _ai_compose_variants(
     if ctx.settings.llm_model == "fake":
         return fallback, False
     lang_name = "Dutch" if fallback and fallback[0].startswith("Beste ") else "English"
-    instruction = f"Write a concise, direct {lang_name} email from Harjot Singh to {person_name} about: {topic}"
+    instruction = (
+        f"Compose a concise, direct {lang_name} email from Harjot Singh to {person_name} "
+        f"fulfilling the owner's request: {topic}"
+    )
     if dossier:
         instruction += f"\nUse relevant verified context only:\n{dossier}"
-    prompt = enhance_style_prompt(instruction[:200], fallback[0], channel="gmail", lookup=ctx.handover)
+    prompt = enhance_style_prompt(instruction, _compose_draft_frame(fallback), channel="gmail", lookup=ctx.handover)
     spec = ENHANCE_STYLE_LOOKUP if ctx.handover else ENHANCE_STYLE
     try:
         out = run_agent(ctx.engine, ctx.settings, spec, prompt, CallContext(ctx.company_id, "compose_mail")).output
@@ -1241,7 +1273,12 @@ def _create_compose_action(
     subject_topic = ctx.handover_topic if ctx.handover_topic and not choices(ctx).draft_change else topic
     subject = _format_compose_subject(subject_topic, recipient_name)
     note = agent_summaries[0][:350] if used_chat_summary and agent_summaries else (guidance.text or topic)[:350]
-    asked = f"{topic}. He asked: {guidance.text}" if includes_chat else topic
+    owner_request = (guidance.text or topic).strip()
+    asked = (
+        f"{owner_request}. Include this chat summary: {agent_summaries[0][:350]}"
+        if includes_chat and agent_summaries
+        else owner_request
+    )
     lang = detect_language(asked or ctx.question)
     if lang == "nl":
         fallback = [
@@ -1418,9 +1455,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
                 strip_addrs=resolved_addrs,
             )
             has_compose_content = (
-                _has_content(ctx, topic, used_chat_summary)
-                or from_prev_turn
-                or (topic_from_prev and bool(topic))
+                _has_content(ctx, topic, used_chat_summary) or from_prev_turn or (topic_from_prev and bool(topic))
             )
             if person is not None:
                 if not has_compose_content:
@@ -1496,7 +1531,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
             data: dict[str, Any] = {
                 "includes_chat": includes_chat,
                 "includes_lookup": used_lookup,
-                "from_earlier": choices(ctx).content_earlier or from_prev_turn,
+                "from_earlier": choices(ctx).content_earlier or topic_from_prev,
                 "approval_ids": [str(approval_id)],
                 "case_id": str(case_id),
                 "draft_version": 1,
@@ -1586,7 +1621,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
     data = {
         "includes_chat": includes_chat,
         "includes_lookup": any_lookup,
-        "from_earlier": choices(ctx).content_earlier or from_prev_turn,
+        "from_earlier": choices(ctx).content_earlier or _topic_from_prev,
         "approval_ids": all_approval_ids,
         "case_id": str(first_case_id) if first_case_id else None,
         "draft_version": 1,
