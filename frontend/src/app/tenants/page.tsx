@@ -4,7 +4,7 @@ import React, { useState, useMemo, useEffect, useRef, useCallback, Suspense } fr
 import { useRouter, useSearchParams } from "next/navigation";
 import { TopCommandBar } from "@/components/layout/TopCommandBar";
 import { MobileTabBar } from "@/components/layout/MobileTabBar";
-import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
+import { AstraDockSlot } from "@/components/assistant/AstraDockSlot";
 import { ResizeHandle, usePersistedPaneSize } from "@/components/ui/ResizableSplit";
 import {
   Search,
@@ -2184,7 +2184,7 @@ function TenantsContent() {
             </div>
           </main>
 
-          <AskEstateOSPanel
+          <AstraDockSlot
             currentPageName="Tenants"
             selectedContext={`Tenant Profile: ${activeContact?.name || "All Tenants"} · Phone: ${activeContact?.phone || "N/A"} · Email: ${activeContact?.email || "N/A"}`}
             onActionTriggered={(actionType, payload) => {

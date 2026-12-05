@@ -1636,7 +1636,8 @@ def decide_approval(
                     and not (target.action.payload or {}).get("compose_to")
                     and not recipients.get("owner_to")
                     and recipients.get("shown_to")
-                    and recipients.get("shown_to") == (target.action.payload or {}).get("suggested_to")
+                    and recipients.get("shown_to", "").strip().lower()
+                    == ((target.action.payload or {}).get("suggested_to") or "").strip().lower()
                 ):
                     recipients = {**recipients, "owner_to": recipients["shown_to"]}
                     recipients.pop("shown_to", None)

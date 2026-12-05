@@ -94,6 +94,19 @@ interface SuperAgentContextType {
   liveSteps: string[];
   liveStatus: LiveAgentStatus;
   sendQuery: (queryText: string, pageContextLabel: string) => Promise<boolean>;
+  dockWidthPx: number;
+  setDockWidthPx: (w: number) => void;
+  isFullScreen: boolean;
+  setIsFullScreen: (fs: boolean) => void;
+  bridgePageName?: string;
+  bridgeSelectedContext?: string;
+  registerPageBridge: (
+    pageName?: string,
+    selectedContext?: string,
+    onAction?: (actionType: string, payload?: unknown) => void
+  ) => void;
+  clearPageBridge: () => void;
+  triggerPageAction: (actionType: string, payload?: unknown) => void;
 }
 
 export function contextKeyOf(item: ActivePageItem | null, drawer: ActiveDrawerInfo | null): string | null {
@@ -143,6 +156,11 @@ export function SuperAgentProvider({ children }: { children: React.ReactNode }) 
   const [liveStage, setLiveStage] = useState<string>("thinking");
   const [liveSteps, setLiveSteps] = useState<string[]>([]);
   const [liveStatus, setLiveStatus] = useState<LiveAgentStatus>(INITIAL_LIVE_STATUS);
+  const [dockWidthPx, setDockWidthPx] = useState<number>(0);
+  const [isFullScreen, setIsFullScreen] = useState<boolean>(false);
+  const [bridgePageName, setBridgePageName] = useState<string | undefined>(undefined);
+  const [bridgeSelectedContext, setBridgeSelectedContext] = useState<string | undefined>(undefined);
+  const bridgeActionRef = useRef<((actionType: string, payload?: unknown) => void) | undefined>(undefined);
   const isInitialized = useRef<boolean>(false);
 
   const sendGateRef = useRef(createGate());
@@ -493,6 +511,29 @@ export function SuperAgentProvider({ children }: { children: React.ReactNode }) 
     } catch {}
   };
 
+  const registerPageBridge = useCallback(
+    (
+      pageName?: string,
+      ctxText?: string,
+      onAction?: (actionType: string, payload?: unknown) => void
+    ) => {
+      setBridgePageName(pageName);
+      setBridgeSelectedContext(ctxText);
+      bridgeActionRef.current = onAction;
+    },
+    []
+  );
+
+  const clearPageBridge = useCallback(() => {
+    setBridgePageName(undefined);
+    setBridgeSelectedContext(undefined);
+    bridgeActionRef.current = undefined;
+  }, []);
+
+  const triggerPageAction = useCallback((actionType: string, payload?: unknown) => {
+    bridgeActionRef.current?.(actionType, payload);
+  }, []);
+
   return (
     <SuperAgentContext.Provider
       value={{
@@ -530,6 +571,15 @@ export function SuperAgentProvider({ children }: { children: React.ReactNode }) 
         liveSteps,
         liveStatus,
         sendQuery,
+        dockWidthPx,
+        setDockWidthPx,
+        isFullScreen,
+        setIsFullScreen,
+        bridgePageName,
+        bridgeSelectedContext,
+        registerPageBridge,
+        clearPageBridge,
+        triggerPageAction,
       }}
     >
       {children}
@@ -576,6 +626,15 @@ export function useSuperAgent() {
       liveSteps: [],
       liveStatus: INITIAL_LIVE_STATUS,
       sendQuery: async () => false,
+      dockWidthPx: 0,
+      setDockWidthPx: () => {},
+      isFullScreen: false,
+      setIsFullScreen: () => {},
+      bridgePageName: undefined,
+      bridgeSelectedContext: undefined,
+      registerPageBridge: () => {},
+      clearPageBridge: () => {},
+      triggerPageAction: () => {},
     };
   }
   return context;

@@ -22,7 +22,7 @@ import { isReportId, loadReports, type ReportsLoad } from "@/lib/reportsApi";
 import { PageStateShell } from "@/components/portfolio/PageStateShell";
 import type { ReportKind } from "@/types/reports";
 import { ReportPickerSheet } from "@/components/reports/ReportPickerSheet";
-import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
+import { AstraDockSlot } from "@/components/assistant/AstraDockSlot";
 import { useLanguage } from "@/context/LanguageContext";
 import { useCachedState } from "@/hooks/useCachedState";
 
@@ -338,7 +338,7 @@ function ReportsContent() {
           </div>
 
           {/* Ask EstateOS Side Panel (40% width on right side) */}
-          <AskEstateOSPanel
+          <AstraDockSlot
             currentPageName="Reports"
             selectedContext={activeReport ? `Report: ${activeReport.name} (${activeReport.period})` : "Reports"}
           />

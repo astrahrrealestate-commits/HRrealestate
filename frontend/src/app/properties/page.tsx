@@ -29,7 +29,7 @@ import type { PropertyComplex, UnitDetail } from "@/types/portfolio";
 import { getPortfolio } from "@/lib/portfolioApi";
 import { euro, specLine, UNKNOWN } from "@/lib/portfolioFormat";
 import { PageStateShell } from "@/components/portfolio/PageStateShell";
-import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
+import { AstraDockSlot } from "@/components/assistant/AstraDockSlot";
 import { ResizeHandle, usePersistedPaneSize } from "@/components/ui/ResizableSplit";
 import { useSuperAgent } from "@/context/SuperAgentContext";
 import { useLanguage } from "@/context/LanguageContext";
@@ -1010,7 +1010,7 @@ function PropertiesView({ complexes: PROPERTY_COMPLEXES }: { complexes: Property
           </div>
 
           {/* Ask EstateOS Side Panel (40% width on right side) */}
-          <AskEstateOSPanel
+          <AstraDockSlot
             currentPageName="Properties"
             selectedContext={
               activeUnit

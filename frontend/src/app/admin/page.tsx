@@ -9,7 +9,7 @@ import { Search, ShieldCheck, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/context/AuthContext";
 import { ProfileBuilder } from "@/components/admin/ProfileBuilder";
-import { AskEstateOSPanel } from "@/components/assistant/AskEstateOSPanel";
+import { AstraDockSlot } from "@/components/assistant/AstraDockSlot";
 import { Profile, SectionInfo, deleteProfile, listProfiles, listSections, updateProfile } from "@/lib/adminApi";
 import { useLanguage } from "@/context/LanguageContext";
 
@@ -225,7 +225,7 @@ function AdminContent() {
             </main>
           </div>
 
-          <AskEstateOSPanel currentPageName="Admin" selectedContext="Team & access" />
+          <AstraDockSlot currentPageName="Admin" selectedContext="Team & access" />
         </div>
       </div>
 

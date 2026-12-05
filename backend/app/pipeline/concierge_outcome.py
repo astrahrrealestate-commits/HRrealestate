@@ -78,6 +78,24 @@ def _cap(text: str, limit: int) -> str:
     return " ".join(text.split())[:limit]
 
 
+def _cap_answer(text: str, limit: int) -> str:
+    """Keep up to `limit` chars; when a long answer ends with a follow-up question beyond `limit`, keep head + tail."""
+    collapsed = " ".join(text.split())
+    if len(collapsed) <= limit:
+        return collapsed
+    tail = collapsed[limit:]
+    if "?" in tail:
+        abs_end = limit + tail.rfind("?") + 1
+        tail_slice = collapsed[max(limit // 2, abs_end - 420) : abs_end].lstrip()
+        if " " in tail_slice:
+            tail_slice = tail_slice.split(" ", 1)[1]
+        sep = " ... "
+        head_budget = limit - len(sep) - len(tail_slice)
+        if head_budget >= 200 and tail_slice:
+            return collapsed[:head_budget].rstrip() + sep + tail_slice
+    return collapsed[:limit]
+
+
 def history_lines(exchanges: Sequence[tuple[str, str | None, TurnStatus]]) -> list[str]:
     """`owner: ...` then `assistant: ...` lines of the last `MAX_HISTORY_TURNS` usable exchanges, oldest first.
     Failed turns, turns without an answer and the fixed texts that carry no information are skipped. The answers can
@@ -90,7 +108,7 @@ def history_lines(exchanges: Sequence[tuple[str, str | None, TurnStatus]]) -> li
     lines: list[str] = []
     for text, answer in usable[-MAX_HISTORY_TURNS:]:
         lines.append(f"owner: {_cap(text, MAX_OWNER_CHARS)}")
-        lines.append(f"assistant: {_cap(answer, MAX_ANSWER_CHARS)}")
+        lines.append(f"assistant: {_cap_answer(answer, MAX_ANSWER_CHARS)}")
     return lines
 
 

@@ -37,8 +37,34 @@ export interface UseVoiceInputOptions {
   onSilencePause?: (finalText: string) => void;
 }
 
-/** How many times a session restarts after the browser ends it with nothing heard, before giving up. */
-const MAX_SILENT_RESTARTS = 3;
+/** How many times a session restarts after the browser ends it with nothing heard, before giving up (~60-80s). */
+export const MAX_SILENT_RESTARTS = 12;
+export const VOICE_RESTART_DELAY_MS = 160;
+export const VOICE_RETRY_DELAY_MS = 320;
+
+export function resolveOnEndRestart(params: {
+  wantListening: boolean;
+  heardSomething: boolean;
+  silentRestarts: number;
+  latestTranscript: string;
+}):
+  | { action: "restart"; nextSilentRestarts: number; nextPrefix: string; delayMs: number }
+  | { action: "stop"; nextSilentRestarts: number; reason: "user_stopped" | "silence_timeout" } {
+  if (!params.wantListening) {
+    return { action: "stop", nextSilentRestarts: params.silentRestarts, reason: "user_stopped" };
+  }
+  const nextSilentRestarts = params.heardSomething ? 0 : params.silentRestarts + 1;
+  if (nextSilentRestarts <= MAX_SILENT_RESTARTS) {
+    const trimmed = params.latestTranscript.trim();
+    return {
+      action: "restart",
+      nextSilentRestarts,
+      nextPrefix: trimmed ? trimmed + " " : "",
+      delayMs: VOICE_RESTART_DELAY_MS,
+    };
+  }
+  return { action: "stop", nextSilentRestarts, reason: "silence_timeout" };
+}
 
 const ERROR_MESSAGES: Record<string, string> = {
   unsupported: "Speech recognition is not supported in this browser. Use Chrome, Edge or Safari.",
@@ -72,12 +98,21 @@ export function useVoiceInput({
   const basePrefixRef = useRef<string>("");
   const wantListeningRef = useRef(false); // true between start and an explicit stop; onend restarts while it holds
   const silentRestartsRef = useRef(0);
+  const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const restartAttemptRef = useRef(0);
   const langRef = useRef<"en" | "nl">(initialLang);
   const callbacksRef = useRef({ onTranscript, onSilencePause });
   useEffect(() => {
     callbacksRef.current = { onTranscript, onSilencePause };
   }, [onTranscript, onSilencePause]);
   const beginSessionRef = useRef<() => void>(() => {});
+
+  const cancelRestartTimer = useCallback(() => {
+    if (restartTimerRef.current) {
+      clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+  }, []);
 
   const cancelSilenceTimer = useCallback(() => {
     if (silenceTimerRef.current) {
@@ -89,6 +124,7 @@ export function useVoiceInput({
 
   const stopListening = useCallback(() => {
     wantListeningRef.current = false;
+    cancelRestartTimer();
     cancelSilenceTimer();
     if (recognitionRef.current) {
       try {
@@ -97,11 +133,12 @@ export function useVoiceInput({
     }
     setIsListening(false);
     setIsPausing(false);
-  }, [cancelSilenceTimer]);
+  }, [cancelRestartTimer, cancelSilenceTimer]);
 
   useEffect(() => {
     return () => {
       wantListeningRef.current = false;
+      cancelRestartTimer();
       cancelSilenceTimer();
       if (recognitionRef.current) {
         try {
@@ -109,7 +146,7 @@ export function useVoiceInput({
         } catch {}
       }
     };
-  }, [cancelSilenceTimer]);
+  }, [cancelRestartTimer, cancelSilenceTimer]);
 
   const beginSession = useCallback(() => {
     const speech =
@@ -123,6 +160,7 @@ export function useVoiceInput({
     if (!SpeechRec) {
       setError(ERROR_MESSAGES.unsupported);
       wantListeningRef.current = false;
+      setIsListening(false);
       return;
     }
     const recognition = new SpeechRec();
@@ -175,6 +213,7 @@ export function useVoiceInput({
       if (message) {
         setError(message);
         wantListeningRef.current = false;
+        cancelRestartTimer();
         cancelSilenceTimer();
         setIsListening(false);
       } else {
@@ -182,29 +221,55 @@ export function useVoiceInput({
       }
     };
 
+    const scheduleRestart = (delayMs: number) => {
+      cancelRestartTimer();
+      restartTimerRef.current = setTimeout(() => {
+        restartTimerRef.current = null;
+        if (!wantListeningRef.current) return;
+        try {
+          beginSessionRef.current();
+        } catch (err) {
+          if (restartAttemptRef.current < 1 && wantListeningRef.current) {
+            restartAttemptRef.current += 1;
+            scheduleRestart(VOICE_RETRY_DELAY_MS);
+            return;
+          }
+          console.warn("Speech recognition restart error:", err);
+          wantListeningRef.current = false;
+          setIsListening(false);
+          setIsPausing(false);
+          setError("Microphone session interrupted. Tap the mic to resume.");
+        }
+      }, delayMs);
+    };
+
     recognition.onend = () => {
       if (recognitionRef.current !== recognition) return; // a newer session owns the state now
-      // Browsers end the session on their own after a pause; keep going until the user stops it.
-      if (wantListeningRef.current) {
-        if (!heardSomething) silentRestartsRef.current += 1;
-        if (silentRestartsRef.current <= MAX_SILENT_RESTARTS) {
-          basePrefixRef.current = latestTranscriptRef.current.trim()
-            ? latestTranscriptRef.current.trim() + " "
-            : "";
-          try {
-            beginSessionRef.current();
-            return;
-          } catch {}
-        }
-        wantListeningRef.current = false;
+      // Browsers end the session on their own after a pause; wait briefly for mic release, then restart cleanly.
+      const decision = resolveOnEndRestart({
+        wantListening: wantListeningRef.current,
+        heardSomething,
+        silentRestarts: silentRestartsRef.current,
+        latestTranscript: latestTranscriptRef.current,
+      });
+      silentRestartsRef.current = decision.nextSilentRestarts;
+      if (decision.action === "restart") {
+        basePrefixRef.current = decision.nextPrefix;
+        restartAttemptRef.current = 0;
+        scheduleRestart(decision.delayMs);
+        return;
       }
+      if (decision.reason === "silence_timeout") {
+        setError("Dictation paused after an extended silence. Tap the mic to resume.");
+      }
+      wantListeningRef.current = false;
       setIsListening(false);
       setIsPausing(false);
     };
 
     recognitionRef.current = recognition;
     recognition.start();
-  }, [cancelSilenceTimer, silenceTimeoutMs, stopListening]);
+  }, [cancelRestartTimer, cancelSilenceTimer, silenceTimeoutMs, stopListening]);
 
   useEffect(() => {
     beginSessionRef.current = beginSession;
@@ -217,11 +282,13 @@ export function useVoiceInput({
         stopListening();
         return;
       }
+      cancelRestartTimer();
       langRef.current = overrideLang || speechLang;
       basePrefixRef.current = existingText.trim() ? existingText.trim() + " " : "";
       latestTranscriptRef.current = basePrefixRef.current;
       wantListeningRef.current = true;
       silentRestartsRef.current = 0;
+      restartAttemptRef.current = 0;
       setError(null);
       try {
         beginSession();
@@ -229,9 +296,10 @@ export function useVoiceInput({
         console.warn("Speech recognition initialization error:", err);
         wantListeningRef.current = false;
         setIsListening(false);
+        setError("Could not start microphone dictation. Check mic permissions and try again.");
       }
     },
-    [speechLang, beginSession, stopListening]
+    [speechLang, beginSession, cancelRestartTimer, stopListening]
   );
 
   const toggleVoiceInput = useCallback(

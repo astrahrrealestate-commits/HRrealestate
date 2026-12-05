@@ -161,4 +161,9 @@ def render_portfolio_facts(snap: PortfolioSnapshot) -> str:
         f"- Operational queue: {snap.pending_approvals} pending approvals, "
         f"{snap.overdue_tasks} overdue tasks, {snap.overdue_waits} overdue follow-ups."
     )
+    if snap.total_needs_reply == 0 and snap.overdue_tasks == 0 and snap.overdue_waits == 0:
+        lines.append(
+            "- Queue status: No inbound tenant or contractor messages need a reply, "
+            "and no tasks or follow-ups are overdue."
+        )
     return "\n".join(lines)
