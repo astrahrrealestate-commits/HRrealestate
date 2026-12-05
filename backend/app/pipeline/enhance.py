@@ -277,6 +277,16 @@ def _enrich_dossier(
     return enriched, sources_used
 
 
+_BARE_REDRAFT_WORDS = frozenset({"redraft", "rewrite", "rephrase", "reword", "herschrijf"})
+
+
+def _rewrite_instruction(instruction: str) -> str:
+    cleaned = instruction.strip()
+    if not cleaned or cleaned.lower() in _BARE_REDRAFT_WORDS:
+        return "Rewrite this draft clearly and naturally with fresh phrasing while keeping the same core message."
+    return cleaned
+
+
 def _fast_style_rewrite(
     engine: Engine,
     settings: Settings,
@@ -291,8 +301,9 @@ def _fast_style_rewrite(
     preview: bool = False,
 ) -> EnhanceResult | None:
     """Single fast-tier rewrite for pure style instructions (avoids rebuilding dossier + heavy proposer)."""
+    effective_instruction = _rewrite_instruction(instruction)
     ctx = CallContext(company_id, "enhance_style", message_ids=(msg.id,))
-    prompt = enhance_style_prompt(instruction, current_text, channel=msg.channel.value)
+    prompt = enhance_style_prompt(effective_instruction, current_text, channel=msg.channel.value)
     try:
         out = run_agent(engine, settings, ENHANCE_STYLE, prompt, ctx).output
     except Exception as exc:
@@ -371,7 +382,7 @@ def _enhance_compose_draft(
         existing = tuple(str(v) for v in (payload.get("body_variants") or ()) if str(v).strip())
         base_text = current_text.strip() or (existing[0] if existing else "")
 
-    prompt = enhance_style_prompt(instruction or "Improve clarity and tone", base_text, channel="gmail")
+    prompt = enhance_style_prompt(_rewrite_instruction(instruction), base_text, channel="gmail")
     variants: tuple[str, ...]
     if settings.llm_model == "fake":
         variants = tuple(f"{v}\n\n({instruction.strip()})" if instruction.strip() else v for v in existing[:2])
