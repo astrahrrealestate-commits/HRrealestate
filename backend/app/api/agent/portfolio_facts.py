@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from typing import TypeGuard
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -66,7 +67,7 @@ def _cat_key(raw: object) -> str:
     return getattr(raw, "value", str(raw)).strip().lower()
 
 
-def _is_int(val: object) -> bool:
+def _is_int(val: object) -> TypeGuard[int]:
     return isinstance(val, int) and not isinstance(val, bool)
 
 

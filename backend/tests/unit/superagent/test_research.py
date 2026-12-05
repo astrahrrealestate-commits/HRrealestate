@@ -215,7 +215,7 @@ def test_message_wrapper_searches_the_servers_company_and_formats_one_line_per_h
     hit.last_sent_at = datetime(2026, 11, 5, tzinfo=UTC)
     seen: dict[str, Any] = {}
 
-    def fake_search(session: Any, company_id: Any, query: str, embedder: Any, limit: int) -> list[Any]:
+    def fake_search(session: Any, company_id: Any, query: str, embedder: Any, limit: int, **_kw: Any) -> list[Any]:
         seen.update(company_id=company_id, query=query, limit=limit)
         return [hit]
 

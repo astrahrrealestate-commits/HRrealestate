@@ -1791,9 +1791,7 @@ def decide_approval(
         raise HTTPException(status_code=404, detail="not found") from None
     decision = outcome.decision
     if decision is not None and decision.kind == "execute":  # after commit; DBOS dedupes a repeated id
-        enqueue.enqueue_execute(
-            client, decision.action_id, decision.draft_version, outcome.local, suffix=retry_suffix
-        )
+        enqueue.enqueue_execute(client, decision.action_id, decision.draft_version, outcome.local, suffix=retry_suffix)
     log.info(
         "approval.decided",
         approval_id=approval_id,
