@@ -364,7 +364,7 @@ def _enhance_compose_draft(
             return None
         action, pending_approval_id, urgency = row
         payload = action.payload or {}
-        if not payload.get("compose") or not payload.get("compose_to"):
+        if not payload.get("compose") or not (payload.get("compose_to") or payload.get("suggested_to")):
             return None
         existing = tuple(str(v) for v in (payload.get("body_variants") or ()) if str(v).strip())
         base_text = current_text.strip() or (existing[0] if existing else "")

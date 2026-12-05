@@ -11,6 +11,7 @@ step, except transient infrastructure errors, which propagate so the calling DBO
 import contextlib
 from collections.abc import Callable, Collection, Sequence
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import Engine
@@ -228,6 +229,7 @@ def run_plan(
     research: Researcher | None = None,
     on_step: Callable[[str], None] | None = None,
     history: Sequence[str] = (),
+    pending_followup: dict[str, Any] | None = None,
 ) -> list[StepResult]:
     """`brief_cases` are the case ids of the planner's brief; with the page's case ids they are the only ones a step
     may name (none given: only the page's). `turn_id` and the step's index key an owner-requested redraft, so a
@@ -244,6 +246,6 @@ def run_plan(
         known_cases=known_case_ids(brief_cases, page), turn_id=turn_id,
         reply=plan.reply if reply_allowed(plan) else None, timer=timer or TurnTimer(),
         needs_research=plan.needs_research and reply_allowed(plan), research=research, on_step=on_step,
-        history=tuple(history), plan=plan,
+        history=tuple(history), plan=plan, pending_followup=pending_followup,
     )  # fmt: skip
     return concierge_chain.run(ctx, plan.steps[:MAX_STEPS], _run_step)

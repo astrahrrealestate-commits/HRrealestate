@@ -16,7 +16,7 @@ from uuid import UUID
 from sqlalchemy import Engine, inspect, select
 from sqlalchemy.orm import Session
 
-from app.contracts import ActionType, Category, Channel, Direction, PlanStep, ReplyDraftPayload, Urgency
+from app.contracts import ActionType, Category, Channel, Direction, Intent, PlanStep, ReplyDraftPayload, Urgency
 from app.contracts.sourced_answer import Source
 from app.db.enums import ActionStatus, ApprovalStatus, DocLinkKind, PersonKind
 from app.db.models import (
@@ -260,29 +260,71 @@ def is_vague_edit(question: str | None) -> bool:
     return all(tok in _VAGUE_FILLER for tok in tokens)
 
 
+def _merge_cc_followup(ctx: Ctx, step: PlanStep) -> tuple[str, UUID | None, bool]:
+    """Combine a CC/BCC disambiguation answer with the original request from `ctx.pending_followup`."""
+    words = (ctx.question or "").strip()
+    case_id = step.case_id
+    skip_copy = _SKIP_COPY_RE.search(words) is not None
+    followup = ctx.pending_followup if isinstance(ctx.pending_followup, dict) else None
+    if followup and followup.get("reason") == "cc_disambig":
+        orig = str(followup.get("original_query") or "").strip()
+        if case_id is None and followup.get("case_id"):
+            try:
+                case_id = UUID(str(followup["case_id"]))
+            except (ValueError, TypeError):
+                case_id = None
+        if orig:
+            cleaned_orig = _NAME_COPY_SEGMENT_RE.sub(" ", _ADD_COPY_NAME_RE.sub(" ", orig))
+            cleaned_orig = " ".join(cleaned_orig.split())
+            if skip_copy or re.search(r"\bwithout\s+(?:cc|bcc)\b", words, re.IGNORECASE):
+                return cleaned_orig, case_id, True
+            kind = str(followup.get("copy_kind") or "cc").lower()
+            answer = re.sub(r"^\s*(?:cc|bcc)\s*[:=]?\s*", "", words, flags=re.IGNORECASE).strip()
+            merged = f"{cleaned_orig} add {answer} as {kind}".strip() if answer else cleaned_orig
+            return merged, case_id, False
+    return words, case_id, skip_copy
+
+
 def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
     """The case's latest inbound message is the one answered. The summary says honestly what happened and quotes the
     drafts; `data` carries the approval id(s) for approve/edit in the SPA."""
-    if step.case_id is None:
+    effective_words, effective_case_id, skip_copy = _merge_cc_followup(ctx, step)
+    if effective_case_id is None:
         if (step.text or "").strip():
             from app.pipeline.concierge_bulk_drafts import draft_bulk
 
             return draft_bulk(ctx, step)
         return failed(step, NEED_DETAIL)
+    step_for_case = (
+        step if effective_case_id == step.case_id else step.model_copy(update={"case_id": effective_case_id})
+    )
     with Session(ctx.engine) as session:
-        message_id = _latest_inbound(session, ctx, step.case_id)
-        cc_addrs, bcc_addrs, _, copy_issue, copy_opts = _resolve_copy_details(
-            session, ctx.company_id, ctx.question or "", only_known_emails=True
+        message_id = _latest_inbound(session, ctx, effective_case_id)
+        cc_addrs, bcc_addrs, stripped_words, copy_issue, copy_opts = _resolve_copy_details(
+            session, ctx.company_id, effective_words, only_known_emails=True
         )
-        if copy_issue and not _SKIP_COPY_RE.search(ctx.question or ""):
-            return _ask(step, copy_issue, clarify_options=copy_opts)
+        if copy_issue and not skip_copy:
+            copy_kind = "bcc" if "BCC" in copy_issue else "cc"
+            return _ask(
+                step_for_case,
+                copy_issue,
+                clarify_options=copy_opts,
+                followup={
+                    "intent": Intent.draft_reply.value,
+                    "reason": "cc_disambig",
+                    "copy_kind": copy_kind,
+                    "original_query": effective_words,
+                    "case_id": str(effective_case_id),
+                    "options": copy_opts,
+                },
+            )
         if message_id is None:
             compose_row = session.execute(
                 select(ActionRow, Approval.id)
                 .join(Approval, Approval.action_id == ActionRow.id)
                 .where(
                     ActionRow.company_id == ctx.company_id,
-                    ActionRow.case_id == step.case_id,
+                    ActionRow.case_id == effective_case_id,
                     ActionRow.type == ActionType.reply_draft,
                     ActionRow.status == ActionStatus.pending_approval,
                     Approval.company_id == ctx.company_id,
@@ -292,16 +334,16 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
                 .limit(1)
             ).first()
             if compose_row is None or not (compose_row[0].payload or {}).get("compose"):
-                return failed(step, NOTHING_TO_REPLY)
+                return failed(step_for_case, NOTHING_TO_REPLY)
             c_action, c_approval_id = compose_row
             c_variants = tuple(str(v) for v in ((c_action.payload or {}).get("body_variants") or ()))
             c_version = c_action.draft_version
             _apply_copy_hints(ctx.engine, ctx.company_id, [c_approval_id], cc_addrs, bcc_addrs)
-            if not choices(ctx).draft_change or is_vague_edit(ctx.question):
+            if not choices(ctx).draft_change or is_vague_edit(effective_words):
                 views = draft_views(c_variants, "")
-                data = _data(step, [c_approval_id], c_version, views, guidance_for(ctx.question))
+                data = _data(step_for_case, [c_approval_id], c_version, views, guidance_for(effective_words))
                 return StepResult(
-                    step.intent,
+                    step_for_case.intent,
                     True,
                     drafted_summary(EXISTING_DRAFT_PROMPT, views, details_removed=False),
                     data,
@@ -311,17 +353,18 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
                 ctx.engine,
                 ctx.settings,
                 ctx.company_id,
-                step.case_id,
-                instruction=ctx.question or "",
+                effective_case_id,
+                instruction=stripped_words or effective_words,
+                current_text=c_variants[0] if c_variants else "",
             )
             if enh.ok and enh.approval_id is not None:
                 _apply_copy_hints(ctx.engine, ctx.company_id, [enh.approval_id], cc_addrs, bcc_addrs)
                 views = draft_views(enh.variants, "")
-                guidance = guidance_for(ctx.question)
-                data = _data(step, [enh.approval_id], enh.draft_version, views, guidance)
+                guidance = guidance_for(effective_words)
+                data = _data(step_for_case, [enh.approval_id], enh.draft_version, views, guidance)
                 summary = drafted_summary(REDRAFTED, views, details_removed=guidance.redacted)
-                return StepResult(step.intent, True, summary, data, "approvals")
-            return failed(step, enh.problem or NOTHING_TO_REPLY)
+                return StepResult(step_for_case.intent, True, summary, data, "approvals")
+            return failed(step_for_case, enh.problem or NOTHING_TO_REPLY)
 
         is_contractor = choices(ctx).to_contractor
         if is_contractor:
@@ -331,7 +374,7 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
                     session.scalars(
                         select(ActionRow).where(
                             ActionRow.company_id == ctx.company_id,
-                            ActionRow.case_id == step.case_id,
+                            ActionRow.case_id == effective_case_id,
                         )
                     )
                 )
@@ -346,7 +389,7 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
                 views = draft_views(contractor_reply[2], _source(ctx, message_id))
                 data = {
                     "approval_ids": [str(contractor_reply[0])],
-                    "case_id": str(step.case_id),
+                    "case_id": str(effective_case_id),
                     "draft_version": contractor_reply[1],
                     "drafts": views,
                 }
@@ -356,9 +399,9 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
                     views,
                     details_removed=False,
                 )
-                return StepResult(step.intent, True, summary, data, "approvals")
+                return StepResult(step_for_case.intent, True, summary, data, "approvals")
 
-    guidance = guidance_for(ctx.question)  # the owner's own message; the plan's text is model output and ignored
+    guidance = guidance_for(effective_words)  # the owner's own message; the plan's text is model output and ignored
 
     def _finish_reply(res: StepResult) -> StepResult:
         if res.ok and res.data and res.data.get("approval_ids"):
@@ -371,12 +414,12 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
         if (
             state.kind == "pending"
             and state.pending is not None
-            and (not choices(ctx).draft_change or is_vague_edit(ctx.question))
+            and (not choices(ctx).draft_change or is_vague_edit(effective_words))
         ):
             views = draft_views(state.current, _source(ctx, message_id))
-            data = _data(step, [state.pending], None, views, guidance)
+            data = _data(step_for_case, [state.pending], None, views, guidance)
             summary = drafted_summary(EXISTING_DRAFT_PROMPT, views, details_removed=False)
-            return _finish_reply(StepResult(step.intent, True, summary, data, "approvals"))
+            return _finish_reply(StepResult(step_for_case.intent, True, summary, data, "approvals"))
         if (
             choices(ctx).draft_change
             and ctx.settings.llm_model != "fake"
@@ -386,20 +429,20 @@ def draft_reply(ctx: Ctx, step: PlanStep) -> StepResult:
                 ctx.engine,
                 ctx.settings,
                 ctx.company_id,
-                step.case_id,
-                instruction=ctx.question or "",
+                effective_case_id,
+                instruction=stripped_words or effective_words,
                 current_text=state.current[0] if state.current else "",
                 message_id=message_id,
             )
             if enh.ok and enh.approval_id is not None:
                 views = draft_views(enh.variants, _source(ctx, message_id))
-                data = _data(step, [enh.approval_id], enh.draft_version, views, guidance)
+                data = _data(step_for_case, [enh.approval_id], enh.draft_version, views, guidance)
                 data["sources_used"] = list(enh.sources_used)
                 summary = drafted_summary(REDRAFTED, views, details_removed=guidance.redacted)
-                return _finish_reply(StepResult(step.intent, True, summary, data, "approvals"))
-        if (redrafted := _redraft(ctx, step, message_id, guidance)) is not None:
+                return _finish_reply(StepResult(step_for_case.intent, True, summary, data, "approvals"))
+        if (redrafted := _redraft(ctx, step_for_case, message_id, guidance)) is not None:
             return _finish_reply(redrafted)
-    return _finish_reply(_first_draft(ctx, step, message_id, guidance))
+    return _finish_reply(_first_draft(ctx, step_for_case, message_id, guidance))
 
 
 def _first_draft(ctx: Ctx, step: PlanStep, message_id: UUID, guidance: Guidance) -> StepResult:
@@ -946,7 +989,7 @@ def _owner_turns(ctx: Ctx) -> list[str]:
     current = " ".join((ctx.question or "").split())
     turns: list[str] = []
     for line in reversed(ctx.history or ()):
-        if line.startswith("Owner:"):
+        if line.lower().startswith("owner:"):
             text = line.partition(":")[2].strip()
             if text and " ".join(text.split()) != current:
                 turns.append(text)
@@ -961,11 +1004,12 @@ def _recent_agent_summaries(ctx: Ctx, limit: int = 4) -> list[str]:
     owner_seen = 0
     total_chars = 0
     for line in reversed(ctx.history or ()):
-        if line.startswith("Owner:"):
+        low = line.lower()
+        if low.startswith("owner:"):
             owner_seen += 1
             if owner_seen > limit:
                 break
-        elif line.startswith(("Agent:", "Assistant:")):
+        elif low.startswith(("agent:", "assistant:")):
             text = sanitize(" ".join(line.partition(":")[2].split()))
             if text:
                 clipped = text[:500]
@@ -1009,6 +1053,55 @@ def _format_open_cases_prompt(person_name: str, open_cases: Sequence[tuple[UUID,
     )
 
 
+def _strip_known_emails(text: str, addrs: Sequence[str]) -> str:
+    """Remove resolved recipient email tokens before `guidance_for` so target addresses do not become `[redacted]`."""
+    drop = {a.strip().lower() for a in addrs if a and a.strip()}
+    if not drop or not text:
+        return text
+    cleaned = _EMAIL_TOKEN_RE.sub(
+        lambda m: "" if m.group(0).strip(".,;:!?()[]<>").lower() in drop else m.group(0),
+        text,
+    )
+    return " ".join(cleaned.split()).strip()
+
+
+def _resolve_compose_topic_with_source(
+    session: Session,
+    ctx: Ctx,
+    words_no_copies: str,
+    prev_turns: Sequence[str],
+    person_name: str,
+    guidance: Guidance,
+    agent_summaries: Sequence[str],
+    *,
+    force_prev: bool = False,
+    strip_addrs: Sequence[str] = (),
+) -> tuple[str, Guidance, bool, bool]:
+    topic = _extract_compose_topic(words_no_copies, person_name)
+    used_chat_summary = bool(agent_summaries) and choices(ctx).uses_chat
+    if used_chat_summary:
+        return "Summary", guidance, used_chat_summary, False
+    is_choice_reply = bool(
+        _GROUP_MAIL_RE.search(words_no_copies)
+        or _SEPARATE_MAIL_RE.search(words_no_copies)
+        or _SKIP_COPY_RE.search(words_no_copies)
+    )
+    wants_prev = (
+        (choices(ctx).content_earlier and not choices(ctx).draft_change)
+        or (force_prev and (not topic or is_choice_reply))
+        or (not topic and bool(prev_turns))
+    )
+    if wants_prev:  # look up what the owner wrote in an earlier turn (e.g. Turn 1 topic + Turn 2 external email)
+        for prev in prev_turns[:2] if (not force_prev and not choices(ctx).content_earlier) else prev_turns:
+            _, _, prev_no_copies = _resolve_copy_hints(session, ctx.company_id, prev)
+            if candidate := _extract_compose_topic(prev_no_copies, person_name):
+                prev_guidance = guidance_for(_strip_known_emails(prev, strip_addrs))
+                return candidate, prev_guidance, used_chat_summary, True
+        if choices(ctx).content_earlier and not choices(ctx).draft_change:
+            return "", guidance, used_chat_summary, False
+    return topic, guidance, used_chat_summary, False
+
+
 def _resolve_compose_topic(
     session: Session,
     ctx: Ctx,
@@ -1020,18 +1113,17 @@ def _resolve_compose_topic(
     *,
     force_prev: bool = False,
 ) -> tuple[str, Guidance, bool]:
-    topic = _extract_compose_topic(words_no_copies, person_name)
-    used_chat_summary = bool(agent_summaries) and choices(ctx).uses_chat
-    if used_chat_summary:
-        return "Summary", guidance, used_chat_summary
-    if choices(ctx).content_earlier or force_prev:  # look up what the owner wrote in an earlier turn
-        for prev in prev_turns:
-            _, _, prev_no_copies = _resolve_copy_hints(session, ctx.company_id, prev)
-            if candidate := _extract_compose_topic(prev_no_copies, person_name):
-                return candidate, guidance_for(prev), used_chat_summary
-        if choices(ctx).content_earlier and not choices(ctx).draft_change:
-            return "", guidance, used_chat_summary
-    return topic, guidance, used_chat_summary
+    topic, resolved_guidance, used_chat_summary, _ = _resolve_compose_topic_with_source(
+        session,
+        ctx,
+        words_no_copies,
+        prev_turns,
+        person_name,
+        guidance,
+        agent_summaries,
+        force_prev=force_prev,
+    )
+    return topic, resolved_guidance, used_chat_summary
 
 
 def _recipient(session: Session, company_id: UUID, words: str, picked: str | None) -> Person | None:
@@ -1084,7 +1176,8 @@ def _collect_compose_targets(
         if addr.lower() not in seen_addrs:
             seen_addrs.add(addr.lower())
             targets.append((p, None))
-    for addr in typed_emails if (not people or len(typed_emails) >= 2) else ():
+    allow_typed = not targets or missing_email_person is not None or len(typed_emails) >= 2
+    for addr in typed_emails if allow_typed else ():
         if addr.lower() not in seen_addrs:
             seen_addrs.add(addr.lower())
             targets.append((None, addr))
@@ -1162,20 +1255,32 @@ def _create_compose_action(
 
 def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
     """Draft brand-new outbound email(s) to saved contacts and/or owner-typed emails, asking first if unclear."""
-    words = (ctx.question or "").strip()
+    words, _, skip_copy = _merge_cc_followup(ctx, step)
     if not words:
         return failed(step, NEED_DETAIL)
     prev_turns = _owner_turns(ctx)
     agent_summaries = _recent_agent_summaries(ctx, limit=4)
     guidance = guidance_for(words)
-    skip_copy = _SKIP_COPY_RE.search(words) is not None
 
     with Session(ctx.engine) as session, session.begin():
         cc_addrs, bcc_addrs, words_no_copies, copy_issue, copy_opts = _resolve_copy_details(
             session, ctx.company_id, words
         )
         if copy_issue and not skip_copy:
-            return _ask(step, copy_issue, clarify_options=copy_opts)
+            copy_kind = "bcc" if "BCC" in copy_issue else "cc"
+            return _ask(
+                step,
+                copy_issue,
+                clarify_options=copy_opts,
+                followup={
+                    "intent": Intent.compose_mail.value,
+                    "reason": "cc_disambig",
+                    "copy_kind": copy_kind,
+                    "original_query": words,
+                    "person": step.person,
+                    "options": copy_opts,
+                },
+            )
 
         targets, missing_email_person = _collect_compose_targets(session, ctx.company_id, words_no_copies, step.person)
         from_prev_turn = False
@@ -1242,6 +1347,10 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
             cc_addrs = list(dict.fromkeys([*cc_addrs, *(a for a in extra_cc if a)]))
             targets = [targets[0]]
 
+        resolved_addrs = [*(addr for _, addr in targets if addr), *cc_addrs, *bcc_addrs]
+        if resolved_addrs:
+            guidance = guidance_for(_strip_known_emails(words, resolved_addrs))
+
         context_sources: list[Source] = []
         used_chat_summary = False
         includes_chat = False
@@ -1249,7 +1358,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
         if len(targets) == 1:
             person, typed_email = targets[0]
             person_name = person.display_name if person is not None else ""
-            topic, guidance, used_chat_summary = _resolve_compose_topic(
+            topic, guidance, used_chat_summary, topic_from_prev = _resolve_compose_topic_with_source(
                 session,
                 ctx,
                 words_no_copies,
@@ -1258,9 +1367,15 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
                 guidance,
                 agent_summaries,
                 force_prev=from_prev_turn,
+                strip_addrs=resolved_addrs,
+            )
+            has_compose_content = (
+                _has_content(ctx, topic, used_chat_summary)
+                or from_prev_turn
+                or (topic_from_prev and bool(topic))
             )
             if person is not None:
-                if not _has_content(ctx, topic, used_chat_summary) and not from_prev_turn:
+                if not has_compose_content:
                     open_cases = _open_person_cases(session, ctx.company_id, person.id, limit=5)
                     if open_cases and not choices(ctx).new_mail:
                         extra: dict[str, Any] = {
@@ -1294,7 +1409,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
                 compose_to: str | None = email_addr
                 suggested_to: str | None = None
             elif typed_email is not None:
-                if not _has_content(ctx, topic, used_chat_summary) and not from_prev_turn:
+                if not has_compose_content:
                     return _ask(
                         step,
                         f"There's no open thread with {typed_email}. "
@@ -1353,7 +1468,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
             return StepResult(step.intent, True, summary, data, "inbox")
 
         # Multiple separate recipients
-        topic, guidance, used_chat_summary = _resolve_compose_topic(
+        topic, guidance, used_chat_summary, _topic_from_prev = _resolve_compose_topic_with_source(
             session,
             ctx,
             words_no_copies,
@@ -1362,6 +1477,7 @@ def compose_mail(ctx: Ctx, step: PlanStep) -> StepResult:
             guidance,
             agent_summaries,
             force_prev=from_prev_turn,
+            strip_addrs=resolved_addrs,
         )
         if not topic and not used_chat_summary and not ctx.handover:
             return _ask(

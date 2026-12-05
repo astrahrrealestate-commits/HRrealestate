@@ -29,7 +29,7 @@ from app.api.agent import coverage_cache, result_cards, turn_budget, verify
 from app.api.agent.calendar_step import resolve_calendar
 from app.api.agent.cards import ActionButtonData, AssistantCardData, PreviewCardData, build_cards_list
 from app.api.agent.cards import CardActionData as CardActionData  # re-exported: callers import the card shapes here
-from app.api.agent.focus import new_chat_fact, next_focus, switch_focus
+from app.api.agent.focus import followup_focus_lines, new_chat_fact, next_focus, switch_focus
 from app.api.agent.intent_responses import (
     STAGES,
     Segment,
@@ -1109,6 +1109,15 @@ def _finish_agent_response(
             open_thread_key=req.thread_key.strip() if req.thread_key and req.thread_key.strip() else None,
         )
         current_focus = next_focus(base_focus, preview_card.model_dump() if preview_card else None)
+        if open_case_id is not None:
+            current_focus["screen_case_id"] = str(open_case_id)
+        else:
+            current_focus.pop("screen_case_id", None)
+        tkey_clean = req.thread_key.strip() if req.thread_key and req.thread_key.strip() else ""
+        if tkey_clean:
+            current_focus["screen_thread_key"] = tkey_clean
+        else:
+            current_focus.pop("screen_thread_key", None)
         if focus_updates:
             for f_key, f_val in focus_updates.items():
                 if f_val is None:
@@ -1474,6 +1483,11 @@ def _answer_turn(
                 "conversation. Pronouns like 'this mail', 'this email', 'it', or 'this' refer STRICTLY to the "
                 "currently open item in <page_facts>, NOT earlier items in recent_messages."
             )
+        saved_followup = effective_focus.get("pending_followup") if isinstance(effective_focus, dict) else None
+        if switched_context:
+            saved_followup = None
+        if isinstance(saved_followup, dict):
+            f_lines.extend(followup_focus_lines(saved_followup))
         if f_lines:
             focus_text = (
                 "\n\nActive Thread Focus (Pronouns like 'he', 'him', 'this email', 'that ticket' "
@@ -1698,6 +1712,7 @@ def _answer_turn(
                         on_step=_STEP_CALLBACK.get(),
                         history=[*summary_line, *history],
                         timer=timer,
+                        pending_followup=saved_followup if isinstance(saved_followup, dict) else None,
                     )
                 )
                 return results
@@ -1719,6 +1734,26 @@ def _answer_turn(
 
     if plan and segments and rest_at is None:  # the API layer answered every step: run_plan had nothing to do
         whole = merge(segments)
+        cal_step = next((s for s in plan.steps if s.intent is Intent.calendar), None)
+        api_followup: dict[str, Any] | None = None
+        if cal_step is not None and whole.preview_card is None and "?" in whole.text:
+            api_followup = {
+                "intent": Intent.calendar.value,
+                "question": whole.text[:400],
+                "original_query": req.query[:400],
+                "calendar_action": cal_step.calendar_action,
+                "person": cal_step.person,
+                "place": cal_step.place,
+                "trade": cal_step.trade,
+                "on": cal_step.on,
+                "at": cal_step.at,
+                "until": cal_step.until,
+                "options": [b.label for b in whole.actions if b.actionType == "query"][:4],
+            }
+        api_focus_updates: dict[str, Any] = {
+            **focus_updates,
+            "pending_followup": api_followup,
+        }
         log.info("api.superagent.timings", conversation_id=str(conv_id), turn_id=str(turn_id), **timer.final())
         return _finish_agent_response(
             engine=engine,
@@ -1741,6 +1776,7 @@ def _answer_turn(
             open_case_id=open_case_id,
             user_turn_id=user_turn_id,
             started_at=now,
+            focus_updates=api_focus_updates,
         )
 
     # If the response is empty or an unhandled placeholder, invoke Gemini or clean executive domain generator
@@ -1752,15 +1788,30 @@ def _answer_turn(
     sources = _step_sources(results)
     if not sources:
         for r in results:
-            if r.ok and r.intent in (Intent.draft_reply, Intent.show_drafts, Intent.compose_mail):
+            if (
+                r.ok
+                and not (r.data or {}).get("needs_recipient")
+                and r.intent
+                in (
+                    Intent.draft_reply,
+                    Intent.show_drafts,
+                    Intent.compose_mail,
+                    Intent.case_status,
+                    Intent.chase_now,
+                    Intent.reschedule_wait,
+                    Intent.mark_received,
+                )
+            ):
                 focus_case = (r.data or {}).get("case_id")
                 for src in _focus_case_sources(engine, company_id, focus_case):
                     if src not in sources:
                         sources.append(src)
+    if not sources and plan and plan.in_scope and open_case_id is not None:
+        shown_ids = {*(plan.show_cases or ()), *(plan.list_cases or ())}
+        if open_case_id in shown_ids:
+            sources = _focus_case_sources(engine, company_id, open_case_id)
     if sources:
         sources = list(with_links(engine, company_id, sources))
-    elif focus_cid is not None and page_facts_text:
-        sources = _focus_case_sources(engine, company_id, focus_cid)
     is_only_open_view = bool(results) and all(r.intent == Intent.open_view and r.ok for r in results)
     beside_api_answers = len(segments) > 1  # research prose never sits beside a rule or a visit the API layer answered
     if needs_fallback and not beside_api_answers:
@@ -2118,8 +2169,11 @@ def _answer_turn(
         else:
             ans_text = "Here is the case." if count == 1 else f"Here are the {count} cases."
     if plan and in_scope and plan.not_matched:
-        note = _unmatched(engine, company_id, plan.not_matched, is_nl_query, req.query)
-        ans_text = f"{ans_text}\n\n{note}".strip()
+        draft_ok = any(r.ok and r.intent in (Intent.compose_mail, Intent.draft_reply) for r in results)
+        unmatched_names = [name for name in plan.not_matched if not (draft_ok and "@" in name)]
+        if unmatched_names:
+            note = _unmatched(engine, company_id, unmatched_names, is_nl_query, req.query)
+            ans_text = f"{ans_text}\n\n{note}".strip()
 
     # Build polymorphic AssistantCardData list and 3 safe, executable workflow suggestions
     step_suggestions: list[str] = []
@@ -2144,6 +2198,40 @@ def _answer_turn(
         ans_text, cards_list, action_buttons, step_descriptions = whole.text, whole.cards, whole.actions, whole.steps
         preview_card, target_cards = whole.preview_card, [*preview_cards(before), *target_cards, *preview_cards(after)]
         suggested_action = action_buttons[0].label if action_buttons else None
+
+    pending_followup: dict[str, Any] | None = None
+    for r in results:
+        if r.data and isinstance(r.data.get("followup"), dict):
+            pending_followup = {**r.data["followup"], "question": ans_text[:400]}
+            break
+        if r.data and r.data.get("needs_recipient"):
+            pending_followup = {
+                "intent": r.intent.value,
+                "question": ans_text[:400],
+                "original_query": req.query[:400],
+                "case_id": r.data.get("case_id"),
+                "person": r.data.get("person_name"),
+                "options": [b.label for b in action_buttons if b.actionType == "query"][:4],
+            }
+            break
+    if (
+        pending_followup is None
+        and not draft_msg_cards
+        and (preview_card is None or preview_card.type not in ("memory_item", "calendar_item", "draft_message"))
+        and (
+            (plan and any(s.intent is Intent.clarify for s in plan.steps))
+            or bool(plan and plan.ask_options)
+            or (ans_text.rstrip().endswith("?") and not any(r.data and r.data.get("approval_ids") for r in results))
+        )
+    ):
+        pending_followup = {
+            "intent": plan.steps[0].intent.value if (plan and plan.steps) else "clarify",
+            "question": ans_text[:400],
+            "original_query": req.query[:400],
+            "options": [b.label for b in action_buttons if b.actionType == "query"][:4],
+            "case_id": str(open_case_id) if open_case_id else None,
+        }
+    focus_updates["pending_followup"] = pending_followup
 
     log.info("api.superagent.timings", conversation_id=str(conv_id), turn_id=str(turn_id), **timer.final())
 
