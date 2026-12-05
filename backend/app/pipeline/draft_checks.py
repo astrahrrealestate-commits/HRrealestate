@@ -50,17 +50,13 @@ def evaluate_draft_checks(
             "claims",
             "No unsupported payment, attachment, or detail claims",
             not bad_claims,
-            "No unverified claims found"
-            if not bad_claims
-            else f"Unverified claim(s): {', '.join(bad_claims)}",
+            "No unverified claims found" if not bad_claims else f"Unverified claim(s): {', '.join(bad_claims)}",
         ),
         _check(
             "substance",
             "Actionable, non-generic reply",
             not generic,
-            "Contains concrete next step or question"
-            if not generic
-            else "Draft looks like a generic acknowledgment",
+            "Contains concrete next step or question" if not generic else "Draft looks like a generic acknowledgment",
         ),
         _check(
             "language",

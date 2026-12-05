@@ -62,9 +62,7 @@ def test_messages_filtered_uses_date_browse_limit_and_skips_rerank_for_generic_q
         patch("app.superagent.lookups.search_messages", return_value=[]) as mock_search,
         patch("app.superagent.lookups.rerank_hits") as mock_rerank,
     ):
-        text, count = lookups.messages_filtered(
-            deps, "all mails today", date_from="2026-12-05", date_to="2026-12-05"
-        )
+        text, count = lookups.messages_filtered(deps, "all mails today", date_from="2026-12-05", date_to="2026-12-05")
     assert (text, count) == ("", 0)
     assert mock_search.call_args.args[2] == ""
     assert mock_search.call_args.kwargs["limit"] == lookups.DATE_BROWSE_LIMIT

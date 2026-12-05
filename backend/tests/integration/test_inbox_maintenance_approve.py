@@ -151,7 +151,10 @@ def test_inbox_approve_queues_the_sender_and_sends_nothing(world: World) -> None
     assert _sends(world) == 0
     again = world.client.post(f"/api/inbox/approvals/{world.approval}/decide", json={"choice": "d2"})
     assert again.status_code == 200
-    assert _workflow_ids(world) == [f"exec:{world.action}:1"] * 2  # same id: DBOS dedupes the replay
+    ids = _workflow_ids(world)
+    assert len(ids) == 2
+    assert ids[0] == f"exec:{world.action}:1"
+    assert ids[1].startswith(f"exec:{world.action}:1:retry:")  # unsent/unblocked retry gets a fresh suffix
 
 
 def test_inbox_edited_text_becomes_a_new_draft_version_first(world: World) -> None:

@@ -406,7 +406,7 @@ def test_query_agent_prompts_are_in_sync():
     from app.llm.prompts import load_prompt
     from app.tools.query_agent.prompt import QUERY_AGENT_SYSTEM_PROMPT
 
-    published = load_prompt(PromptRef(name="query_agent", version="v5")).text
+    published = load_prompt(PromptRef(name="query_agent", version="v6")).text
     assert QUERY_AGENT_SYSTEM_PROMPT.strip() == published.strip()
 
 

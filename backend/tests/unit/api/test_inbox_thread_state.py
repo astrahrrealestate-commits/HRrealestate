@@ -370,9 +370,7 @@ def test_retry_blocked_approval_requeues_with_suffix_and_unchanged_text() -> Non
     case_obj = SimpleNamespace(id=case_id, company_id=PRINCIPAL.company_id, state=CaseState.open, summary="Proposal")
 
     session = _mock_session_with_case(None)
-    session.get.return_value = SimpleNamespace(
-        id=PRINCIPAL.company_id, paused=False, outbound_mode=OutboundMode.draft
-    )
+    session.get.return_value = SimpleNamespace(id=PRINCIPAL.company_id, paused=False, outbound_mode=OutboundMode.draft)
     session.scalar.return_value = None  # no prior Send row
 
     target = SimpleNamespace(approval=approval_obj, action=action_obj, case=case_obj)

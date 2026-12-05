@@ -658,9 +658,7 @@ def _email_hint_tokens(email_addr: str | None) -> list[str]:
     return [tok for tok in _word_tokens(email_addr) if len(tok) >= 3 and tok not in _FREE_EMAIL_TOKENS]
 
 
-def _contact_match_rank(
-    words: str, person: Person, email_addr: str | None = None
-) -> tuple[int, int, int, int] | None:
+def _contact_match_rank(words: str, person: Person, email_addr: str | None = None) -> tuple[int, int, int, int] | None:
     """Score how specifically `words` names `person`; None if core name tokens are missing."""
     core_parts, qual_parts = _contact_name_parts(person.display_name)
     if not core_parts:

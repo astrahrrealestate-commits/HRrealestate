@@ -1425,9 +1425,7 @@ def _answer_turn(
                     if act.case_id in action_meta_map or not isinstance(act.payload, dict):
                         continue
                     rec = (
-                        act.payload.get("owner_to")
-                        or act.payload.get("suggested_to")
-                        or act.payload.get("compose_to")
+                        act.payload.get("owner_to") or act.payload.get("suggested_to") or act.payload.get("compose_to")
                     )
                     subj = act.payload.get("subject")
                     rec_str = str(rec).strip() if isinstance(rec, str) and rec.strip() else None
@@ -2058,8 +2056,7 @@ def _answer_turn(
     if shown and not preview_cards_list:
         with Session(engine) as card_session:
             preview_cards_list = [
-                result_cards.case_card(card_session, company_id, b, _clean_card_body(b.summary or ""))
-                for b in shown
+                result_cards.case_card(card_session, company_id, b, _clean_card_body(b.summary or "")) for b in shown
             ]
         preview_card = preview_cards_list[0]
         action_buttons.append(result_cards.case_button(shown, total_open_count))

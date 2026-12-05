@@ -230,7 +230,7 @@ def _call_gemini(
 
 QUERY_AGENT = AgentSpec(
     name="query_agent",
-    prompt=PromptRef(name="query_agent", version="v5"),
+    prompt=PromptRef(name="query_agent", version="v6"),
     output_type=SQLQueryProposal,
     finalize=lambda output, _loaded: output,
     gemini_prompted=True,

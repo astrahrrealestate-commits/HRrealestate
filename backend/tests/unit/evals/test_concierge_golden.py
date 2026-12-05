@@ -19,7 +19,7 @@ MIN_GROUPS = {
 
 
 def _fake() -> Settings:
-    return eval_settings().model_copy(update={"llm_model": "fake"})
+    return eval_settings().model_copy(update={"llm_model": "fake", "concierge_model": None, "llm_fallback_models": ""})
 
 
 def _labels() -> list[Label]:
