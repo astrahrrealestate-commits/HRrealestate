@@ -61,7 +61,7 @@ from app.core.errors import AgentFailedError, BudgetExceededError, NotFoundError
 from app.core.ids import case_ref as short_case_ref
 from app.core.ids import new_id
 from app.core.language import detect_language
-from app.core.localtime import to_local
+from app.core.localtime import local_timeline_bounds, resolve_timezone, timeline_bucket, to_local
 from app.core.logging import get_logger
 from app.core.settings import Settings
 from app.db.enums import MemoryStatus, PersonKind, PipelineStatus, TurnStatus
@@ -74,6 +74,7 @@ from app.db.models import (
     Case,
     CaseLink,
     ChannelIdentity,
+    Company,
     MemoryItem,
     MessageRow,
     Person,
@@ -1336,10 +1337,12 @@ def _answer_turn(
             ctx_clean = sanitize(req.context).strip()
             if ctx_clean and not ctx_clean.endswith(("The whole page", "Omnichannel Inbox (All Communications)")):
                 page_facts_text = f"Active screen: {ctx_clean[:300]}"
+        company_tz = resolve_timezone(session.scalar(select(Company.timezone).where(Company.id == company_id)))
+        today_start, _, thirty_days_ago = local_timeline_bounds(now, company_tz)
         coverage_text = _message_coverage_fact(session, company_id, now)
         if coverage_text:
             page_facts_text = f"{page_facts_text}\n\n{coverage_text}".strip() if page_facts_text else coverage_text
-        portfolio = collect_portfolio_snapshot(session, company_id, now)
+        portfolio = collect_portfolio_snapshot(session, company_id, now, tz=company_tz)
         portfolio_text = render_portfolio_facts(portfolio)
         if portfolio_text:
             page_facts_text = f"{page_facts_text}\n\n{portfolio_text}".strip() if page_facts_text else portfolio_text
@@ -1459,6 +1462,7 @@ def _answer_turn(
                     c.urgency.value,
                     summary,
                     awaiting_reply=(c.id in portfolio.awaiting_reply_case_ids),
+                    age_bucket=timeline_bucket(c.opened_at, today_start, thirty_days_ago),
                 )
             )
 

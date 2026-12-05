@@ -20,6 +20,7 @@ describe("ComposeWindow", () => {
     expect(html).toContain('placeholder="Subject"');
     expect(html).toContain('aria-label="Message"');
     expect(html).toContain(">Send<");
+    expect(html).toContain("Add signature");
   });
 
   it("prefills an existing draft and opens Cc when it has copies", () => {

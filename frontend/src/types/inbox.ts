@@ -39,6 +39,7 @@ export interface ThreadMessage {
     mimeType?: string;
     url?: string;
     driveUrl?: string;
+    photoRead?: string;
   }>;
 }
 

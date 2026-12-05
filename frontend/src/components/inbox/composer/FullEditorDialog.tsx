@@ -5,11 +5,12 @@ import { X, Mic, MicOff } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
 import { ComposerRecipientHeader } from "./RecipientHeader";
+import { SignatureControl } from "./SignatureControl";
 import type { ComposerController } from "./useComposer";
 
 /** Full-height editor (mobile sheet, desktop dialog) for long replies. */
 export function FullEditorDialog({ c }: { c: ComposerController }) {
-  const { subject, setIsEditingFull, fullEditText, setFullEditText, handleFocusField, isListening, stopListening, handleToggleVoice, handleSaveFullEdit, hasDraft } = c;
+  const { subject, activeChannel, setIsEditingFull, fullEditText, setFullEditText, handleFocusField, isListening, stopListening, handleToggleVoice, handleSaveFullEdit, hasDraft, signatureEnabled, setSignatureEnabled, signatureText, setSignatureText, suggestedSignature } = c;
   return (
         <div
           className="fixed inset-0 z-50 bg-[var(--pane)] sm:bg-black/40 sm:backdrop-blur-[1px] flex flex-col sm:items-center sm:justify-center sm:p-6"
@@ -63,7 +64,7 @@ export function FullEditorDialog({ c }: { c: ComposerController }) {
 
             <ComposerRecipientHeader c={c} className="px-4 sm:px-5 border-b border-[var(--line)]" />
 
-            <div className="flex-1 p-4 sm:p-5 flex flex-col min-h-0">
+            <div className="flex-1 p-4 sm:p-5 flex flex-col gap-3 min-h-0">
               <textarea
                 autoFocus
                 value={fullEditText}
@@ -71,6 +72,15 @@ export function FullEditorDialog({ c }: { c: ComposerController }) {
                 onChange={(e) => setFullEditText(e.target.value)}
                 className="flex-1 w-full text-base sm:text-[14.5px] leading-relaxed p-3.5 bg-[var(--bg)] border border-[var(--line)] rounded-[var(--radius-ctl)] text-[var(--ink)] focus:outline-none focus:border-[var(--ink)] resize-none overflow-y-auto"
               />
+              {activeChannel === "gmail" && (
+                <SignatureControl
+                  enabled={signatureEnabled}
+                  text={signatureText}
+                  suggestedText={suggestedSignature}
+                  onToggle={setSignatureEnabled}
+                  onChangeText={setSignatureText}
+                />
+              )}
             </div>
 
             <div className="p-4 sm:px-5 border-t border-[var(--line)] flex gap-2 sm:justify-end pb-[max(1rem,env(safe-area-inset-bottom))]">

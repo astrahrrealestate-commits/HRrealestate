@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { discardDraft, saveComposeDraft, sendDraft, translateText, updateDraft } from "@/lib/api";
+import { discardDraft, getInboxSignature, saveComposeDraft, sendDraft, translateText, updateDraft } from "@/lib/api";
 import { addressIn, type SendRecipients } from "@/lib/emailRecipients";
 import { canAutosave, type ComposeInitial } from "@/lib/composeWindows";
 import { addAddresses, readRecipientFields } from "@/lib/recipientFields";
@@ -39,6 +39,33 @@ export function useComposeDraft(initial: ComposeInitial) {
   const [isTranslating, setIsTranslating] = useState(false);
   const [undoTranslation, setUndoTranslation] = useState<string | null>(null);
   const [revision, setRevision] = useState(0); // bumps on every edit; autosave follows it
+  const [signatureEnabled, setSignatureEnabled] = useState(false);
+  const [signatureText, setSignatureText] = useState("");
+  const [suggestedSignature, setSuggestedSignature] = useState<string | null>(null);
+  const signatureTouchedRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    void getInboxSignature().then((sig) => {
+      if (!active || !sig) return;
+      setSuggestedSignature(sig.suggestedSignature ?? null);
+      if (signatureTouchedRef.current) return;
+      setSignatureText(sig.emailSignature ?? "");
+      setSignatureEnabled(sig.signatureEnabled && Boolean(sig.emailSignature?.trim()));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const toggleSignature = (next: boolean) => {
+    signatureTouchedRef.current = true;
+    setSignatureEnabled(next);
+  };
+  const changeSignatureText = (next: string) => {
+    signatureTouchedRef.current = true;
+    setSignatureText(next);
+  };
 
   const draftIdRef = useRef(draftId);
   const savingRef = useRef<Promise<string | undefined> | null>(null);
@@ -141,7 +168,8 @@ export function useComposeDraft(initial: ComposeInitial) {
       setError("Write a message first.");
       return;
     }
-    setPendingSend(checked.recipients);
+    const cleanSig = signatureEnabled ? signatureText.trim() : "";
+    setPendingSend(cleanSig ? { ...checked.recipients, signature: cleanSig } : checked.recipients);
   };
 
   /** After his confirm click: save the latest text, then send it. True when it was queued. */
@@ -162,6 +190,7 @@ export function useComposeDraft(initial: ComposeInitial) {
         cc: recipients.cc,
         bcc: recipients.bcc,
         ...(subject.trim() ? { subject: subject.trim() } : {}),
+        signature: recipients.signature ?? null,
       });
       if (!res.ok) {
         setError(res.error ?? "Could not send.");
@@ -240,6 +269,11 @@ export function useComposeDraft(initial: ComposeInitial) {
     translateToDutch,
     canUndoTranslation: undoTranslation !== null,
     undoTranslate,
+    signatureEnabled,
+    signatureText,
+    suggestedSignature,
+    toggleSignature,
+    changeSignatureText,
   };
 }
 

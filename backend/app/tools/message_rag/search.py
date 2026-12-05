@@ -2,14 +2,17 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, exists, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.contracts import Category, Urgency
+from app.core.localtime import AMSTERDAM
 from app.core.logging import get_logger
-from app.db.models import MessageChunk, Person, Unit
+from app.db.models import Case, MessageChunk, Person, UnderstandingRow, Unit
 from app.llm.embeddings import TextEmbedder
 from app.pipeline.document_search import to_tsquery
 from app.pipeline.rag_retrieval import rrf, words_query
@@ -73,6 +76,8 @@ def _filter_conditions(
     direction: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    tz: ZoneInfo = AMSTERDAM,
+    important_only: bool = False,
 ) -> list[ColumnElement[bool]]:
     conds: list[ColumnElement[bool]] = [MessageChunk.company_id == company_id]
 
@@ -95,9 +100,30 @@ def _filter_conditions(
         conds.append(MessageChunk.has_outbound.is_(True))
 
     if date_from is not None:
-        conds.append(func.date(MessageChunk.last_sent_at) >= date_from)
+        start_utc = datetime.combine(date_from, time.min, tzinfo=tz).astimezone(UTC)
+        conds.append(MessageChunk.last_sent_at >= start_utc)
     if date_to is not None:
-        conds.append(func.date(MessageChunk.first_sent_at) <= date_to)
+        end_utc = datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=tz).astimezone(UTC)
+        conds.append(MessageChunk.first_sent_at < end_utc)
+    if important_only:
+        important_urgencies = (Urgency.emergency, Urgency.high)
+        important_case = exists(
+            select(Case.id).where(
+                Case.company_id == company_id,
+                Case.id == func.any(MessageChunk.case_ids),
+                Case.category != Category.spam,
+                Case.urgency.in_(important_urgencies),
+            )
+        )
+        important_msg = exists(
+            select(UnderstandingRow.id).where(
+                UnderstandingRow.company_id == company_id,
+                UnderstandingRow.message_id == func.any(MessageChunk.message_ids),
+                UnderstandingRow.category != Category.spam,
+                UnderstandingRow.urgency.in_(important_urgencies),
+            )
+        )
+        conds.append(or_(important_case, important_msg))
 
     return conds
 
@@ -166,6 +192,8 @@ def search_messages(
     direction: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    tz: ZoneInfo = AMSTERDAM,
+    important_only: bool = False,
     limit: int = 8,
     max_distance: float | None = None,
 ) -> list[MessageChunkHit]:
@@ -174,7 +202,18 @@ def search_messages(
     `max_distance` (cosine) drops meaning-only hits that are not close, but only when no chunk matches the words:
     a word match keeps the vector side as it is. Unset, the vector side returns whatever is nearest and callers
     that need relevance rerank (`rerank_hits`)."""
-    conds = _filter_conditions(company_id, person_id, unit_id, case_id, channel, direction, date_from, date_to)
+    conds = _filter_conditions(
+        company_id,
+        person_id,
+        unit_id,
+        case_id,
+        channel,
+        direction,
+        date_from,
+        date_to,
+        tz=tz,
+        important_only=important_only,
+    )
 
     clean_q = query.strip()
     if not clean_q:

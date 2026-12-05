@@ -4,6 +4,13 @@ export type UrgencyLevel = "emergency" | "high" | "normal" | "low";
 
 export type RecipientRole = "tenant" | "contractor" | "supplier" | "internal" | "inquiry" | "contact";
 
+export interface DraftCheck {
+  id: string;
+  label: string;
+  passed: boolean;
+  detail?: string;
+}
+
 export interface DraftOption {
   id: string;
   version: number;
@@ -18,6 +25,7 @@ export interface DraftOption {
   englishMeaning?: string; // cached English of a Dutch draft
   dutchMeaning?: string; // cached Dutch of an English draft
   commitments?: string[]; // promises made in this reply, shown above Approve
+  checks?: DraftCheck[]; // deterministic safety/quality checks for this draft
   sources?: string[]; // sources/research used for drafting this message
   notes?: string[]; // what the owner must know before sending: the draft reused chat, earlier-turn or lookup text
 }

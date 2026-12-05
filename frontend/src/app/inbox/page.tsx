@@ -19,7 +19,7 @@ import { formatClock } from "@/lib/clock";
 import { matchesFilters, matchesTab, isActivelySnoozed } from "@/lib/inboxFilters";
 import { facetCount, filterParams, urlFilterIds, type Facets } from "@/lib/inboxQuery";
 import { InboxThread } from "@/types/inbox";
-import { Check, Clock, Columns2, Rows2, List, PenSquare, MailOpen } from "lucide-react";
+import { Check, Clock, PenSquare, MailOpen } from "lucide-react";
 import {
   approveInboxDraft,
   sendThreadReply,
@@ -41,8 +41,6 @@ import { usePolling } from "@/hooks/usePolling";
 import { useCachedState } from "@/hooks/useCachedState";
 import { readView } from "@/lib/viewCache";
 import { mergeFirstPage } from "@/lib/inboxMerge";
-
-type InboxLayoutMode = "vertical" | "horizontal" | "list";
 
 function findMatchingThread(allThreads: InboxThread[], query: string): InboxThread | null {
   if (!query) return null;
@@ -118,9 +116,7 @@ function InboxContent() {
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const { openCompose } = useCompose();
   const [isShortcutHelpOpen, setIsShortcutHelpOpen] = useState(false);
-  const [showThreadsDrawer, setShowThreadsDrawer] = useState<boolean>(false);
   const [isMobile, setIsMobile] = useState<boolean>(false);
-  const [layoutMode, setLayoutMode] = useState<InboxLayoutMode>("vertical");
 
   useEffect(() => {
     if (["needs_you", "unread", "snoozed", "all", "done"].includes(tabParam)) {
@@ -140,32 +136,6 @@ function InboxContent() {
     commitSize: commitListWidth,
     resetSize: resetListWidth,
   } = usePersistedPaneSize("estateos_inbox_list_w", 340, 250, 560);
-
-  const {
-    size: listHeight,
-    applyDelta: resizeListHeight,
-    commitSize: commitListHeight,
-    resetSize: resetListHeight,
-  } = usePersistedPaneSize("estateos_inbox_list_h", 260, 150, 480);
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem("estateos_inbox_layout") as InboxLayoutMode | null;
-      if (saved === "vertical" || saved === "horizontal" || saved === "list") {
-        setLayoutMode(saved);
-      }
-    } catch {}
-  }, []);
-
-  const cycleLayoutMode = () => {
-    const order: InboxLayoutMode[] = ["vertical", "horizontal", "list"];
-    const next = order[(order.indexOf(layoutMode) + 1) % order.length];
-    setLayoutMode(next);
-    setShowThreadsDrawer(false);
-    try {
-      localStorage.setItem("estateos_inbox_layout", next);
-    } catch {}
-  };
 
   useEffect(() => {
     if (searchParam) {
@@ -404,7 +374,6 @@ function InboxContent() {
   const handleSelectThread = useCallback(
     (id: string) => {
       setSelectedThreadId(id);
-      setShowThreadsDrawer(false);
       readOnOpenRef.current = id;
       localSelectRef.current = id;
 
@@ -505,6 +474,12 @@ function InboxContent() {
       setThreads((prev) => prev.map((t) => (t.id === threadId ? { ...t, draftProposal: undefined } : t)));
       showToast(`${outcome.message} Your text stays in the reply box. Check the thread before sending it again.`);
       return "unconfirmed";
+    }
+
+    const isForwardSend = Boolean(recipients?.forward);
+    if (isForwardSend) {
+      showToast(outcome.message);
+      return true;
     }
 
     const replyToObj = effectiveMsg
@@ -771,7 +746,7 @@ function InboxContent() {
     void markThreadRead(unreadOpenId.replace(/^case-/, ""), true);
     // `threads` re-runs this once this visit's fetch lands, for a row that was already cached.
   }, [unreadOpenId, threads, setThreads]);
-  const isSinglePaneMode = isMobile || layoutMode === "list";
+  const isSinglePaneMode = isMobile;
   const isConversationOpen = Boolean(selectedThreadId && isSinglePaneMode);
 
   const { setCurrentPageName, setSelectedContext, setActivePageItem, setActiveDrawerInfo } = superAgent;
@@ -814,10 +789,6 @@ function InboxContent() {
     }
   };
 
-  const SplitIcon = layoutMode === "vertical" ? Columns2 : layoutMode === "horizontal" ? Rows2 : List;
-  const splitLabel =
-    layoutMode === "vertical" ? "Vertical split" : layoutMode === "horizontal" ? "Horizontal split" : "List only";
-
   const inboxHeaderStrip = (
     <>
       <div className="flex items-center gap-2 min-w-0">
@@ -851,15 +822,6 @@ function InboxContent() {
           <PenSquare className="w-3.5 h-3.5" />
           <span>Compose</span>
         </button>
-        <button
-          type="button"
-          onClick={cycleLayoutMode}
-          className="hidden lg:inline-flex items-center gap-1 h-7 px-2 rounded-lg border border-[var(--line)]/70 bg-transparent hover:bg-[var(--selected)] text-[var(--ink-2)] hover:text-[var(--ink)] text-[11.5px] transition-colors cursor-pointer shrink-0"
-          title={`Layout: ${splitLabel} (click to switch)`}
-          aria-label={`Switch layout (${splitLabel})`}
-        >
-          <SplitIcon className="w-3.5 h-3.5" />
-        </button>
       </div>
     </>
   );
@@ -887,38 +849,14 @@ function InboxContent() {
         }
       }}
     >
-      <div
-        className={cn(
-          "flex flex-1 min-h-0 overflow-hidden bg-white min-w-0 relative",
-          !isMobile && layoutMode === "horizontal" ? "flex-col" : "flex-row"
-        )}
-      >
-        {/* Backdrop when slide-over threads drawer is open in List mode */}
-        {layoutMode === "list" && showThreadsDrawer && isConversationOpen && (
-          <div
-            className="hidden lg:block lg:absolute lg:inset-0 z-20 bg-black/15"
-            onClick={() => setShowThreadsDrawer(false)}
-            aria-hidden="true"
-          />
-        )}
-
-        {/* Thread List Pane */}
+      <div className="flex flex-1 min-h-0 overflow-hidden bg-white min-w-0 relative flex-row">
+        {/* Thread List Pane (fixed on left on desktop; single-pane toggle on mobile) */}
         <div
-          style={
-            !isMobile && layoutMode === "vertical"
-              ? { width: listWidth }
-              : !isMobile && layoutMode === "horizontal"
-                ? { height: listHeight }
-                : undefined
-          }
+          style={!isMobile ? { width: listWidth } : undefined}
           className={cn(
             "flex flex-col overflow-hidden bg-[var(--pane)] min-w-0 min-h-0",
-            !isMobile && layoutMode !== "list" && "shrink-0",
-            isMobile || layoutMode === "list" ? "w-full flex-1" : "",
-            isConversationOpen && !(layoutMode === "list" && showThreadsDrawer) ? "hidden" : "flex",
-            layoutMode === "list" && showThreadsDrawer && isConversationOpen
-              ? "lg:absolute lg:left-0 lg:top-0 lg:bottom-0 lg:w-[360px] lg:z-30 lg:shadow-2xl lg:border-r lg:border-[var(--line)]"
-              : ""
+            !isMobile ? "shrink-0" : "w-full flex-1",
+            isConversationOpen ? "hidden" : "flex"
           )}
         >
           <FilterBar
@@ -985,28 +923,18 @@ function InboxContent() {
               hasMore={hasMore}
               isLoadingMore={isLoadingMore}
               onLoadMore={handleLoadMore}
-              className={layoutMode === "horizontal" ? "border-r-0 border-b border-[var(--line)]" : ""}
             />
           </div>
         </div>
 
         {/* Resizable Split Handle between Thread List and Reading Pane */}
-        {!isMobile && layoutMode === "vertical" && (
+        {!isMobile && (
           <ResizeHandle
             orientation="horizontal"
             ariaLabel="Resize thread list"
             onDragDelta={resizeListWidth}
             onDragEnd={commitListWidth}
             onDoubleClick={resetListWidth}
-          />
-        )}
-        {!isMobile && layoutMode === "horizontal" && (
-          <ResizeHandle
-            orientation="vertical"
-            ariaLabel="Resize thread list height"
-            onDragDelta={resizeListHeight}
-            onDragEnd={commitListHeight}
-            onDoubleClick={resetListHeight}
           />
         )}
 
@@ -1027,11 +955,6 @@ function InboxContent() {
             isLoading={Boolean(selectedThreadId && !activeThread)}
             initialDraft={draftParam}
             onBack={() => handleSelectThread("")}
-            showBackOnDesktop={layoutMode === "list"}
-            showThreadsButton={layoutMode === "list"}
-            threadCount={filteredAndSortedThreads.length}
-            isThreadsDrawerOpen={showThreadsDrawer}
-            onToggleThreadsDrawer={() => setShowThreadsDrawer((v) => !v)}
             onApproveDraft={(threadId, text, chan, replyToId, attachmentIds, sendMode, recipients) =>
               handleApproveDraft(threadId, text, chan, replyToId, false, attachmentIds, sendMode, recipients)
             }

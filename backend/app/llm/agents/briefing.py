@@ -27,6 +27,7 @@ class BriefingFacts:
     overdue_waits: list[str] = field(default_factory=list)
     exceptions: list[str] = field(default_factory=list)
     stats: dict[str, int] = field(default_factory=dict)
+    timeline_overview: list[str] = field(default_factory=list)
 
 
 def _unchanged(output: Briefing, _loaded: LoadedPrompt) -> Briefing:
@@ -41,6 +42,7 @@ BRIEFING = AgentSpec(
 def _sections(f: BriefingFacts) -> list[tuple[str, list[str]]]:
     weekly = [f"{name}: {value}" for name, value in f.stats.items()] if f.kind == "weekly" else []
     named = [
+        ("Timeline", f.timeline_overview),
         ("Urgent", f.urgent),
         ("Waiting for your decision", f.approvals),
         ("Overdue tasks", f.overdue_tasks),
@@ -71,7 +73,7 @@ def fallback_briefing(f: BriefingFacts) -> Briefing:
         headline = f"{len(f.approvals)} decision(s) waiting for you."
     else:
         headline = "Quiet day: nothing waiting for you."
-    sections = [BriefingSection(title=t, items=_cap(items)) for t, items in _sections(f)][:6]
+    sections = [BriefingSection(title=t, items=_cap(items)) for t, items in _sections(f)][:7]
     return Briefing(headline=headline, sections=sections)
 
 

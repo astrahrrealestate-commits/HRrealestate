@@ -13,13 +13,13 @@ export function DesktopCollapsedBar({ c }: { c: ComposerController }) {
   return (
         <div
           className={cn(
-            "hidden sm:flex shrink-0 px-4 pt-1 pb-[max(1.5rem,env(safe-area-inset-bottom))] bg-transparent select-none",
+            "hidden sm:flex shrink-0 px-4 sm:px-6 pt-1 pb-[max(1.5rem,env(safe-area-inset-bottom))] bg-transparent select-none",
             className
           )}
         >
           <div
             className={cn(
-              "w-full flex flex-col overflow-hidden rounded-[16px] border transition-all",
+              "w-full max-w-[760px] mx-auto flex flex-col overflow-hidden rounded-[16px] border transition-all",
               hasDraft
                 ? "border-[#93C5FD] bg-gradient-to-r from-[#EFF6FF] via-[var(--pane)] to-[var(--pane)] shadow-[0_12px_34px_rgba(26,115,232,0.18)] ring-1 ring-[#1a73e8]/15"
                 : "border-[var(--line)] bg-[var(--pane)] shadow-[0_10px_28px_rgba(10,27,47,0.11)] hover:shadow-[0_12px_32px_rgba(10,27,47,0.14)]"

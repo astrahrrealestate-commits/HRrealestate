@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import { getInboxSignature } from "@/lib/api";
 import { addressIn, dialogRecipients, parseEmailList, type SendRecipients } from "@/lib/emailRecipients";
+import { SignatureControl } from "@/components/inbox/composer/SignatureControl";
 import { FileText, Mail, MessageSquare, Paperclip, ReplyAll, SendHorizontal, X } from "lucide-react";
 
 export type { SendRecipients };
@@ -51,12 +53,26 @@ export function SendConfirmModal({
   onSaveDraft,
   onCancel,
 }: SendConfirmModalProps) {
+  const isGmail = channel.toLowerCase() === "gmail" || channel.toLowerCase() === "email";
+  const isForward = Boolean(lockedRecipients?.forward);
+  const channelLabel = isForward ? "Forward (Gmail)" : isGmail ? "Email (Gmail)" : "WhatsApp";
   const prefilledTo = addressIn(toAddress ?? recipient);
   const [toInput, setToInput] = useState<string | null>(null); // null = untouched, show the prefilled address
   const [ccInput, setCcInput] = useState("");
   const [bccInput, setBccInput] = useState("");
   const [subjectInput, setSubjectInput] = useState<string | null>(null);
   const [recipientError, setRecipientError] = useState<string | null>(null);
+  const [defaultSig, setDefaultSig] = useState<{ text: string; enabled: boolean; suggested: string | null }>({
+    text: "",
+    enabled: false,
+    suggested: null,
+  });
+  const [sigOverride, setSigOverride] = useState<{ enabled?: boolean; text?: string } | null>(null);
+
+  const handleCloseModal = useCallback(() => {
+    setSigOverride(null);
+    onCancel();
+  }, [onCancel]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -74,16 +90,34 @@ export function SendConfirmModal({
       setBccInput(initialBcc.join(", "));
     }
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !isSending) onCancel();
+      if (e.key === "Escape" && !isSending) handleCloseModal();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, isSending, onCancel, initialCc, initialBcc]);
+  }, [isOpen, isSending, handleCloseModal, initialCc, initialBcc]);
+
+  useEffect(() => {
+    if (!isOpen || !isGmail || lockedRecipients) return;
+    let active = true;
+    void getInboxSignature().then((sig) => {
+      if (!active || !sig) return;
+      setDefaultSig({
+        text: sig.emailSignature ?? "",
+        enabled: sig.signatureEnabled && Boolean(sig.emailSignature?.trim()),
+        suggested: sig.suggestedSignature ?? null,
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, isGmail, lockedRecipients]);
 
   if (!isOpen) return null;
 
-  const isGmail = channel.toLowerCase() === "gmail" || channel.toLowerCase() === "email";
-  const channelLabel = isGmail ? "Email (Gmail)" : "WhatsApp";
+  const sigEnabled = sigOverride?.enabled ?? defaultSig.enabled;
+  const sigText = sigOverride?.text ?? defaultSig.text;
+  const modalSig = isGmail && !lockedRecipients && sigEnabled ? sigText.trim() : "";
+  const previewSignature = lockedRecipients?.signature ?? (modalSig || undefined);
 
   const showFields = isGmail && editableRecipient && !lockedRecipients;
 
@@ -94,7 +128,8 @@ export function SendConfirmModal({
       return;
     }
     if (!showFields) {
-      cb();
+      setSigOverride(null);
+      cb(modalSig ? { cc: [], bcc: [], signature: modalSig } : undefined);
       return;
     }
     const checked = dialogRecipients({
@@ -106,7 +141,12 @@ export function SendConfirmModal({
     setRecipientError(checked.error ?? null);
     if (checked.recipients) {
       const sub = editableSubject ? (subjectInput ?? subject ?? "").trim() : "";
-      cb(sub ? { ...checked.recipients, subject: sub } : checked.recipients);
+      setSigOverride(null);
+      cb({
+        ...checked.recipients,
+        ...(sub ? { subject: sub } : {}),
+        ...(modalSig ? { signature: modalSig } : {}),
+      });
     }
   };
 
@@ -117,7 +157,7 @@ export function SendConfirmModal({
       aria-modal="true"
       aria-labelledby="send-confirm-title"
       onClick={() => {
-        if (!isSending) onCancel();
+        if (!isSending) handleCloseModal();
       }}
     >
       <div
@@ -137,7 +177,7 @@ export function SendConfirmModal({
           </div>
           <button
             type="button"
-            onClick={onCancel}
+            onClick={handleCloseModal}
             disabled={isSending}
             aria-label="Close confirmation"
             className="p-1 rounded-md text-[var(--ink-3)] hover:text-[var(--ink)] hover:bg-[var(--selected)] cursor-pointer disabled:opacity-40"
@@ -281,15 +321,32 @@ export function SendConfirmModal({
             </div>
           )}
 
-          {isGmail && subject && (
-            <div className="text-[11.5px] text-[var(--ink-3)] truncate" title={subject}>
-              Thread: <span className="text-[var(--ink-2)] font-medium">{subject}</span>
+          {isGmail && (lockedRecipients?.subject || subject) && (
+            <div className="text-[11.5px] text-[var(--ink-3)] truncate" title={lockedRecipients?.subject || subject}>
+              {isForward ? "Subject: " : "Thread: "}
+              <span className="text-[var(--ink-2)] font-medium">{lockedRecipients?.subject || subject}</span>
             </div>
           )}
 
           <div className="rounded-lg border border-[var(--line)] bg-[var(--bg)] p-3 max-h-48 overflow-y-auto whitespace-pre-wrap text-[12.5px] leading-relaxed text-[var(--ink)]">
             {body}
+            {previewSignature && (
+              <div className="mt-2 pt-2 border-t border-[var(--line)]/70 text-[12px] text-[var(--ink-2)]">
+                {previewSignature}
+              </div>
+            )}
           </div>
+
+          {isGmail && !lockedRecipients && (
+            <SignatureControl
+              compact
+              enabled={sigEnabled}
+              text={sigText}
+              suggestedText={defaultSig.suggested}
+              onToggle={(next) => setSigOverride((prev) => ({ ...prev, enabled: next }))}
+              onChangeText={(next) => setSigOverride((prev) => ({ ...prev, text: next }))}
+            />
+          )}
 
           {attachmentCount > 0 && (
             <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--ink-2)]">
@@ -304,7 +361,7 @@ export function SendConfirmModal({
         <div className="flex flex-wrap items-center justify-end gap-2 px-4 py-3 border-t border-[var(--line)] bg-[var(--bg)]/50">
           <button
             type="button"
-            onClick={onCancel}
+            onClick={handleCloseModal}
             disabled={isSending}
             className="px-3 py-1.5 rounded-lg border border-[var(--line)] bg-[var(--pane)] hover:bg-[var(--selected)] text-xs font-medium text-[var(--ink-2)] cursor-pointer disabled:opacity-40"
           >

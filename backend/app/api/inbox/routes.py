@@ -57,6 +57,7 @@ from app.channels.gmail.html_sanitize import (
     sanitize_email_html,
 )
 from app.context.message_origin import is_from_owner, reply_all_cc
+from app.context.persona import clean_signature, get_signature_settings
 from app.context.sender_label import UNASSIGNED_UNIT, organisation_of, unit_display
 from app.context.shown_sender import sender_person_ids, shown_sender_name
 from app.context.thread_state import (
@@ -108,6 +109,7 @@ from app.ingestion.process import IngestDeps, company_mailboxes, owner_addresses
 from app.pipeline import case_done, dashboard_decisions
 from app.pipeline.concierge_proposals import FIXED_NOTES
 from app.pipeline.dashboard_decisions import is_suspicious
+from app.pipeline.draft_checks import evaluate_draft_checks
 from app.pipeline.enhance import enhance_draft
 from app.pipeline.enhance_history import commit_enhanced_draft, undo_enhanced_draft
 from app.storage.ports import ObjectStorage
@@ -141,6 +143,8 @@ class ApprovalDecideRequest(BaseModel):
     cc: list[AddressField] = Field(default_factory=list, max_length=20, description="Optional Cc addresses (Gmail)")
     bcc: list[AddressField] = Field(default_factory=list, max_length=20, description="Optional Bcc addresses (Gmail)")
     subject: str | None = Field(default=None, max_length=300, description="Optional edited subject for new mail")
+    forward: bool = Field(default=False, description="Send as a standalone forwarded email (Gmail only)")
+    signature: str | None = Field(default=None, max_length=1200, description="Optional email signature (Gmail only)")
 
 
 # Rich default seeds so the frontend displays complete live data even before first email webhook arrives
@@ -297,6 +301,8 @@ def _build_drafts(
     attachments: list[dict[str, Any]] | None = None,
     case_brixx_ref: str | None = None,
     msg_count: int = 0,
+    source_text: str = "",
+    expected_lang: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any] | None]:
     gmail_drafts: list[dict[str, Any]] = []
     whatsapp_drafts: list[dict[str, Any]] = []
@@ -332,6 +338,13 @@ def _build_drafts(
 
         for idx, text in enumerate(variants, start=1):
             commitments = _commitments_for_variant(raw_commitments, idx)
+            checks = evaluate_draft_checks(
+                text,
+                source_text=source_text,
+                expected_lang=expected_lang,
+                commitments=commitments,
+                recipient_label=sender_name,
+            )
             gmail_drafts.append(
                 {
                     "id": f"gd{idx}",
@@ -339,6 +352,7 @@ def _build_drafts(
                     "channel": "gmail",
                     "text": text,
                     "commitments": commitments,  # every promise the draft makes, shown next to Approve (M13)
+                    "checks": checks,
                     "sources": raw_sources,
                     "notes": notes,  # reused chat, earlier-turn or lookup text: said on the card too
                 }
@@ -350,6 +364,7 @@ def _build_drafts(
                     "channel": "whatsapp",
                     "text": text,
                     "commitments": commitments,  # every promise the draft makes, shown next to Approve (M13)
+                    "checks": checks,
                     "sources": raw_sources,
                     "notes": notes,  # reused chat, earlier-turn or lookup text: said on the card too
                 }
@@ -538,6 +553,11 @@ def _assemble_thread(
                 if doc_row and doc_row.drive_file_id
                 else None
             )
+            raw_photo_read = (
+                " ".join(str(att.extracted_text).split())[:180]
+                if (att.mime_type or "").startswith("image/") and att.extracted_text
+                else None
+            )
             att_item = {
                 "id": str(att.id),
                 "name": att.filename or "Attachment",
@@ -548,16 +568,23 @@ def _assemble_thread(
                 "sizeBytes": att.size_bytes,
                 "url": f"/api/inbox/attachments/{att.id}",
                 "driveUrl": drive_url,
+                **({"photoRead": raw_photo_read} if raw_photo_read else {}),
             }
             attachments_map[att.message_id].append(att_item)
             all_thread_attachments.append(att_item)
 
+    detected_lang_code = detect_language(prep.latest_msg.text or "")
+    source_parts = [m.text or "" for m in messages if m.text]
+    if case.summary:
+        source_parts.append(case.summary)
     gmail_drafts, whatsapp_drafts, draft_persona = _build_drafts(
         waiting,
         prep.sender_name,
         attachments=all_thread_attachments,
         case_brixx_ref=case.brixx_ref,
         msg_count=len(messages),
+        source_text="\n".join(source_parts),
+        expected_lang=detected_lang_code if detected_lang_code in ("nl", "en") else None,
     )
 
     owner_email = get_settings().owner_email or "owner@estateos.com"
@@ -916,6 +943,24 @@ def get_inbox_threads(
 
 
 @router.get(
+    "/signature",
+    summary="Get the company's default email signature settings",
+    dependencies=[Depends(require_section("inbox"))],
+)
+def get_inbox_signature(
+    engine: Annotated[Engine, Depends(get_engine)],
+    principal: Annotated[Principal, Depends(require_session)],
+) -> dict[str, Any]:
+    with Session(engine) as session, session.begin():
+        email_sig, enabled, suggested = get_signature_settings(session, principal.company_id)
+    return {
+        "emailSignature": email_sig,
+        "signatureEnabled": enabled,
+        "suggestedSignature": suggested,
+    }
+
+
+@router.get(
     "/stats",
     summary="Get Inbox Badge Statistics",
     description="Returns aggregate metric counters for the inbox navigation badge counts.",
@@ -1259,6 +1304,8 @@ class ThreadReplyRequest(BaseModel):
     cc: list[AddressField] = Field(default_factory=list, max_length=20, description="Optional Cc addresses (Gmail)")
     bcc: list[AddressField] = Field(default_factory=list, max_length=20, description="Optional Bcc addresses (Gmail)")
     subject: str | None = Field(default=None, max_length=300, description="Optional edited subject for new mail")
+    forward: bool = Field(default=False, description="Send as a standalone forwarded email (Gmail only)")
+    signature: str | None = Field(default=None, max_length=1200, description="Optional email signature (Gmail only)")
 
 
 @router.post(
@@ -1317,14 +1364,44 @@ def send_thread_reply(
             session, company_id, ActionRow(id=new_id(), company_id=company_id, case_id=c_uuid, context_ref=[])
         ):
             raise HTTPException(status_code=409, detail="confirm_suspicious_required")
-        quoted_id = _quoted_inbound(session, company_id, c_uuid, chosen_channel, req.reply_to_message_id)
+        if req.forward and chosen_channel is not Channel.gmail:
+            raise HTTPException(status_code=422, detail="Forward is supported for Gmail emails only.")
+        if req.forward and not (req.to and req.to.strip()):
+            raise HTTPException(status_code=422, detail="Forwarded email requires a To address.")
+        quoted_id = (
+            None
+            if req.forward
+            else _quoted_inbound(session, company_id, c_uuid, chosen_channel, req.reply_to_message_id)
+        )
         owned_atts = _owned_attachment_ids(session, company_id, req.attachment_ids)
-        typed = owner_recipients(req.to, req.cc, req.bcc, req.shown_to)
+        typed = owner_recipients(req.to, req.cc, req.bcc, None if req.forward else req.shown_to)
         recipients = for_action(ActionType.reply_draft, chosen_channel.value, typed)
+        fwd_subject = ""
+        if req.forward:
+            raw_sub = "".join(ch for ch in (req.subject or "") if ord(ch) >= 32).strip()[:300]
+            if not raw_sub:
+                latest_sub = session.scalar(
+                    select(MessageRow.meta["subject"].astext)
+                    .join(CaseLink, CaseLink.message_id == MessageRow.id)
+                    .where(
+                        CaseLink.company_id == company_id,
+                        CaseLink.case_id == c_uuid,
+                        MessageRow.company_id == company_id,
+                        MessageRow.channel == Channel.gmail,
+                    )
+                    .order_by(MessageRow.sent_at.desc())
+                    .limit(1)
+                )
+                base_sub = (latest_sub or "Message").strip()
+                raw_sub = base_sub if base_sub.lower().startswith("fwd:") else f"Fwd: {base_sub}"
+            fwd_subject = raw_sub[:300]
+        sig_clean = clean_signature(req.signature) if chosen_channel is Channel.gmail else None
         payload: dict[str, Any] = {
             "kind": "reply_draft",
             "channel": chosen_channel.value,
             "body_variants": [body_text],
+            **({"forward": True, "subject": fwd_subject} if req.forward else {}),
+            **({"signature": sig_clean} if sig_clean else {}),
             **({"attachment_ids": owned_atts} if owned_atts else {}),
             **({"send_mode": req.send_mode} if req.send_mode in ("send", "draft") else {}),
             **recipients,
@@ -1334,7 +1411,7 @@ def send_thread_reply(
             case_id=c_uuid,
             type=ActionType.reply_draft,
             payload=payload,
-            rationale="Owner reply from Inbox",
+            rationale="Owner forward from Inbox" if req.forward else "Owner reply from Inbox",
             # Only what the owner quoted. The draft guard compares it with the recipient (ADR 0016), so filling in
             # the latest sender here would make that comparison pass by itself.
             context_ref=[quoted_id] if quoted_id else [],
@@ -1343,7 +1420,7 @@ def send_thread_reply(
         )
         session.add(action)
         session.flush()
-        if req.reply_to_message_id:
+        if req.reply_to_message_id and not req.forward:
             inbox_decide.remember_quote(session, action, req.reply_to_message_id)
         session.add(
             ActionRevision(
@@ -1421,6 +1498,13 @@ def _format_enhance_payload(
 ) -> dict[str, Any]:
     raw_commitments = list(commitments)
     per_variant = [_commitments_for_variant(raw_commitments, idx) for idx in (1, 2)]
+    checks_by_variant = [
+        evaluate_draft_checks(
+            text,
+            commitments=per_variant[min(idx, len(per_variant) - 1)],
+        )
+        for idx, text in enumerate(variants)
+    ]
     return {
         "ok": True,
         "draftText": variants[0] if variants else "",
@@ -1428,6 +1512,7 @@ def _format_enhance_payload(
         "commitments": per_variant[0],
         "rawCommitments": raw_commitments,
         "commitmentsByVariant": per_variant,
+        "checksByVariant": checks_by_variant,
         "approvalId": str(approval_id) if approval_id else None,
         "draftVersion": draft_version,
         "sourcesUsed": list(sources_used),
@@ -1630,6 +1715,15 @@ def decide_approval(
             approved = outcome.decision is None or outcome.decision.kind == "execute"
             if req.send_mode in ("send", "draft"):  # after an edit, which drops the old version's choice
                 target.action.payload = {**target.action.payload, "send_mode": req.send_mode}
+            if (
+                first_decision
+                and approved
+                and choice is not ButtonChoice.rej
+                and (target.action.payload or {}).get("channel") == Channel.gmail.value
+            ):
+                sig_clean = clean_signature(req.signature)
+                if sig_clean:
+                    target.action.payload = {**target.action.payload, "signature": sig_clean}
             if first_decision and approved and choice is not ButtonChoice.rej:
                 if (
                     (target.action.payload or {}).get("compose")

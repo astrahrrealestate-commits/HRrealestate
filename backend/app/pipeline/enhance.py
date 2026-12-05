@@ -55,6 +55,8 @@ _FAST_STYLE_PHRASES = frozenset(
         "more polite",
         "friendlier",
         "make it friendlier",
+        "warmer",
+        "make it warmer",
         "formal",
         "more formal",
         "korter",
