@@ -21,7 +21,8 @@ from app.llm.render import data_block
 # (evals: version=vN).
 # v21: bulk DB-filter routing (case_id=None, text=...), strict count -> query_data, 4000-char reply limit,
 # personal calendar reminders.
-PROMPT_VERSION = "v21"
+# v22: timeline-bucketed triage (Today / Past 30d / Older) and date-filtered mail lookup routing.
+PROMPT_VERSION = "v22"
 NAMED_BLOCKS = int(PROMPT_VERSION.removeprefix("v")) >= 10  # v10+ reads <entities> and <conversation>
 MAX_HISTORY = 24  # lines: `owner:` and `assistant:` for each of 12 turns
 MAX_HISTORY_LINE = 1220  # an `owner: ` prefix plus 1,200 characters

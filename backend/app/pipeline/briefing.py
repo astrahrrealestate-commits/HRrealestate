@@ -11,8 +11,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import ColumnElement, Engine, func, select
 from sqlalchemy.orm import Session
 
-from app.contracts import Urgency
+from app.contracts import Category, Direction, Urgency
 from app.core.errors import AgentFailedError, NotFoundError
+from app.core.localtime import as_utc, local_timeline_bounds
 from app.core.logging import get_logger
 from app.core.settings import Settings
 from app.db.enums import ActionStatus, ApprovalStatus, PipelineStatus
@@ -39,26 +40,94 @@ def _first_line(text: str) -> str:
     return text.splitlines()[0][:120] if text else "no summary yet"
 
 
-def _urgent(session: Session, company_id: UUID) -> list[str]:
-    cases = session.scalars(
-        select(Case).where(
+def _collect_timeline_and_queues(
+    session: Session, company_id: UUID, tz: ZoneInfo, now: datetime
+) -> tuple[list[str], list[str], list[str], int]:
+    """Split open urgent cases and pending approvals into Today, Past 30d, and Older (>30d) buckets."""
+    today_start, tomorrow_start, thirty_days_ago = local_timeline_bounds(now, tz)
+
+    today_inbound_mails = int(
+        session.scalar(
+            select(func.count(MessageRow.id)).where(
+                MessageRow.company_id == company_id,
+                MessageRow.direction == Direction.inbound,
+                MessageRow.sent_at >= today_start,
+                MessageRow.sent_at < tomorrow_start,
+            )
+        )
+        or 0
+    )
+
+    open_cases = session.scalars(
+        select(Case)
+        .where(
             Case.company_id == company_id,
             Case.state.in_(case_repo.OPEN_STATES),
-            Case.urgency.in_([Urgency.emergency, Urgency.high]),
+            Case.category != Category.spam,
         )
+        .order_by(Case.opened_at.desc(), Case.id.desc())
     ).all()
-    return [f"[{c.urgency.value}] {_label(session, c)}: {_first_line(c.summary)}" for c in cases]
 
+    today_open = 0
+    today_urgent = 0
+    past_30d_urgent = 0
+    older_open = 0
+    older_urgent = 0
+    urgent_lines: list[str] = []
 
-def _approvals(session: Session, company_id: UUID) -> list[str]:
-    rows = session.execute(
-        select(ActionRow, Case)
+    for c in open_cases:
+        opened = as_utc(c.opened_at) if c.opened_at else today_start
+        is_urgent = c.urgency in (Urgency.emergency, Urgency.high)
+        if opened >= today_start:
+            today_open += 1
+            if is_urgent:
+                today_urgent += 1
+                urgent_lines.append(f"[today][{c.urgency.value}] {_label(session, c)}: {_first_line(c.summary)}")
+        elif opened >= thirty_days_ago:
+            if is_urgent:
+                past_30d_urgent += 1
+                urgent_lines.append(f"[{c.urgency.value}] {_label(session, c)}: {_first_line(c.summary)}")
+        else:
+            older_open += 1
+            if is_urgent:
+                older_urgent += 1
+
+    approval_rows = session.execute(
+        select(ActionRow, Case, Approval.created_at)
         .join(Approval, Approval.action_id == ActionRow.id)
         .join(Case, Case.id == ActionRow.case_id)
         .where(Approval.company_id == company_id, Approval.status == ApprovalStatus.pending)
-        .order_by(Approval.created_at)
+        .order_by(Approval.created_at.desc())
     ).all()
-    return [f"{a.type.value.replace('_', ' ')}: {_label(session, c)}" for a, c in rows]
+
+    today_approvals = 0
+    past_30d_approvals = 0
+    older_approvals = 0
+    approval_lines: list[str] = []
+    for a, c, created_at in approval_rows:
+        created = as_utc(created_at) if created_at else today_start
+        if created >= today_start:
+            today_approvals += 1
+            approval_lines.append(f"[today] {a.type.value.replace('_', ' ')}: {_label(session, c)}")
+        elif created >= thirty_days_ago:
+            past_30d_approvals += 1
+            approval_lines.append(f"{a.type.value.replace('_', ' ')}: {_label(session, c)}")
+        else:
+            older_approvals += 1
+
+    open_tasks = work_repo.open_tasks(session, company_id, now=now)
+    tasks_due_today = sum(
+        1 for t in open_tasks if t.due_at is not None and today_start <= as_utc(t.due_at) < tomorrow_start
+    )
+
+    timeline = [
+        f"Today: {today_inbound_mails} inbound mail(s), {today_open} new case(s) "
+        f"({today_urgent} urgent), {today_approvals} approval(s), {tasks_due_today} task(s) due",
+        f"Past 30 days (1-30d ago): {past_30d_urgent} urgent open case(s), {past_30d_approvals} approval(s) waiting",
+        f"Older backlog (>30d ago): {older_open} open case(s) ({older_urgent} urgent), "
+        f"{older_approvals} approval(s) waiting",
+    ]
+    return timeline, urgent_lines, approval_lines, len(open_tasks)
 
 
 def _stats(session: Session, company_id: UUID, since: datetime) -> dict[str, int]:
@@ -85,6 +154,7 @@ def collect(engine: Engine, company_id: UUID, kind: Kind, now: datetime) -> Brie
         if company is None:
             raise NotFoundError(f"company {company_id} not found")
         tz = ZoneInfo(company.timezone)
+        timeline, urgent_lines, approval_lines, _ = _collect_timeline_and_queues(session, company_id, tz, now)
         tasks = [t for t in work_repo.open_tasks(session, company_id, now=now) if t.due_at and t.due_at < now]
         waits = work_repo.overdue_waits(session, company_id, now)
         exceptions = session.scalars(
@@ -98,12 +168,13 @@ def collect(engine: Engine, company_id: UUID, kind: Kind, now: datetime) -> Brie
         return BriefingFacts(
             kind=kind,
             day_label=f"{now.astimezone(tz):%a %d %b}",
-            urgent=_urgent(session, company_id),
-            approvals=_approvals(session, company_id),
+            urgent=urgent_lines,
+            approvals=approval_lines,
             overdue_tasks=[f"{t.title} (due {t.due_at.astimezone(tz):%a %H:%M})" for t in tasks if t.due_at],
             overdue_waits=[f"{w.about} ({w.chase_count} reminders)" for w in waits],
             exceptions=exceptions,
             stats=_stats(session, company_id, now - timedelta(days=7)) if kind == "weekly" else {},
+            timeline_overview=timeline,
         )
 
 

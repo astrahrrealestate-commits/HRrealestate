@@ -5,11 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.contracts import Category, Direction
+from app.contracts import Category, Direction, Urgency
+from app.core.localtime import AMSTERDAM, local_timeline_bounds, timeline_bucket
 from app.db.enums import ApprovalStatus
 from app.db.models import Approval, Case, CaseLink, MessageRow
 from app.pipeline import case_repo, work_repo
@@ -36,6 +38,16 @@ class PortfolioSnapshot:
     pending_approvals: int
     overdue_tasks: int
     overdue_waits: int
+    inbound_mails_today: int = 0
+    open_today: int = 0
+    urgent_today: int = 0
+    approvals_today: int = 0
+    open_past_30d: int = 0
+    urgent_past_30d: int = 0
+    approvals_past_30d: int = 0
+    open_older: int = 0
+    urgent_older: int = 0
+    approvals_older: int = 0
 
 
 EMPTY_PORTFOLIO = PortfolioSnapshot(
@@ -54,9 +66,16 @@ def _cat_key(raw: object) -> str:
     return getattr(raw, "value", str(raw)).strip().lower()
 
 
-def collect_portfolio_snapshot(session: Session, company_id: UUID, now: datetime) -> PortfolioSnapshot:
-    """Compute exact per-category counts and unanswered inbound cases; returns empty snapshot on mocked sessions."""
+def _is_int(val: object) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def collect_portfolio_snapshot(
+    session: Session, company_id: UUID, now: datetime, tz: ZoneInfo = AMSTERDAM
+) -> PortfolioSnapshot:
+    """Compute exact per-category counts, timeline buckets, and unanswered inbound cases."""
     try:
+        today_start, tomorrow_start, thirty_days_ago = local_timeline_bounds(now, tz)
         cat_rows = session.execute(
             select(Case.category, func.count(Case.id))
             .where(
@@ -69,11 +88,45 @@ def collect_portfolio_snapshot(session: Session, company_id: UUID, now: datetime
         open_by_category: dict[str, int] = {}
         total_open = 0
         for cat, cnt in cat_rows:
-            if not isinstance(cnt, int) or isinstance(cnt, bool):
+            if not _is_int(cnt):
                 continue
             key = _cat_key(cat)
             open_by_category[key] = open_by_category.get(key, 0) + cnt
             total_open += cnt
+
+        case_age_rows = session.execute(
+            select(Case.opened_at, Case.urgency).where(
+                Case.company_id == company_id,
+                Case.state.in_(case_repo.OPEN_STATES),
+                Case.category != Category.spam,
+            )
+        ).all()
+        open_today = urgent_today = open_past_30d = urgent_past_30d = open_older = urgent_older = 0
+        for opened_at, urgency in case_age_rows:
+            bucket = timeline_bucket(opened_at, today_start, thirty_days_ago)
+            is_urgent = urgency in (Urgency.emergency, Urgency.high)
+            if bucket == "today":
+                open_today += 1
+                if is_urgent:
+                    urgent_today += 1
+            elif bucket == "past_30d":
+                open_past_30d += 1
+                if is_urgent:
+                    urgent_past_30d += 1
+            else:
+                open_older += 1
+                if is_urgent:
+                    urgent_older += 1
+
+        inbound_raw: object = session.scalar(
+            select(func.count(MessageRow.id)).where(
+                MessageRow.company_id == company_id,
+                MessageRow.direction == Direction.inbound,
+                MessageRow.sent_at >= today_start,
+                MessageRow.sent_at < tomorrow_start,
+            )
+        )
+        inbound_mails_today = int(inbound_raw) if _is_int(inbound_raw) else 0
 
         latest_ranked = (
             select(
@@ -111,15 +164,22 @@ def collect_portfolio_snapshot(session: Session, company_id: UUID, now: datetime
             key = _cat_key(cat)
             needs_reply_by_category[key] = needs_reply_by_category.get(key, 0) + 1
 
-        approvals_raw: object = session.scalar(
-            select(func.count(Approval.id)).where(
+        approval_dates = session.scalars(
+            select(Approval.created_at).where(
                 Approval.company_id == company_id,
                 Approval.status == ApprovalStatus.pending,
             )
-        )
-        pending_approvals = (
-            approvals_raw if isinstance(approvals_raw, int) and not isinstance(approvals_raw, bool) else 0
-        )
+        ).all()
+        approvals_today = approvals_past_30d = approvals_older = 0
+        for created_at in approval_dates:
+            bucket = timeline_bucket(created_at, today_start, thirty_days_ago)
+            if bucket == "today":
+                approvals_today += 1
+            elif bucket == "past_30d":
+                approvals_past_30d += 1
+            else:
+                approvals_older += 1
+        pending_approvals = approvals_today + approvals_past_30d + approvals_older
 
         open_tasks = work_repo.open_tasks(session, company_id, now=now)
         overdue_tasks = sum(1 for t in open_tasks if t.due_at is not None and t.due_at < now)
@@ -134,6 +194,16 @@ def collect_portfolio_snapshot(session: Session, company_id: UUID, now: datetime
             pending_approvals=pending_approvals,
             overdue_tasks=overdue_tasks,
             overdue_waits=overdue_waits,
+            inbound_mails_today=inbound_mails_today,
+            open_today=open_today,
+            urgent_today=urgent_today,
+            approvals_today=approvals_today,
+            open_past_30d=open_past_30d,
+            urgent_past_30d=urgent_past_30d,
+            approvals_past_30d=approvals_past_30d,
+            open_older=open_older,
+            urgent_older=urgent_older,
+            approvals_older=approvals_older,
         )
     except Exception:
         return EMPTY_PORTFOLIO
@@ -141,12 +211,35 @@ def collect_portfolio_snapshot(session: Session, company_id: UUID, now: datetime
 
 def render_portfolio_facts(snap: PortfolioSnapshot) -> str:
     """Format exact portfolio counts for `<page_facts>` so triage and counts never rely on truncated lists."""
-    if not (snap.total_open or snap.pending_approvals or snap.overdue_tasks or snap.overdue_waits):
+    has_timeline = any(
+        (
+            snap.inbound_mails_today,
+            snap.open_today,
+            snap.open_past_30d,
+            snap.open_older,
+            snap.approvals_today,
+            snap.approvals_past_30d,
+            snap.approvals_older,
+        )
+    )
+    if not (snap.total_open or snap.pending_approvals or snap.overdue_tasks or snap.overdue_waits or has_timeline):
         return ""
     lines = [
         "Portfolio overview (verified live SQL — exact counts across ALL open cases):",
         f"- Total open cases: {snap.total_open} | Needs your reply (latest message inbound): {snap.total_needs_reply}",
     ]
+    if has_timeline:
+        lines.extend(
+            [
+                "- Timeline split (company timezone):",
+                f"  * Today: {snap.inbound_mails_today} inbound mails, {snap.open_today} new open cases "
+                f"({snap.urgent_today} urgent), {snap.approvals_today} approvals waiting",
+                f"  * Past 30 days (1-30d ago): {snap.open_past_30d} open cases "
+                f"({snap.urgent_past_30d} urgent), {snap.approvals_past_30d} approvals waiting",
+                f"  * Older backlog (>30d ago): {snap.open_older} open cases "
+                f"({snap.urgent_older} urgent), {snap.approvals_older} approvals waiting",
+            ]
+        )
     if snap.open_by_category:
         lines.append("- Breakdown by category:")
         ordered = sorted(

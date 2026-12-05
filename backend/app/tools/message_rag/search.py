@@ -2,12 +2,14 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.core.localtime import AMSTERDAM
 from app.core.logging import get_logger
 from app.db.models import MessageChunk, Person, Unit
 from app.llm.embeddings import TextEmbedder
@@ -73,6 +75,7 @@ def _filter_conditions(
     direction: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    tz: ZoneInfo = AMSTERDAM,
 ) -> list[ColumnElement[bool]]:
     conds: list[ColumnElement[bool]] = [MessageChunk.company_id == company_id]
 
@@ -95,9 +98,11 @@ def _filter_conditions(
         conds.append(MessageChunk.has_outbound.is_(True))
 
     if date_from is not None:
-        conds.append(func.date(MessageChunk.last_sent_at) >= date_from)
+        start_utc = datetime.combine(date_from, time.min, tzinfo=tz).astimezone(UTC)
+        conds.append(MessageChunk.last_sent_at >= start_utc)
     if date_to is not None:
-        conds.append(func.date(MessageChunk.first_sent_at) <= date_to)
+        end_utc = datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=tz).astimezone(UTC)
+        conds.append(MessageChunk.first_sent_at < end_utc)
 
     return conds
 
@@ -166,6 +171,7 @@ def search_messages(
     direction: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    tz: ZoneInfo = AMSTERDAM,
     limit: int = 8,
     max_distance: float | None = None,
 ) -> list[MessageChunkHit]:
@@ -174,7 +180,7 @@ def search_messages(
     `max_distance` (cosine) drops meaning-only hits that are not close, but only when no chunk matches the words:
     a word match keeps the vector side as it is. Unset, the vector side returns whatever is nearest and callers
     that need relevance rerank (`rerank_hits`)."""
-    conds = _filter_conditions(company_id, person_id, unit_id, case_id, channel, direction, date_from, date_to)
+    conds = _filter_conditions(company_id, person_id, unit_id, case_id, channel, direction, date_from, date_to, tz=tz)
 
     clean_q = query.strip()
     if not clean_q:
