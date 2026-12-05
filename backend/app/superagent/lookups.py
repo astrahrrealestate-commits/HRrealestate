@@ -38,38 +38,68 @@ _DATE_BROWSE_FILLER = frozenset(
     {
         "all",
         "alle",
+        "april",
+        "august",
+        "augustus",
+        "belangrijk",
+        "belangrijke",
         "bericht",
         "berichten",
         "de",
+        "december",
         "deze",
         "e-mail",
         "e-mails",
         "email",
         "emails",
+        "februari",
+        "february",
         "for",
         "from",
         "gisteren",
         "het",
+        "important",
         "in",
+        "januari",
+        "january",
+        "juli",
+        "july",
+        "june",
+        "juni",
         "latest",
         "maand",
+        "maart",
         "mail",
         "mails",
+        "march",
+        "may",
+        "mei",
         "message",
         "messages",
         "month",
         "new",
         "nieuw",
         "nieuwe",
+        "november",
+        "novembers",
+        "october",
+        "oktober",
         "on",
         "op",
+        "prioriteit",
+        "priority",
         "recent",
+        "september",
         "the",
         "this",
         "today",
+        "urgent",
+        "urgente",
         "van",
         "vandaag",
         "week",
+        "what",
+        "which",
         "yesterday",
     }
 )
@@ -106,13 +136,15 @@ def messages_filtered(
     date_from: str | None = None,
     date_to: str | None = None,
     channel: str | None = None,
+    important_only: bool = False,
 ) -> tuple[str, int]:
     chan = channel.strip().lower() if isinstance(channel, str) and channel.strip() else None
     if chan not in ("gmail", "whatsapp"):
         chan = None
     df = parse_iso_date(date_from)
     dt = parse_iso_date(date_to)
-    return message_lines(deps, query, "%Y-%m-%d %H:%M", channel=chan, date_from=df, date_to=dt)
+    extra: dict[str, Any] = {"important_only": True} if important_only else {}
+    return message_lines(deps, query, "%Y-%m-%d %H:%M", channel=chan, date_from=df, date_to=dt, **extra)
 
 
 def messages(deps: SuperAgentDeps, query: str) -> tuple[str, int]:

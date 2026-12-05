@@ -57,6 +57,7 @@ from app.channels.gmail.html_sanitize import (
     sanitize_email_html,
 )
 from app.context.message_origin import is_from_owner, reply_all_cc
+from app.context.persona import clean_signature, get_signature_settings
 from app.context.sender_label import UNASSIGNED_UNIT, organisation_of, unit_display
 from app.context.shown_sender import sender_person_ids, shown_sender_name
 from app.context.thread_state import (
@@ -143,6 +144,7 @@ class ApprovalDecideRequest(BaseModel):
     bcc: list[AddressField] = Field(default_factory=list, max_length=20, description="Optional Bcc addresses (Gmail)")
     subject: str | None = Field(default=None, max_length=300, description="Optional edited subject for new mail")
     forward: bool = Field(default=False, description="Send as a standalone forwarded email (Gmail only)")
+    signature: str | None = Field(default=None, max_length=1200, description="Optional email signature (Gmail only)")
 
 
 # Rich default seeds so the frontend displays complete live data even before first email webhook arrives
@@ -941,6 +943,24 @@ def get_inbox_threads(
 
 
 @router.get(
+    "/signature",
+    summary="Get the company's default email signature settings",
+    dependencies=[Depends(require_section("inbox"))],
+)
+def get_inbox_signature(
+    engine: Annotated[Engine, Depends(get_engine)],
+    principal: Annotated[Principal, Depends(require_session)],
+) -> dict[str, Any]:
+    with Session(engine) as session, session.begin():
+        email_sig, enabled, suggested = get_signature_settings(session, principal.company_id)
+    return {
+        "emailSignature": email_sig,
+        "signatureEnabled": enabled,
+        "suggestedSignature": suggested,
+    }
+
+
+@router.get(
     "/stats",
     summary="Get Inbox Badge Statistics",
     description="Returns aggregate metric counters for the inbox navigation badge counts.",
@@ -1285,6 +1305,7 @@ class ThreadReplyRequest(BaseModel):
     bcc: list[AddressField] = Field(default_factory=list, max_length=20, description="Optional Bcc addresses (Gmail)")
     subject: str | None = Field(default=None, max_length=300, description="Optional edited subject for new mail")
     forward: bool = Field(default=False, description="Send as a standalone forwarded email (Gmail only)")
+    signature: str | None = Field(default=None, max_length=1200, description="Optional email signature (Gmail only)")
 
 
 @router.post(
@@ -1374,11 +1395,13 @@ def send_thread_reply(
                 base_sub = (latest_sub or "Message").strip()
                 raw_sub = base_sub if base_sub.lower().startswith("fwd:") else f"Fwd: {base_sub}"
             fwd_subject = raw_sub[:300]
+        sig_clean = clean_signature(req.signature) if chosen_channel is Channel.gmail else None
         payload: dict[str, Any] = {
             "kind": "reply_draft",
             "channel": chosen_channel.value,
             "body_variants": [body_text],
             **({"forward": True, "subject": fwd_subject} if req.forward else {}),
+            **({"signature": sig_clean} if sig_clean else {}),
             **({"attachment_ids": owned_atts} if owned_atts else {}),
             **({"send_mode": req.send_mode} if req.send_mode in ("send", "draft") else {}),
             **recipients,
@@ -1692,6 +1715,15 @@ def decide_approval(
             approved = outcome.decision is None or outcome.decision.kind == "execute"
             if req.send_mode in ("send", "draft"):  # after an edit, which drops the old version's choice
                 target.action.payload = {**target.action.payload, "send_mode": req.send_mode}
+            if (
+                first_decision
+                and approved
+                and choice is not ButtonChoice.rej
+                and (target.action.payload or {}).get("channel") == Channel.gmail.value
+            ):
+                sig_clean = clean_signature(req.signature)
+                if sig_clean:
+                    target.action.payload = {**target.action.payload, "signature": sig_clean}
             if first_decision and approved and choice is not ButtonChoice.rej:
                 if (
                     (target.action.payload or {}).get("compose")

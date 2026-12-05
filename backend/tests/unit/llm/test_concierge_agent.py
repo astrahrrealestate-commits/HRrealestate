@@ -84,7 +84,8 @@ def test_prompt_escapes_hostile_text_in_every_block() -> None:
 def test_prompt_v22_is_current_and_names_every_choice() -> None:
     assert CONCIERGE.prompt.key == "concierge/v22"
     text = load_prompt(CONCIERGE.prompt).text
-    assert "Date-filtered mail & message listings" in text
+    assert "Time-scoped mail & message queries (takes precedence over open-portfolio triage)" in text
+    assert "important messages for November" in text
     assert "Timeline split" in text
     flags = ("draft_change", "to_contractor", "reply_all", "content_earlier", "new_mail", "uses_chat")
     for choice in (

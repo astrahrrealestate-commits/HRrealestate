@@ -14,6 +14,7 @@ from app.sender.errors import SendBlockedError
 from app.sender.gmail_target import copy_list, final_to, forward_recipient, is_forward, is_new_mail, new_mail_contact
 from app.sender.plan import Plan
 from app.sender.recipient import latest_inbound
+from app.sender.signature import append_signature
 
 
 def thread_mailbox(session: Session, msg: MessageRow) -> str | None:
@@ -151,11 +152,14 @@ def attachment_ids(action: ActionRow) -> tuple[UUID, ...]:
 def gmail_draft(session: Session, action: ActionRow, body: str, key: str) -> Plan:
     """Draft mode: a Gmail draft Harjot reviews and sends himself. In the thread of the case's latest Gmail inbound,
     or a standalone email for a brand-new mail or forward."""
+    signed_body = append_signature(body, (action.payload or {}).get("signature"))
     if is_forward(action):
         origin = latest_inbound(session, action.company_id, action.case_id, Channel.gmail)
         mailbox = thread_mailbox(session, origin) if origin is not None else None
         subject = str((action.payload or {}).get("subject") or "").strip() or "Fwd:"
-        return email_plan(session, action, None, forward_recipient(action), subject, body, key, mailbox=mailbox)
+        return email_plan(
+            session, action, None, forward_recipient(action), subject, signed_body, key, mailbox=mailbox
+        )
     msg: MessageRow | None = None
     if is_new_mail(action):
         derive = partial(new_mail_contact, session, action)
@@ -166,4 +170,4 @@ def gmail_draft(session: Session, action: ActionRow, body: str, key: str) -> Pla
         assert_addressee(session, action, msg)
         derive = partial(str, msg.sender_identity)
     subject = _draft_subject(action, msg) if msg is not None else ""
-    return email_plan(session, action, msg, final_to(action, derive), subject, body, key)
+    return email_plan(session, action, msg, final_to(action, derive), subject, signed_body, key)

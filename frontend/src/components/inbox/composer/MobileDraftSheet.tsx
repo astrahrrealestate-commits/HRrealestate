@@ -9,11 +9,12 @@ import { DraftCommitments } from "@/components/inbox/DraftCommitments";
 import { cn } from "@/lib/utils";
 import { renderEnhanceStatusBanner, renderEnhanceBar, renderAttachmentChips } from "./composerPanels";
 import { getDraftKey } from "./composerUtils";
+import { SignatureControl } from "./SignatureControl";
 import type { ComposerController } from "./useComposer";
 
 /** Mobile, expanded: the draft editor sheet with enhance, English, reject and Accept & send. */
 export function MobileDraftSheet({ c }: { c: ComposerController }) {
-  const { key, caseId, content, selectedDraftId, setExpandedDraftThreadKey, isEnhanceOpen, setIsEnhanceOpen, mobileExpandedTextareaRef, enhanceTextareaRef, handleFocusField, isListening, speechLang, setSpeechLang, handleToggleVoice, effectiveDrafts, editContent, selectDraft, handleRejectClick, handleAccept, handleOpenFullEdit, activeCommitments, fileInputRef, isUploadingAttachment, isMobileEnOpen, mobileEnAvailable, mobileEnglishText, mobileEnLoading, mobileEnFailed, handleToggleMobileEn } = c;
+  const { key, caseId, content, selectedDraftId, activeChannel, setExpandedDraftThreadKey, isEnhanceOpen, setIsEnhanceOpen, mobileExpandedTextareaRef, enhanceTextareaRef, handleFocusField, isListening, speechLang, setSpeechLang, handleToggleVoice, effectiveDrafts, editContent, selectDraft, handleRejectClick, handleAccept, handleOpenFullEdit, activeCommitments, fileInputRef, isUploadingAttachment, isMobileEnOpen, mobileEnAvailable, mobileEnglishText, mobileEnLoading, mobileEnFailed, handleToggleMobileEn, signatureEnabled, setSignatureEnabled, signatureText, setSignatureText, suggestedSignature } = c;
   return (
           <div className="flex flex-col gap-2">
             {/* Slim Top Draft Toolbar: Draft Switcher Tabs + Enhance / EN / Reject / Expand / Collapse */}
@@ -181,6 +182,17 @@ export function MobileDraftSheet({ c }: { c: ComposerController }) {
               </div>
 
               {renderAttachmentChips(c)}
+
+              {activeChannel === "gmail" && (
+                <SignatureControl
+                  compact
+                  enabled={signatureEnabled}
+                  text={signatureText}
+                  suggestedText={suggestedSignature}
+                  onToggle={setSignatureEnabled}
+                  onChangeText={setSignatureText}
+                />
+              )}
 
               <DraftCommitments commitments={activeCommitments} />
             </div>

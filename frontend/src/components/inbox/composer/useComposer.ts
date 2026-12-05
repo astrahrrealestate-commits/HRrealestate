@@ -6,7 +6,7 @@ import { formatForwardedBlock, forwardSubject } from "@/lib/recipientFields";
 import type { DraftOption } from "@/types/dashboard";
 import type { ThreadMessage } from "@/types/inbox";
 import { forgetComposerDraft, readComposerDraft, saveComposerDraft } from "@/lib/composerDrafts";
-import { translateText, type UploadedThreadAttachment } from "@/lib/api";
+import { getInboxSignature, translateText, type UploadedThreadAttachment } from "@/lib/api";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { useLanguage } from "@/context/LanguageContext";
 import {
@@ -111,6 +111,37 @@ export function useComposer({
   const [previewLangOverride, setPreviewLangOverride] = useState<{ key: string; lang: "nl" | "en" } | null>(null);
   const [previewTranslations, setPreviewTranslations] = useState<Record<string, string | null>>({});
   const [previewLoadingKey, setPreviewLoadingKey] = useState<string | null>(null);
+  const [defaultSignature, setDefaultSignature] = useState<{
+    text: string;
+    enabled: boolean;
+    suggested: string | null;
+  }>({ text: "", enabled: false, suggested: null });
+  const [sigOverrideByThread, setSigOverrideByThread] = useState<
+    Record<string, { enabled?: boolean; text?: string }>
+  >({});
+
+  useEffect(() => {
+    let active = true;
+    void getInboxSignature().then((sig) => {
+      if (!active || !sig) return;
+      setDefaultSignature({
+        text: sig.emailSignature ?? "",
+        enabled: sig.signatureEnabled && Boolean(sig.emailSignature?.trim()),
+        suggested: sig.suggestedSignature ?? null,
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const threadSigOverride = sigOverrideByThread[key];
+  const signatureEnabled = threadSigOverride?.enabled ?? defaultSignature.enabled;
+  const signatureText = threadSigOverride?.text ?? defaultSignature.text;
+  const setSignatureEnabled = (next: boolean) =>
+    setSigOverrideByThread((prev) => ({ ...prev, [key]: { ...prev[key], enabled: next } }));
+  const setSignatureText = (next: string) =>
+    setSigOverrideByThread((prev) => ({ ...prev, [key]: { ...prev[key], text: next } }));
 
   useEffect(() => {
     threadKeyRef.current = key;
@@ -376,8 +407,10 @@ export function useComposer({
     if (chosen === null) {
       desktopCollapsedByThread.current[key] = false;
       setIsDesktopExpanded(true);
+      return null;
     }
-    return chosen;
+    const cleanSig = signatureEnabled ? signatureText.trim() : "";
+    return cleanSig ? { ...chosen, signature: cleanSig } : chosen;
   };
 
   const handleAccept = () => {
@@ -725,6 +758,11 @@ export function useComposer({
     previewTranslationLoading,
     previewTranslationFailed,
     handleSelectPreviewLang,
+    signatureEnabled,
+    setSignatureEnabled,
+    signatureText,
+    setSignatureText,
+    suggestedSignature: defaultSignature.suggested,
     ...attach,
     ...mobileEn,
     ...enhance,

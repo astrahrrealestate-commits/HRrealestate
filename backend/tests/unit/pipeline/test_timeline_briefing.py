@@ -13,8 +13,9 @@ from app.core.localtime import AMSTERDAM, local_timeline_bounds, timeline_bucket
 from app.llm.agents.briefing import BriefingFacts, briefing_prompt, fallback_briefing, render_text
 from app.llm.agents.owner_qa import CaseBrief
 from app.superagent import lookups
-from app.superagent.research_base import SuperAgentDeps
+from app.superagent.research_base import RESEARCH_RULES, SuperAgentDeps
 from app.tools.message_rag.search import _filter_conditions
+from app.tools.query_agent.prompt import QUERY_AGENT_SYSTEM_PROMPT
 
 
 def test_local_timeline_bounds_and_bucket_respect_amsterdam_midnight() -> None:
@@ -128,3 +129,39 @@ def test_portfolio_facts_and_case_lines_include_timeline_tags() -> None:
     lines = render_case_lines(briefs)
     assert "| today | awaiting_reply" in lines[0]
     assert "| older" in lines[1]
+
+
+def test_messages_filtered_important_only_strips_month_filler_and_filters_cases_or_understandings() -> None:
+    deps = SuperAgentDeps(MagicMock(), MagicMock(), uuid4(), None)
+    with (
+        patch("app.superagent.lookups.search_messages", return_value=[]) as mock_search,
+        patch("app.superagent.lookups.rerank_hits") as mock_rerank,
+    ):
+        lookups.messages_filtered(
+            deps,
+            "what all important messages for November",
+            date_from="2026-11-01",
+            date_to="2026-11-30",
+            important_only=True,
+        )
+    assert mock_search.call_args.args[2] == ""
+    assert mock_search.call_args.kwargs["limit"] == lookups.DATE_BROWSE_LIMIT
+    assert mock_search.call_args.kwargs["important_only"] is True
+    mock_rerank.assert_not_called()
+
+    conds = _filter_conditions(
+        uuid4(),
+        date_from=date(2026, 11, 1),
+        date_to=date(2026, 11, 30),
+        tz=AMSTERDAM,
+        important_only=True,
+    )
+    assert len(conds) == 4
+    imp_sql = str(conds[3].compile(compile_kwargs={"literal_binds": True}))
+    assert "cases" in imp_sql
+    assert "understandings" in imp_sql
+    assert "max_urgency" not in imp_sql
+    assert "brixx_ref" not in imp_sql
+    assert "important_only=True" in RESEARCH_RULES
+    assert "top 3 important threads" in RESEARCH_RULES
+    assert "NEVER filter `c.brixx_ref IS NULL`" in QUERY_AGENT_SYSTEM_PROMPT

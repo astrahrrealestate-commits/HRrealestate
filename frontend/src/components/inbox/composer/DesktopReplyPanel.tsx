@@ -9,6 +9,7 @@ import { renderEnhanceStatusBanner, renderEnhanceBar, renderAttachmentChips } fr
 import { DesktopActionRow } from "./DesktopActionRow";
 import { getDraftKey } from "./composerUtils";
 import { ComposerRecipientHeader } from "./RecipientHeader";
+import { SignatureControl } from "./SignatureControl";
 import type { ComposerController } from "./useComposer";
 
 /** Desktop, expanded: unified bordered draft card matching the Astra draft specification. */
@@ -51,6 +52,11 @@ export function DesktopReplyPanel({ c }: { c: ComposerController }) {
     previewTranslationLoading,
     previewTranslationFailed,
     handleSelectPreviewLang,
+    signatureEnabled,
+    setSignatureEnabled,
+    signatureText,
+    setSignatureText,
+    suggestedSignature,
   } = c;
 
   const isGmail = activeChannel === "gmail";
@@ -273,23 +279,34 @@ export function DesktopReplyPanel({ c }: { c: ComposerController }) {
               />
             )}
 
-            {/* Attachment Chips + Attach file link */}
+            {/* Attachment Chips + Attach file & Signature controls */}
             {renderAttachmentChips(c)}
-            {(caseId || key) && (
-              <div className="px-4 pb-2.5">
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={isUploadingAttachment}
-                  className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--ink-2)] hover:text-[var(--ink)] cursor-pointer disabled:opacity-60 py-0.5"
-                >
-                  {isUploadingAttachment ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1a73e8]" />
-                  ) : (
-                    <Paperclip className="w-3.5 h-3.5" />
-                  )}
-                  <span>{isUploadingAttachment ? "Uploading…" : "Attach file"}</span>
-                </button>
+            {(caseId || key || isGmail) && (
+              <div className="px-4 pb-2.5 flex items-center gap-3 flex-wrap">
+                {(caseId || key) && (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isUploadingAttachment}
+                    className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--ink-2)] hover:text-[var(--ink)] cursor-pointer disabled:opacity-60 py-0.5"
+                  >
+                    {isUploadingAttachment ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1a73e8]" />
+                    ) : (
+                      <Paperclip className="w-3.5 h-3.5" />
+                    )}
+                    <span>{isUploadingAttachment ? "Uploading…" : "Attach file"}</span>
+                  </button>
+                )}
+                {isGmail && (
+                  <SignatureControl
+                    enabled={signatureEnabled}
+                    text={signatureText}
+                    suggestedText={suggestedSignature}
+                    onToggle={setSignatureEnabled}
+                    onChangeText={setSignatureText}
+                  />
+                )}
               </div>
             )}
           </div>

@@ -4,6 +4,7 @@ import React from "react";
 import { Languages, Loader2, Maximize2, Minimize2, Minus, SendHorizontal, Trash2, X } from "lucide-react";
 import { SendConfirmModal } from "@/components/common/SendConfirmModal";
 import { AddressChipInput } from "@/components/inbox/composer/AddressChipInput";
+import { SignatureControl } from "@/components/inbox/composer/SignatureControl";
 import type { ComposeWindowState, ContactSuggestion } from "@/lib/composeWindows";
 import { cn } from "@/lib/utils";
 import { useComposeDraft } from "./useComposeDraft";
@@ -197,6 +198,17 @@ export function ComposeWindow({ win, onMode, onClose, onToast, suggest }: Compos
             autoFocus={Boolean(d.to)}
             className="flex-1 min-h-0 w-full px-3.5 py-3 bg-transparent text-[14px] leading-relaxed text-[var(--ink)] placeholder:text-[var(--ink-3)] focus:outline-none resize-none border-t border-[var(--line)]/70"
           />
+
+          <div className="shrink-0 px-3.5 py-2 border-t border-[var(--line)]/70">
+            <SignatureControl
+              compact
+              enabled={d.signatureEnabled}
+              text={d.signatureText}
+              suggestedText={d.suggestedSignature}
+              onToggle={d.toggleSignature}
+              onChangeText={d.changeSignatureText}
+            />
+          </div>
 
           {d.error && (
             <p role="alert" className="px-3.5 py-1.5 text-[12px] font-medium text-red-600 border-t border-red-100 bg-red-50/60">

@@ -5,6 +5,8 @@ import { LanguageProvider } from "@/context/LanguageContext";
 import { DraftChecksBanner } from "@/components/inbox/DraftChecksBanner";
 import { SendConfirmModal } from "@/components/common/SendConfirmModal";
 import { DesktopReplyPanel } from "@/components/inbox/composer/DesktopReplyPanel";
+import { MobileDraftSheet } from "@/components/inbox/composer/MobileDraftSheet";
+import { FullEditorDialog } from "@/components/inbox/composer/FullEditorDialog";
 import type { ComposerController } from "@/components/inbox/composer/useComposer";
 
 function makeController(overrides: Partial<ComposerController> = {}): ComposerController {
@@ -175,6 +177,11 @@ function makeController(overrides: Partial<ComposerController> = {}): ComposerCo
     previewTranslationLoading: false,
     previewTranslationFailed: false,
     handleSelectPreviewLang: async () => {},
+    signatureEnabled: false,
+    setSignatureEnabled: () => {},
+    signatureText: "",
+    setSignatureText: () => {},
+    suggestedSignature: null,
     fileInputRef: { current: null },
     attachments: [],
     setAttachments: () => {},
@@ -242,6 +249,28 @@ describe("upgraded email draft card", () => {
     expect(html).toContain("English preview (your Dutch draft will be sent)");
     expect(html).toContain("Dear Ms Jansen, thank you for your message.");
   });
+
+  it("renders Add signature button for Gmail when no signature is active, and shows signature pill when enabled", () => {
+    const emptySigHtml = renderToStaticMarkup(
+      React.createElement(LanguageProvider, null, React.createElement(DesktopReplyPanel, { c: makeController() }))
+    );
+    expect(emptySigHtml).toContain("Add signature");
+
+    const activeSigHtml = renderToStaticMarkup(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(DesktopReplyPanel, {
+          c: makeController({
+            signatureEnabled: true,
+            signatureText: "Harjot\n+31 6 12345678",
+          }),
+        })
+      )
+    );
+    expect(activeSigHtml).toContain("Signature:");
+    expect(activeSigHtml).toContain("Harjot · +31 6 12345678");
+  });
 });
 
 describe("DraftChecksBanner", () => {
@@ -279,5 +308,93 @@ describe("SendConfirmModal forward mode", () => {
     expect(html).toContain("Forward (Gmail)");
     expect(html).toContain("Subject:");
     expect(html).toContain("Fwd: Ceiling leak");
+  });
+
+  it("shows appended email signature preview in SendConfirmModal when present", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(SendConfirmModal, {
+        isOpen: true,
+        channel: "gmail",
+        body: "Groet",
+        lockedRecipients: {
+          to: "tenant@example.nl",
+          cc: [],
+          bcc: [],
+          signature: "Harjot\n+31 6 12345678",
+        },
+        onConfirm: () => {},
+        onCancel: () => {},
+      })
+    );
+    expect(html).toContain("Groet");
+    expect(html).toContain("--");
+    expect(html).toContain("Harjot");
+    expect(html).toContain("+31 6 12345678");
+  });
+
+  it("renders SignatureControl inside SendConfirmModal for unlocked Gmail (Contacts/Tenants/Ask Astra) and hides it on WhatsApp", () => {
+    const gmailHtml = renderToStaticMarkup(
+      React.createElement(SendConfirmModal, {
+        isOpen: true,
+        channel: "gmail",
+        recipient: "tenant@example.nl",
+        body: "Hello",
+        onConfirm: () => {},
+        onCancel: () => {},
+      })
+    );
+    expect(gmailHtml).toContain("Add signature");
+
+    const waHtml = renderToStaticMarkup(
+      React.createElement(SendConfirmModal, {
+        isOpen: true,
+        channel: "whatsapp",
+        recipient: "+31655500101",
+        body: "Hoi",
+        onConfirm: () => {},
+        onCancel: () => {},
+      })
+    );
+    expect(waHtml).not.toContain("Add signature");
+  });
+});
+
+describe("MobileDraftSheet and FullEditorDialog signatures", () => {
+  it("shows signature controls for Gmail and omits them for WhatsApp", () => {
+    const gmailSheet = renderToStaticMarkup(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(MobileDraftSheet, {
+          c: makeController({
+            signatureEnabled: true,
+            signatureText: "Harjot\n+31 6 12345678",
+          }),
+        })
+      )
+    );
+    expect(gmailSheet).toContain("Harjot · +31 6 12345678");
+
+    const waSheet = renderToStaticMarkup(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(MobileDraftSheet, {
+          c: makeController({ activeChannel: "whatsapp" }),
+        })
+      )
+    );
+    expect(waSheet).not.toContain("Add signature");
+
+    const gmailDialog = renderToStaticMarkup(
+      React.createElement(
+        LanguageProvider,
+        null,
+        React.createElement(FullEditorDialog, {
+          c: makeController({ signatureEnabled: false }),
+        })
+      )
+    );
+    expect(gmailDialog).toContain("Add signature");
   });
 });
