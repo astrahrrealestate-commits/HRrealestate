@@ -89,3 +89,33 @@ export function formatReminderDueLabel(item: DashboardReminder): string {
   }
   return shortDate ? `Due ${shortDate}` : "No due date";
 }
+
+export interface BriefingSectionItem {
+  category: string;
+  headline: string;
+  details: string;
+  urgency: string;
+  threadId?: string | null;
+  href?: string | null;
+  actionLabel?: string | null;
+}
+
+const URGENCY_RANK: Record<string, number> = {
+  emergency: 0,
+  high: 1,
+  urgent: 1,
+};
+
+/**
+ * Selects the top priority briefing items sorted by urgency while preserving section order.
+ */
+export function pickPriorityBriefItems(
+  sections: readonly BriefingSectionItem[] | null | undefined,
+  limit = 3
+): BriefingSectionItem[] {
+  if (!sections || sections.length === 0 || limit <= 0) return [];
+  return sections
+    .slice()
+    .sort((a, b) => (URGENCY_RANK[a.urgency] ?? 2) - (URGENCY_RANK[b.urgency] ?? 2))
+    .slice(0, limit);
+}
